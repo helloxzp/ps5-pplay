@@ -11,10 +11,10 @@ struct Toast: Equatable, Identifiable {
         let before = Set(old.map(\.id)), after = Set(new.map(\.id))
         func name(_ pad: Controllers.Pad) -> String { pad.displayName }
         if let pad = new.first(where: { !before.contains($0.id) }) {
-            return Toast(symbol: "gamecontroller.fill", text: "\(name(pad)) connected")
+            return Toast(symbol: "gamecontroller.fill", text: String(localized: "\(name(pad)) connected"))
         }
         if let pad = old.first(where: { !after.contains($0.id) }) {
-            return Toast(symbol: "gamecontroller", text: "\(name(pad)) disconnected")
+            return Toast(symbol: "gamecontroller", text: String(localized: "\(name(pad)) disconnected"))
         }
         return nil
     }

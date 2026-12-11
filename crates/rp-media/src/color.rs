@@ -12,6 +12,62 @@ use crate::ColorSpace;
 /// this value, or it will not match the live picture.
 pub const SDR_DISPLAY_GAMMA: f32 = 2.4;
 
+/// How the picture's colours are read, as the person chose them (the app's colour menu). The
+/// stream itself is BT.709 (SDR) or BT.2100 PQ (HDR); these are overrides on top of it.
+///
+/// - `range`: `None` trusts the stream's `video_full_range_flag`; `Some(false)` reads it as
+///   limited (16-235), `Some(true)` as full (0-255). A wrong choice crushes or greys the blacks,
+///   so this is for correcting a stream that flags its range wrongly.
+/// - `gamut` (SDR only): which colour space the layer is tagged with. [`Gamut::Standard`] is the
+///   accurate one; the wider ones stretch BT.709 colours over a wider gamut, a more saturated
+///   picture by taste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ColorChoice {
+    pub range: Option<bool>,
+    pub gamut: Gamut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Gamut {
+    /// BT.709 primaries, shown with the BT.1886 curve ([`SDR_DISPLAY_GAMMA`]).
+    #[default]
+    Standard,
+    /// BT.709 primaries with the sRGB curve: lifted shadows.
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+    /// BT.2020 primaries with the sRGB curve: the widest stretch.
+    Vivid,
+}
+
+impl ColorChoice {
+    /// From the layer's `rpColor` integer: `range + 4 * gamut`, where range is 0 (stream), 1
+    /// (limited) or 2 (full), and gamut 0..=4 in [`Gamut`]'s order. Anything else is the default.
+    pub fn from_code(code: i64) -> Self {
+        let range = match code.rem_euclid(4) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        let gamut = match code.div_euclid(4) {
+            1 => Gamut::Srgb,
+            2 => Gamut::DisplayP3,
+            3 => Gamut::AdobeRgb,
+            4 => Gamut::Vivid,
+            _ => Gamut::Standard,
+        };
+        if !(0..20).contains(&code) {
+            return Self::default();
+        }
+        Self { range, gamut }
+    }
+
+    /// The range to decode with, given the stream's own flag.
+    pub fn full_range(&self, stream_full_range: bool) -> bool {
+        self.range.unwrap_or(stream_full_range)
+    }
+}
+
 /// Shader constants: `rgb = y * (t.y - offset.y) + cb * (t.cb - offset.cb) + cr * (t.cr - offset.cr)`
 /// where `t` is the normalised texel (`[0, 1]` over the full 8- or 16-bit sample word).
 ///
@@ -86,6 +142,22 @@ impl YuvToRgb {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn color_choice_codes() {
+        assert_eq!(ColorChoice::from_code(0), ColorChoice::default());
+        assert_eq!(ColorChoice::from_code(1), ColorChoice { range: Some(false), gamut: Gamut::Standard });
+        assert_eq!(ColorChoice::from_code(2 + 4 * 2), ColorChoice { range: Some(true), gamut: Gamut::DisplayP3 });
+        assert_eq!(ColorChoice::from_code(4 * 4), ColorChoice { range: None, gamut: Gamut::Vivid });
+        // Out of range, or an unused range slot: the default parts.
+        assert_eq!(ColorChoice::from_code(99), ColorChoice::default());
+        assert_eq!(ColorChoice::from_code(-3), ColorChoice::default());
+        assert_eq!(ColorChoice::from_code(3).range, None);
+        // The stream's flag counts only when nothing was chosen.
+        assert!(ColorChoice::default().full_range(true));
+        assert!(!ColorChoice::from_code(1).full_range(true));
+        assert!(ColorChoice::from_code(2).full_range(false));
+    }
+
     use super::*;
 
     /// Exact for the range end points; primaries are rounded to whole code values, so allow

@@ -662,9 +662,18 @@ final class Controllers {
             ? menuAsPS(down: pressed & PadButton.menu.bit != 0, tap: map.state(for: [.pad(.menu)]))
             : PadState()
         state.buttons |= screenButtons
+        // Motion, the touchpad and the sticks reach the console as Settings say
+        // (`ControllerOptionPickers`).
+        let defaults = UserDefaults.standard
+        defaults.string(forKey: SettingKey.gyroFeedback).flatMap(GyroFeedback.init)?
+            .apply(to: &state, bias: defaults.array(forKey: SettingKey.gyroBias) as? [Float] ?? [])
+        defaults.string(forKey: SettingKey.touchpadFeedback).flatMap(TouchpadFeedback.init)?.apply(to: &state)
         if deadzonePad == padName {
             Self.applyDeadzone(deadzone.left, &state.leftX, &state.leftY)
             Self.applyDeadzone(deadzone.right, &state.rightX, &state.rightY)
+        } else if defaults.string(forKey: SettingKey.stickCorrection) == StickCorrection.zeroing.rawValue {
+            Self.applyDeadzone(StickCorrection.zeroingDeadzone, &state.leftX, &state.leftY)
+            Self.applyDeadzone(StickCorrection.zeroingDeadzone, &state.rightX, &state.rightY)
         }
         return keyboardMouse.merged(into: menu.merged(into: mapped.merged(into: state)))
     }
@@ -696,10 +705,11 @@ final class Controllers {
         case let .triggers(left, right):
             lastTriggers = (left, right)
             guard let pad = feedbackPad?.extendedGamepad as? GCDualSenseGamepad else { return }
-            // Switched off mid-game: release whatever effect is still applied.
-            let on = enabled(SettingKey.adaptiveTriggers)
-            Self.set(pad.leftTrigger, on ? left : .off)
-            Self.set(pad.rightTrigger, on ? right : .off)
+            // Switched off mid-game: release whatever effect is still applied. On, at the
+            // strength Trigger Feedback asks for.
+            let k = FeedbackLevel.stored(SettingKey.adaptiveTriggers, SettingKey.triggerStrength).strength?.scale ?? 0
+            Self.set(pad.leftTrigger, k > 0 ? left.scaled(k) : .off)
+            Self.set(pad.rightTrigger, k > 0 ? right.scaled(k) : .off)
         default:
             break
         }

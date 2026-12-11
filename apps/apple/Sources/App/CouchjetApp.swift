@@ -1,3 +1,4 @@
+import AVFoundation
 import AppIntents
 import SwiftUI
 
@@ -15,6 +16,8 @@ struct CouchjetApp: App {
     #endif
 
     init() {
+        PictureOptions.migrate()
+        PictureFit.migrateEdgeCrop()
         // Before anything signs in or lists the account's consoles.
         psnUseTokenStore(store: SignInFile.shared)
         // Real consoles by default. COUCHJET_MOCK (any value; debug builds only) swaps in fake data for UI work.
@@ -73,7 +76,7 @@ struct CouchjetApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        Window("Couchjet", id: "library") {
+        Window("PPlayer", id: "library") {
             LibraryView()
                 .environment(library)
                 .environment(controllers)
@@ -121,6 +124,13 @@ struct CouchjetApp: App {
         // Widget links go to the library window, never to a new empty game window.
         .handlesExternalEvents(matching: [])
 
+        Window(String(localized: "Gyroscope Calibration"), id: GyroCalibrationView.windowID) {
+            GyroCalibrationView()
+                .preferredColorScheme(.dark)
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+
         Settings {
             SettingsView()
                 .environment(library)
@@ -159,6 +169,7 @@ private struct AppCommands: Commands {
 /// The Stream menu. A view, so its body tracks the open streams' controls.
 private struct StreamMenu: View {
     let library: Library
+    @AppStorage(SettingKey.microphone) private var microphone = false
 
     var body: some View {
         let controls = library.streamControls
@@ -174,12 +185,30 @@ private struct StreamMenu: View {
             .keyboardShortcut(".", modifiers: [.command, .shift])
             .disabled(controls?.canTurnOff != true)
         Divider()
-        Button(controls?.micMuted == true ? "Unmute Microphone" : "Mute Microphone") { controls?.toggleMic() }
+        if let muted = controls?.micMuted {
+            Button(muted ? "Unmute Microphone" : "Mute Microphone") { controls?.toggleMic() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
+        } else {
+            // No microphone in this game: voice chat is off, so turning it on is what's useful.
+            // The microphone joins a game when it starts.
+            Button(microphone ? "Microphone On from the Next Game" : "Turn On Microphone") {
+                Task {
+                    guard await AVCaptureDevice.requestAccess(for: .audio) else { return }
+                    microphone = true
+                }
+            }
             .keyboardShortcut("m", modifiers: [.command, .shift])
-            .disabled(controls?.micMuted == nil)
-        Button(controls?.soundMuted == true ? "Unmute Game Sound" : "Mute Game Sound") { controls?.toggleSound() }
-            .keyboardShortcut("m", modifiers: [.command, .control])
-            .disabled(controls == nil)
+            .disabled(microphone)
+        }
+        Menu("Controller Feedback") { ControllerOptionPickers(asMenu: true) }
+        Divider()
+        Menu("Color") { PictureOptionPickers(group: .color, asMenu: true) }
+        PictureOptionPickers(group: .shape, asMenu: true)
+        Menu("Enhancement") { PictureOptionPickers(group: .enhance, asMenu: true) }
+        PictureOptionPickers(group: .present, asMenu: true)
+        PictureOptionPickers(group: .monitor, asMenu: true)
+        Divider()
+        SoundMenu()
         Divider()
         Button("Quick Menu") { controls?.toggleQuickMenu() }
             .keyboardShortcut("k")

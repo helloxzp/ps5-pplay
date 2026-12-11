@@ -140,6 +140,19 @@ extension View {
         }
     }
 
+    /// The main button of a full screen (Try Again, Search This Network): prominent glass, or
+    /// before glass a capsule in the accent color, the shape of the plain ones beside it.
+    @ViewBuilder
+    func glassProminentCapsuleButton() -> some View {
+        if #available(macOS 26.0, iOS 26.0, *) {
+            buttonStyle(.glassProminent)
+        } else {
+            buttonStyle(PressableStyle(shape: .capsule, fill: .accentColor, pressedFill: .accentColor.opacity(0.75),
+                                       height: 40, padding: 18))
+                .foregroundStyle(.white)
+        }
+    }
+
     /// `.buttonStyle(.glass)`, or `.bordered` before glass.
     @ViewBuilder
     func glassButton() -> some View {

@@ -101,7 +101,7 @@ private struct UpdateNoticeAlert: ViewModifier {
             }
             .alert(item: idle ? $notice.prompt : .constant(nil)) { release in
                 Alert(
-                    title: Text("Couchjet \(release.version) is out"),
+                    title: Text("PPlayer \(release.version) is out"),
                     message: Text("iPadOS can’t install it from here. Open its page to get it."),
                     primaryButton: .default(Text("Open Page")) { openURL(release.page) },
                     secondaryButton: .cancel(Text("Not Now")) { notice.skip(release) })

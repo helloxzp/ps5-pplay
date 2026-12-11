@@ -141,7 +141,7 @@ struct ConsoleTransferPanels: ViewModifier {
             .confirmationDialog("Export your PlayStations?", isPresented: $library.isExportingConsoles) {
                 Button("Export…") { file = ConsolesFile(data: ConsoleTransfer.encode(library.consoles, signIn: SignInFile.shared.exported)) }
             } message: {
-                Text("The file holds the keys Couchjet uses to connect and your PlayStation Network sign-in, so anyone with it can play your consoles and use your account. Keep it somewhere private.")
+                Text("The file holds the keys PPlayer uses to connect and your PlayStation Network sign-in, so anyone with it can play your consoles and use your account. Keep it somewhere private.")
             }
             .fileExporter(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } }),
                           document: file, contentType: .json, defaultFilename: "PlayStationSettings") { _ in

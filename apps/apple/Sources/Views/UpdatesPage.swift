@@ -10,7 +10,7 @@ struct UpdatesPage: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Couchjet", value: version)
+                LabeledContent("PPlayer", value: version)
             }
             #if os(macOS)
             MacUpdates()
@@ -25,7 +25,7 @@ struct UpdatesPage: View {
 private struct BuiltFromSource: View {
     var body: some View {
         Section {
-            Text("This copy of Couchjet was built from source, so it doesn’t check for updates.")
+            Text("This copy of PPlayer was built from source, so it doesn’t check for updates.")
                 .foregroundStyle(.secondary)
         }
     }
@@ -49,7 +49,7 @@ private struct MacUpdates: View {
                 .onChange(of: checks) { _, on in if on != sparkle.automaticallyChecksForUpdates { sparkle.automaticallyChecksForUpdates = on } }
                 Toggle(isOn: $installs) {
                     Text("Install updates automatically")
-                    Text("Downloads in the background and installs when you quit Couchjet. Off: Couchjet asks first.")
+                    Text("Downloads in the background and installs when you quit PPlayer. Off: PPlayer asks first.")
                 }
                 .padToggle("updates.install", $installs)
                 .disabled(!checks)
@@ -77,11 +77,11 @@ private struct PadUpdates: View {
             Section {
                 Toggle(isOn: $checks) {
                     Text("Tell me about new versions")
-                    Text("iPadOS lets only the App Store install apps, so Couchjet can’t update itself here. It opens the new version’s page for you.")
+                    Text("iPadOS lets only the App Store install apps, so PPlayer can’t update itself here. It opens the new version’s page for you.")
                 }
                 .padToggle("updates.check", $checks)
                 if let newer = notice.newer {
-                    Button("Get Couchjet \(newer.version)") { openURL(newer.page) }
+                    Button("Get PPlayer \(newer.version)") { openURL(newer.page) }
                         .padTarget("updates.get", shape: .button) { openURL(newer.page) }
                 }
                 Button(notice.isChecking ? "Checking…" : String(localized: "Check Now"), action: check)

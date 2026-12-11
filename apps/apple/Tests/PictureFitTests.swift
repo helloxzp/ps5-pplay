@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import Testing
 @testable import Couchjet
@@ -119,5 +120,74 @@ struct PictureFitTests {
         let back = PictureGeometry.zoom(z, to: 1, about: CGPoint(x: 10, y: 10), in: iPad, fit: .fill)
         #expect(back.scale == 1)
         #expect(PictureGeometry.zoomedRect(in: iPad, fit: .fill, zoom: back) == before)
+    }
+
+    /// A fixed shape lays the kept part out as a picture of its own shape, and the drawable still
+    /// holds the whole 16:9 picture, of which the layer shows only the kept middle.
+    @Test func aFixedShapeKeepsTheMiddleAndFillsAScreenOfThatShape() throws {
+        let mac = CGSize(width: 1600, height: 1000) // 16:10
+        let r = PictureGeometry.pictureRect(in: mac, fit: .ratio16x10)
+        #expect(near(r.width, 1600) && near(r.height, 1000), "16:10 fills a 16:10 screen: \(r)")
+        let placed = try #require(PictureGeometry.layer(in: mac, fit: .ratio16x10, zoom: .none, pixelScale: 2))
+        #expect(near(placed.drawable.height, 2000) && placed.drawable.width == (2000 * 16.0 / 9).rounded())
+        let kept = PictureFit.ratio16x10.keptWidth
+        #expect(near(placed.contentsRect.minX, (1 - kept) / 2) && near(placed.contentsRect.width, kept))
+        #expect(near(placed.contentsRect.minY, 0) && near(placed.contentsRect.height, 1))
+        // Following the screen: the whole drawable, as before.
+        let whole = try #require(PictureGeometry.layer(in: mac, fit: .fit, zoom: .none, pixelScale: 2))
+        #expect(whole.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1))
+        // On a 16:10 screen Fill and the 16:10 shape show the same: one choice where two were.
+        let fill = try #require(PictureGeometry.layer(in: mac, fit: .fill, zoom: .none, pixelScale: 2))
+        #expect(near(fill.contentsRect.minX, placed.contentsRect.minX) && near(fill.contentsRect.width, placed.contentsRect.width))
+        // Super Resolution fixes the drawable's rows whatever the window.
+        let fixed = try #require(PictureGeometry.layer(in: mac, fit: .fit, zoom: .none, pixelScale: 2,
+                                                       drawableHeight: SuperResolution.k4.height))
+        #expect(fixed.drawable == CGSize(width: 3840, height: 2160))
+    }
+
+    /// The old Edge Cropping setting becomes the matching fixed shape, once; 16:9 changes nothing.
+    @Test func theOldEdgeCropBecomesAFixedShape() throws {
+        let defaults = try #require(UserDefaults(suiteName: "EdgeCropMigration"))
+        defaults.removePersistentDomain(forName: "EdgeCropMigration")
+        defaults.set("4:3", forKey: "picture.edgeCrop")
+        PictureFit.migrateEdgeCrop(defaults)
+        #expect(defaults.string(forKey: SettingKey.pictureFit) == PictureFit.ratio4x3.rawValue)
+        #expect(defaults.object(forKey: "picture.edgeCrop") == nil)
+        defaults.set(PictureFit.fill.rawValue, forKey: SettingKey.pictureFit)
+        defaults.set("16:9", forKey: "picture.edgeCrop")
+        PictureFit.migrateEdgeCrop(defaults)
+        #expect(defaults.string(forKey: SettingKey.pictureFit) == PictureFit.fill.rawValue)
+    }
+
+    /// The old "Cleaner picture when enlarged" switch moves to Super Resolution once, and a
+    /// Super Resolution already chosen is kept.
+    @Test func theOldUpscaleSwitchBecomesMatchWindow() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PictureOptionsMigration"))
+        defaults.removePersistentDomain(forName: "PictureOptionsMigration")
+        defaults.set(true, forKey: SettingKey.upscale)
+        PictureOptions.migrate(defaults)
+        #expect(defaults.integer(forKey: SettingKey.superResolution) == SuperResolution.window.rawValue)
+        #expect(defaults.object(forKey: SettingKey.upscale) == nil)
+        defaults.set(true, forKey: SettingKey.upscale)
+        defaults.set(SuperResolution.k4.rawValue, forKey: SettingKey.superResolution)
+        PictureOptions.migrate(defaults)
+        #expect(defaults.integer(forKey: SettingKey.superResolution) == SuperResolution.k4.rawValue)
+        defaults.set(false, forKey: SettingKey.upscale)
+        defaults.removeObject(forKey: SettingKey.superResolution)
+        PictureOptions.migrate(defaults)
+        #expect(defaults.object(forKey: SettingKey.superResolution) == nil)
+    }
+
+    @Test func windowPlaceFollowsDisplays() {
+        let main = CGRect(x: 0, y: 0, width: 1728, height: 1079)
+        let side = CGRect(x: -2560, y: 0, width: 2560, height: 1415)
+        let onSide = CGRect(x: -2000, y: 300, width: 1120, height: 740)
+        // Back on the display it was left on.
+        #expect(WindowPlace.restored(onSide, on: [main, side]) == onSide)
+        // That display unplugged: the system places it.
+        #expect(WindowPlace.restored(onSide, on: [main]) == nil)
+        // That display smaller now: shrunk and moved inside it.
+        let small = CGRect(x: -1280, y: 0, width: 1280, height: 720)
+        #expect(WindowPlace.restored(onSide, on: [main, small]) == CGRect(x: -1280, y: 0, width: 1120, height: 720))
     }
 }

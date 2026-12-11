@@ -199,6 +199,9 @@ impl fmt::Display for AudioStats {
     }
 }
 
+/// The loudest game volume: twice what the console sends.
+pub const MAX_VOLUME: f32 = 2.0;
+
 /// Mute and volume, settable from any thread.
 #[derive(Debug, Clone)]
 pub struct AudioControl(Arc<Shared>);
@@ -207,9 +210,10 @@ impl AudioControl {
     pub fn set_muted(&self, muted: bool) {
         self.0.muted.store(muted, Relaxed);
     }
-    /// Linear gain, clamped to 0.0..=1.0.
+    /// Linear gain, clamped to 0.0..=[`MAX_VOLUME`]: above 1 the game is made louder than it
+    /// was sent, and peaks are held at full scale (`Playout::apply_gain`).
     pub fn set_volume(&self, gain: f32) {
-        let g = if gain.is_nan() { 0.0 } else { gain.clamp(0.0, 1.0) };
+        let g = if gain.is_nan() { 0.0 } else { gain.clamp(0.0, MAX_VOLUME) };
         self.0.gain_bits.store(g.to_bits(), Relaxed);
     }
     pub fn muted(&self) -> bool {
@@ -487,7 +491,9 @@ mod tests {
         let s = NullAudioSink::new();
         let c = s.control();
         c.set_volume(1.7);
-        assert_eq!(c.volume(), 1.0);
+        assert_eq!(c.volume(), 1.7);
+        c.set_volume(3.0);
+        assert_eq!(c.volume(), MAX_VOLUME);
         c.set_volume(f32::NAN);
         assert_eq!(c.volume(), 0.0);
         c.set_volume(0.5);

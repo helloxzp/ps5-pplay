@@ -13,8 +13,11 @@ use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, Message as _, define_class, msg_send};
-use objc2_core_foundation::CFRetained;
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceITUR_709, kCGColorSpaceITUR_2100_PQ};
+use objc2_core_foundation::{CFRetained, CFString};
+use objc2_core_graphics::{
+    CGColorSpace, kCGColorSpaceAdobeRGB1998, kCGColorSpaceDisplayP3, kCGColorSpaceITUR_709,
+    kCGColorSpaceITUR_2020_sRGBGamma, kCGColorSpaceITUR_2100_PQ, kCGColorSpaceSRGB,
+};
 use objc2_core_video::{
     CVImageBuffer, CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture,
     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidthOfPlane,
@@ -41,7 +44,7 @@ use super::ledger::DrawableLedger;
 use super::policy::{Decision, Event, FrameId, Kind, PresentPolicy, Snapshot, Step, Us};
 use super::{Counters, Frame, FrameTimes, Shared, interactive_qos, lock};
 use crate::skip::Skip;
-use crate::color::YuvToRgb;
+use crate::color::{ColorChoice, Gamut, YuvToRgb};
 use crate::{ColorSpace, Error, PixelFormat, Result, VideoFormat};
 
 /// Diagnostic override for the swap-queue depth (`2` or `3`, see [`DrawableLedger::depth`]),
@@ -301,6 +304,10 @@ pub(super) struct Presenter {
     /// Texture formats of the Y and CbCr planes.
     planes: (MTLPixelFormat, MTLPixelFormat),
     uniforms: YuvToRgb,
+    /// The configured stream's format and its own full-range flag, to apply a colour choice to.
+    color_source: Option<(VideoFormat, bool)>,
+    /// The layer's colour choice as last applied (see [`color_key`]).
+    color_code: i64,
     /// [`DEBAND_ENV`] forces debanding on, whatever the layer says.
     deband_forced: bool,
     /// [`CHROMA_ENV`] forces the Catmull-Rom chroma filter on, whatever the layer says.
@@ -578,14 +585,20 @@ impl Presenter {
         if let (Some(value), None) = (env.as_deref(), forced) {
             eprintln!("rp-media: {PRESENT_ENV}={value} is not a present mode, using the default");
         }
-        let mode = forced.unwrap_or_else(|| default_present(&layer));
+        // The person's Present Mode; the environment still wins, for measuring.
+        let choice = PresentChoice::from_code(layer_int(&layer, ns_string!("rpPresent")));
+        let mode = forced.unwrap_or_else(|| if choice == PresentChoice::DisplayLink { "link" } else { default_present(&layer) });
         let display_link = mode == "link" && AnyClass::get(c"CAMetalDisplayLink").is_some();
 
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         layer.setDevice(Some(&device));
         let max_drawables =
-            DrawableLedger::depth(env_parse::<usize>(MAX_DRAWABLES_ENV), display_link);
+            DrawableLedger::depth(
+                env_parse::<usize>(MAX_DRAWABLES_ENV)
+                    .or((choice == PresentChoice::DoubleBuffered && !display_link).then_some(2)),
+                display_link,
+            );
         layer.setMaximumDrawableCount(max_drawables);
         layer.setFramebufferOnly(true);
         layer.setPresentsWithTransaction(false);
@@ -596,7 +609,7 @@ impl Presenter {
         // always syncs.
         #[cfg(target_os = "macos")]
         layer.setDisplaySyncEnabled(
-            env_parse::<u8>(DISPLAY_SYNC_ENV).map_or(display_link, |v| v != 0),
+            env_parse::<u8>(DISPLAY_SYNC_ENV).map_or(display_link || choice == PresentChoice::DirectVSync, |v| v != 0),
         );
         CATransaction::commit();
         CATransaction::flush();
@@ -623,6 +636,8 @@ impl Presenter {
             pipeline: None,
             planes: (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm),
             uniforms: YuvToRgb::new(8, ColorSpace::Sdr709, false),
+            color_source: None,
+            color_code: 0,
             deband_forced: std::env::var(DEBAND_ENV).as_deref() == Ok("1"),
             chroma_forced: std::env::var(CHROMA_ENV).as_deref() == Ok("cubic"),
             governor: Governor::new(),
@@ -653,16 +668,11 @@ impl Presenter {
     /// Points the layer and the pipeline at a (new) stream format.
     pub(super) fn configure(&mut self, format: &VideoFormat, full_range: bool) -> Result<()> {
         let hdr = format.color == ColorSpace::HdrPq2020;
-        let (target, colorspace) = if hdr {
-            // SAFETY: reading CoreGraphics' constant.
-            (MTLPixelFormat::RGBA16Float, unsafe {
-                kCGColorSpaceITUR_2100_PQ
-            })
-        } else {
-            // SAFETY: reading CoreGraphics' constant.
-            (MTLPixelFormat::BGRA8Unorm, unsafe { kCGColorSpaceITUR_709 })
-        };
-        let colorspace = CGColorSpace::with_name(Some(colorspace));
+        let target = if hdr { MTLPixelFormat::RGBA16Float } else { MTLPixelFormat::BGRA8Unorm };
+        self.color_code = layer_int(&self.layer, color_key(hdr));
+        let choice = ColorChoice::from_code(self.color_code);
+        let colorspace = CGColorSpace::with_name(Some(colorspace_name(hdr, choice.gamut)));
+        self.color_source = Some((*format, full_range));
 
         if self.pipeline.as_ref().map(|(f, _)| *f) != Some(target) {
             let function = |name: &str| {
@@ -699,7 +709,7 @@ impl Presenter {
             PixelFormat::Nv12 => (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm),
             PixelFormat::P010 => (MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm),
         };
-        self.uniforms = YuvToRgb::new(format.bit_depth, format.color, full_range);
+        self.uniforms = YuvToRgb::new(format.bit_depth, format.color, choice.full_range(full_range));
 
         CATransaction::begin();
         CATransaction::setDisableActions(true);
@@ -723,6 +733,25 @@ impl Presenter {
         Ok(())
     }
 
+    /// The colour menu changed (`rpColor` or `rpColorHdr` on the layer, read per frame): the
+    /// matrix and the layer's colour space follow from the next frame, with no restart.
+    fn follow_color_choice(&mut self) {
+        let Some((format, stream_full_range)) = self.color_source else { return };
+        let hdr = format.color == ColorSpace::HdrPq2020;
+        let code = layer_int(&self.layer, color_key(hdr));
+        if code == self.color_code {
+            return;
+        }
+        self.color_code = code;
+        let choice = ColorChoice::from_code(code);
+        self.uniforms = YuvToRgb::new(format.bit_depth, format.color, choice.full_range(stream_full_range));
+        let colorspace = CGColorSpace::with_name(Some(colorspace_name(hdr, choice.gamut)));
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.setColorspace(colorspace.as_deref());
+        CATransaction::commit();
+    }
+
     /// Draws `image` into `drawable` and presents it. `claimed_us`: when the drawable was
     /// claimed (µs since the sink's epoch), for the claim-to-shown time. `Err`: why nothing was
     /// presented.
@@ -734,6 +763,7 @@ impl Presenter {
         claimed_us: u64,
         shared: &Shared,
     ) -> std::result::Result<(), Skip> {
+        self.follow_color_choice();
         let counters = &shared.counters;
         let drops = counters.skips.real_drops() + counters.dropped_superseded.load(Relaxed);
         // (deband, cubic chroma): what the layer asks for, unless the governor is resting them.
@@ -1529,6 +1559,64 @@ fn layer_flag(layer: &CAMetalLayer, key: &NSString) -> bool {
     // for a key nobody set.
     let value: Option<Retained<AnyObject>> = unsafe { msg_send![layer, valueForKey: key] };
     value.is_some_and(|v| v.downcast_ref::<NSNumber>().is_some_and(|n| n.boolValue()))
+}
+
+/// How the person chose frames to be put on screen: the app's Present Mode, `rpPresent` on the
+/// layer, read once when the sink is made. Each is one of the configurations measured on an M4
+/// Max (2026-12-12); the env overrides ([`PRESENT_ENV`], [`MAX_DRAWABLES_ENV`],
+/// [`DISPLAY_SYNC_ENV`]) still win.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresentChoice {
+    /// The default: drawn on decode, three drawables, no wait for the refresh.
+    Direct,
+    /// As `Direct`, waiting for the display's refresh.
+    DirectVSync,
+    /// As `Direct` with two drawables: lowest latency, drops when one is late.
+    DoubleBuffered,
+    /// `CAMetalDisplayLink` paces the frames.
+    DisplayLink,
+}
+
+impl PresentChoice {
+    fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::DoubleBuffered,
+            2 => Self::DisplayLink,
+            3 => Self::DirectVSync,
+            _ => Self::Direct,
+        }
+    }
+}
+
+/// An integer the layer's owner stored on the layer under `key`; 0 when nobody set it.
+fn layer_int(layer: &CAMetalLayer, key: &NSString) -> i64 {
+    // SAFETY: as in `layer_flag`.
+    let value: Option<Retained<AnyObject>> = unsafe { msg_send![layer, valueForKey: key] };
+    value.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.integerValue() as i64)).unwrap_or(0)
+}
+
+/// The layer key holding the person's colour choice (see [`ColorChoice::from_code`]): one for
+/// SDR streams, one for HDR, so each keeps its own.
+fn color_key(hdr: bool) -> &'static NSString {
+    if hdr { ns_string!("rpColorHdr") } else { ns_string!("rpColor") }
+}
+
+/// The colour space the layer is tagged with. HDR is always BT.2100 PQ; SDR is BT.709 unless the
+/// person chose a wider gamut.
+fn colorspace_name(hdr: bool, gamut: Gamut) -> &'static CFString {
+    // SAFETY: reading CoreGraphics' constants.
+    unsafe {
+        if hdr {
+            return kCGColorSpaceITUR_2100_PQ;
+        }
+        match gamut {
+            Gamut::Standard => kCGColorSpaceITUR_709,
+            Gamut::Srgb => kCGColorSpaceSRGB,
+            Gamut::DisplayP3 => kCGColorSpaceDisplayP3,
+            Gamut::AdobeRgb => kCGColorSpaceAdobeRGB1998,
+            Gamut::Vivid => kCGColorSpaceITUR_2020_sRGBGamma,
+        }
+    }
 }
 
 /// Sharpening is for an SDR picture that is being enlarged; at 1:1 or smaller it only adds

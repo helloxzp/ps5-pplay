@@ -10,7 +10,8 @@ enum SettingKey {
     static let hdr = "stream.hdr"
     /// Sharpen the enlarged picture on the built-in display. Never applied to HDR.
     static let sharpen = "picture.sharpen"
-    /// Enlarge the picture with MetalFX instead of plain smoothing. Never applied to HDR.
+    /// The old "Cleaner picture when enlarged" switch, read once to move it to `superResolution`
+    /// (`PictureOptions.migrate`).
     static let upscale = "picture.upscale"
     /// Show a generated frame between every two real ones. Never applied to HDR.
     static let generatedFrames = "picture.generatedFrames"
@@ -29,13 +30,24 @@ enum SettingKey {
     /// How hard the controller shakes while Vibration is on (`VibrationStrength`).
     static let vibrationStrength = "controls.haptics.strength"
     static let adaptiveTriggers = "controls.adaptiveTriggers"
+    /// How hard the adaptive triggers push back while they are on (`VibrationStrength`).
+    static let triggerStrength = "controls.adaptiveTriggers.strength"
+    /// What the console gets of the pad's motion (`GyroFeedback`), the drift Gyroscope
+    /// Calibration measured (three floats), the touchpad (`TouchpadFeedback`) and how the sticks
+    /// are read near their centre (`StickCorrection`).
+    static let gyroFeedback = "controls.gyro"
+    static let gyroBias = "controls.gyro.bias"
+    static let touchpadFeedback = "controls.touchpad"
+    static let stickCorrection = "controls.stick.correction"
     static let microphone = "controls.microphone"
     /// Game sound on this Mac.
     static let soundMuted = "sound.muted"
-    /// Game sound volume, 0...1.
+    /// Game sound volume, 0...`GameVolume.max` (above 1 is louder than the console sends).
     static let soundVolume = "sound.volume"
     /// A short sound on connect and on disconnect.
     static let chimes = "sound.start"
+    /// Game sound off while another app is in front, back when PPlayer is.
+    static let muteInBackground = "sound.muteInBackground"
     /// Per-stick drift deadzones, 0...1 (0 = off). Set by the drift check.
     static let deadzoneLeft = "controls.deadzone.left"
     static let deadzoneRight = "controls.deadzone.right"
@@ -61,10 +73,25 @@ enum SettingKey {
     static let pictureInPicture = "picture.pip"
     /// Mac: a game goes full screen by itself when its picture arrives (off by default).
     static let autoFullScreen = "stream.autoFullScreen"
+    /// How the picture's colours are read (`PictureColor`): SDR range and gamut, HDR range.
+    static let colorRange = "picture.color.range"
+    static let colorGamut = "picture.color.gamut"
+    static let hdrColorRange = "picture.color.hdrRange"
+    /// MetalFX to a fixed resolution (`SuperResolution`), or more pixels than the window (`SuperSampling`).
+    static let superResolution = "picture.superResolution"
+    static let superSampling = "picture.superSampling"
+    /// What is shown over the game of how the stream is doing (`PerformanceMonitor`).
+    static let performanceMonitor = "picture.performanceMonitor"
+    /// How frames are put on screen (`PresentMode`), from the next game.
+    static let presentMode = "picture.presentMode"
     /// The bar over the game stays up instead of hiding after a moment (its pin button).
     static let barPinned = "stream.barPinned"
     /// Mac: the library window steps aside while a game window is open (on by default).
     static let hideLibrary = "stream.hideLibrary"
+    /// Mac: windows open where they were last left, on the same display (on by default).
+    static let rememberWindowPlace = "window.rememberPlace"
+    /// Mac: with a default console, the app opens straight into its game (on by default).
+    static let quickLaunch = "stream.quickLaunch"
 }
 
 /// The pages of Settings, listed down a sidebar the way System Settings lists its own.
@@ -187,6 +214,11 @@ struct SettingsView: View {
         }
         #if os(macOS)
         .background(WindowReader(window: $window))
+        // The title bar is part of the panel, as in System Settings: no bar of its own, no line.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // The sidebar already says which page this is: no title over it.
+        .toolbar(removing: .title)
+        .onChange(of: window, initial: true) { _, window in window?.titlebarAppearsTransparent = true }
         // Fixed width as System Settings has; the height is the person's, pages scroll.
         .frame(width: 720)
         .frame(minHeight: 440, idealHeight: 560)
@@ -206,7 +238,6 @@ struct SettingsView: View {
             Divider().ignoresSafeArea()
             detail(page ?? .picture)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle((page ?? .picture).title)
         }
         #else
         NavigationSplitView {
@@ -455,8 +486,8 @@ private struct AccountPage: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(isSignedIn
-                         ? "Signed in to PlayStation Network. Couchjet uses your account to set up a PlayStation on this \(ThisDevice.name)."
-                         : "Sign in to set up a PlayStation on this \(ThisDevice.name). Your password goes to Sony, not to Couchjet.")
+                         ? "Signed in to PlayStation Network. PPlayer uses your account to set up a PlayStation on this \(ThisDevice.name)."
+                         : "Sign in to set up a PlayStation on this \(ThisDevice.name). Your password goes to Sony, not to PPlayer.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -602,17 +633,16 @@ private struct ConsoleLine: View {
 
 private struct PicturePage: View {
     @AppStorage(SettingKey.quality) private var quality = StreamQuality.auto
-    @AppStorage(SettingKey.hdr) private var hdr = true
     @AppStorage(SettingKey.sharpen) private var sharpen = false
-    @AppStorage(SettingKey.upscale) private var upscale = false
     @AppStorage(SettingKey.generatedFrames) private var generatedFrames = false
     @AppStorage(SettingKey.frameRate) private var frameRate = 60
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
-    @AppStorage(SettingKey.pictureFit) private var pictureFit = PictureFit.fit
     @AppStorage(SettingKey.pictureInPicture) private var pictureInPicture = false
     @AppStorage(SettingKey.autoFullScreen) private var autoFullScreen = false
     @AppStorage(SettingKey.hideLibrary) private var hideLibrary = true
+    @AppStorage(SettingKey.rememberWindowPlace) private var rememberWindowPlace = true
+    @AppStorage(SettingKey.quickLaunch) private var quickLaunch = true
     /// Read again whenever a display comes, goes or changes refresh rate.
     @State private var smoothMotion = GeneratedFramesReach.now
 
@@ -629,21 +659,13 @@ private struct PicturePage: View {
     /// What Bitrate does, and when it overrides the Picture setting's own bitrate.
     private var bitrateNote: String {
         guard bitrateManual else { return String(localized: "Uses the bitrate of the Picture setting.") }
-        let overrides = quality == .sharp ? String(localized: " It replaces the extra bitrate of Sharpest.") : ""
+        let overrides = quality == .sharp ? String(localized: " It replaces the extra bitrate of Sharp.") : ""
         return String(localized: "Asks for \(clampedMbps) Mbps whatever the Picture setting says, which still sets the size.\(overrides) A console sends less than it is asked, and a weak connection steps it down. Changes apply the next time you play.")
     }
 
     private var clampedMbps: Int { min(max(bitrateMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps) }
 
     /// The chosen fit's description. On iPad and iPhone, also how to zoom by hand.
-    private var pictureFitNote: String {
-        #if os(iOS)
-        pictureFit.note + String(localized: " Pinch to zoom in, double tap to zoom back out. Works while the on-screen controls are hidden.")
-        #else
-        pictureFit.note
-        #endif
-    }
-
     /// Smoother motion's description, naming the displays it works on when some can't.
     private var smoothMotionNote: String {
         var note = String(localized: "Turns 30 fps games into 60. Adds about 20 ms to what you press.")
@@ -657,11 +679,7 @@ private struct PicturePage: View {
         Form {
             Section {
                 Picker(selection: $quality) {
-                    Text("Automatic").tag(StreamQuality.auto)
-                    Divider()
-                    Text("Sharpest").tag(StreamQuality.sharp)
-                    Text("Balanced").tag(StreamQuality.balanced)
-                    Text("Smoothest on slow Wi-Fi").tag(StreamQuality.light)
+                    ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
                 } label: {
                     // A second Text is the row's description, drawn smaller and dimmer.
                     Text("Picture")
@@ -699,20 +717,20 @@ private struct PicturePage: View {
                         bitrateMbps = min(max(clampedMbps + $0 * StreamBitrate.stepMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps)
                     }) {}
                 }
-                Picker(selection: $pictureFit) {
-                    ForEach(PictureFit.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Text("Picture fit")
-                    Text(pictureFitNote)
-                }
-                .padChoice("pictureFit", $pictureFit, in: PictureFit.allCases)
+                PictureOptionPickers(group: .present)
+                PictureOptionPickers(group: .monitor)
             }
             Section {
-                Toggle(isOn: $hdr) {
-                    Text("Brighter colors (HDR)")
-                    Text("Brighter highlights and richer color on an HDR screen. Turns off the options below.")
-                }
-                .padToggle("hdr", $hdr)
+                PictureOptionPickers(group: .shape)
+            }
+            Section {
+                PictureOptionPickers(group: .color)
+            } header: {
+                Text("Color")
+            } footer: {
+                Text("Automatic and Standard show the picture as the console sends it. Change the range only if blacks look grey or shadows lose detail. Wider gamuts make colors more saturated.")
+            }
+            Section {
                 #if os(macOS)
                 if NSScreen.screens.contains(where: \.isBuiltIn) {
                     sharpenToggle
@@ -720,11 +738,7 @@ private struct PicturePage: View {
                 #else
                 sharpenToggle
                 #endif
-                Toggle(isOn: $upscale) {
-                    Text("Cleaner picture when enlarged")
-                    Text("Less blur when the picture is stretched to fill a big screen.")
-                }
-                .padToggle("upscale", $upscale)
+                PictureOptionPickers(group: .enhance)
                 if smoothMotion.available {
                     Toggle(isOn: $generatedFrames) {
                         Text("Smoother motion")
@@ -732,6 +746,10 @@ private struct PicturePage: View {
                     }
                     .padToggle("generatedFrames", $generatedFrames)
                 }
+            } header: {
+                Text("Enhancement")
+            } footer: {
+                Text("Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged. Present Mode applies from the next game.")
             }
             Section {
                 Toggle(isOn: $pictureInPicture) {
@@ -746,6 +764,11 @@ private struct PicturePage: View {
             }
             #if os(macOS)
             Section("Game Window") {
+                Toggle(isOn: $quickLaunch) {
+                    Text("Quick Launch")
+                    Text("With a default console, PPlayer opens straight into its game. The main window shows when the game closes.")
+                }
+                .padToggle("quickLaunch", $quickLaunch)
                 Toggle(isOn: $autoFullScreen) {
                     Text("Start in Full Screen")
                     Text("The game fills the screen as soon as its picture arrives.")
@@ -756,6 +779,11 @@ private struct PicturePage: View {
                     Text("It comes back when the game window closes.")
                 }
                 .padToggle("hideLibrary", $hideLibrary)
+                Toggle(isOn: $rememberWindowPlace) {
+                    Text("Remember Window Position")
+                    Text("Windows open where you last left them, on the same display. If that display isn’t connected, they open on the main one.")
+                }
+                .padToggle("rememberWindowPlace", $rememberWindowPlace)
             }
             #endif
             Section {
@@ -780,8 +808,6 @@ private struct PicturePage: View {
 }
 
 private struct ControllerPage: View {
-    @AppStorage(SettingKey.haptics) private var haptics = true
-    @AppStorage(SettingKey.vibrationStrength) private var strength = VibrationStrength.strong
     @AppStorage(SettingKey.adaptiveTriggers) private var adaptiveTriggers = true
     #if os(iOS)
     @AppStorage(SettingKey.touchControls) private var touchControls = true
@@ -796,26 +822,9 @@ private struct ControllerPage: View {
             }
             if controllers.primary != nil {
                 Section {
-                    Toggle(isOn: $haptics) {
-                        Text("Vibration")
-                        Text("Feel hits, engines and footsteps in your hands.")
-                    }
-                    .padToggle("haptics", $haptics)
-                    if haptics {
-                        Picker(selection: $strength) {
-                            ForEach(VibrationStrength.allCases) { Text($0.title).tag($0) }
-                        } label: {
-                            Text("Strength")
-                            Text("How hard the controller shakes.")
-                        }
-                        .padChoice("hapticsStrength", $strength, in: VibrationStrength.allCases)
-                    }
+                    // The same choices as the Game menu.
+                    ControllerOptionPickers(hasAdaptiveTriggers: controllers.dualSense != nil)
                     if controllers.dualSense != nil {
-                        Toggle(isOn: $adaptiveTriggers) {
-                            Text("Triggers that push back")
-                            Text("L2 and R2 get stiffer or click, the way the game sets them (adaptive triggers).")
-                        }
-                        .padToggle("adaptiveTriggers", $adaptiveTriggers)
                         if adaptiveTriggers {
                             TriggerCheck(controllers: controllers)
                         }
@@ -872,7 +881,7 @@ private struct ButtonsPage: View {
                     ForEach(ControllerKind.onThisDevice) { Text($0.title).tag($0) }
                 } label: {
                     Text("Controller")
-                    Text("Choose what each button does in games. Couchjet’s menus keep the usual buttons.")
+                    Text("Choose what each button does in games. PPlayer’s menus keep the usual buttons.")
                 }
                 .padChoice("buttons.kind", kindChoice, in: ControllerKind.onThisDevice)
             }
@@ -1026,25 +1035,31 @@ private struct SoundPage: View {
     @AppStorage(SettingKey.soundMuted) private var soundMuted = false
     @AppStorage(SettingKey.chimes) private var chimes = true
     @AppStorage(SettingKey.soundVolume) private var soundVolume = 1.0
+    @AppStorage(SettingKey.muteInBackground) private var muteInBackground = false
     @State private var micDenied = false
 
     var body: some View {
         Form {
             Section {
-                Slider(value: $soundVolume, in: 0...1) {
+                Slider(value: $soundVolume, in: 0...GameVolume.max) {
                     Text("Game volume")
                 } minimumValueLabel: {
                     Image(systemName: "speaker.fill").accessibilityHidden(true)
                 } maximumValueLabel: {
                     Image(systemName: "speaker.wave.3.fill").accessibilityHidden(true)
                 }
-                .padTarget("volume", adjust: { soundVolume = min(1, max(0, soundVolume + Double($0) * 0.1)) }) {}
+                .padTarget("volume", adjust: { soundVolume = min(GameVolume.max, max(0, soundVolume + Double($0) * 0.1)) }) {}
                 .disabled(soundMuted)
                 Toggle(isOn: $soundMuted) {
                     Text("Mute game sound")
                     Text("Silences the game on this \(ThisDevice.name) only.")
                 }
                 .padToggle("soundMuted", $soundMuted)
+                Toggle(isOn: $muteInBackground) {
+                    Text("Mute When in the Background")
+                    Text("The game goes quiet while another app is in front, and comes back with PPlayer.")
+                }
+                .padToggle("muteInBackground", $muteInBackground)
                 Toggle(isOn: $chimes) {
                     Text("Play a sound on connect and disconnect")
                     Text("A short chime when a game starts or ends.")
@@ -1069,7 +1084,7 @@ private struct SoundPage: View {
                 Text("Voice chat")
             } footer: {
                 if micDenied {
-                    Text("Couchjet isn’t allowed to use the microphone. Turn it on in \(ThisDevice.privacySettings) › Microphone.")
+                    Text("PPlayer isn’t allowed to use the microphone. Turn it on in \(ThisDevice.privacySettings) › Microphone.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -1126,13 +1141,13 @@ private struct LanguagePage: View {
                 .labelsHidden()
             } footer: {
                 if language != AppLanguage.launched {
-                    Text("Couchjet changes language the next time it opens.")
+                    Text("PPlayer changes language the next time it opens.")
                 }
             }
             #if os(macOS)
             if language != AppLanguage.launched {
                 Section {
-                    Button("Restart Couchjet", action: relaunch)
+                    Button("Restart PPlayer", action: relaunch)
                 }
             }
             #endif
@@ -1163,7 +1178,7 @@ private struct HelpPage: View {
                         Text("Report a problem")
                         Text(copied
                             ? "Copied. Paste it into your report."
-                            : "Copies the app and system versions, this \(ThisDevice.name)’s model, your controller types, your picture and control settings, your console’s model and system software, the last minute of your last game’s log, and the last crash report if Couchjet crashed in the past 30 days. Your console’s name, network addresses and keys are left out.")
+                            : "Copies the app and system versions, this \(ThisDevice.name)’s model, your controller types, your picture and control settings, your console’s model and system software, the last minute of your last game’s log, and the last crash report if PPlayer crashed in the past 30 days. Your console’s name, network addresses and keys are left out.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1315,7 +1330,7 @@ private struct DriftCheck: View {
     /// Sticks with a drift deadzone on, and its size.
     private var fixed: [(String, Float)] {
         let d = controllers.deadzone
-        return [("left", d.left), ("right", d.right)].filter { $0.1 > 0 }
+        return [(String(localized: "left"), d.left), (String(localized: "right"), d.right)].filter { $0.1 > 0 }
     }
 
     private var note: String? {
@@ -1327,14 +1342,14 @@ private struct DriftCheck: View {
         guard !fixed.isEmpty else {
             return controllers.drift == nil ? nil : String(localized: "Both sticks rest at center. Nothing to fix.")
         }
-        let pad = controllers.deadzonePad.map { " on every \($0)" } ?? ""
+        let pad = controllers.deadzonePad.map { String(localized: " on every \($0)") } ?? ""
         let lines = fixed.map { stick, dz in
             dz >= Controllers.maxDeadzone
-                ? String(localized: "Couchjet ignores the first 30% of the \(stick) stick’s travel\(pad), which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.")
-                : String(localized: "Couchjet ignores tiny movements of the \(stick) stick\(pad) (up to \(Double(dz).formatted(.percent.precision(.fractionLength(0)))) of a push).")
+                ? String(localized: "PPlayer ignores the first 30% of the \(stick) stick’s travel\(pad), which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.")
+                : String(localized: "PPlayer ignores tiny movements of the \(stick) stick\(pad) (up to \(Double(dz).formatted(.percent.precision(.fractionLength(0)))) of a push).")
         }
         let capped = fixed.contains { $0.1 >= Controllers.maxDeadzone }
-        return (capped ? lines : lines + ["If games still move on their own, check again."]).joined(separator: " ")
+        return (capped ? lines : lines + [String(localized: "If games still move on their own, check again.")]).joined(separator: " ")
     }
 }
 

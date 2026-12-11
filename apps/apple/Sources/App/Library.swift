@@ -8,6 +8,7 @@ final class Library {
     private static let consolesKey = "library.consoles"
     private static let selectionKey = "library.selection"
     private static let lastPlayedKey = "library.lastPlayed"
+    private static let defaultConsoleKey = "library.defaultConsole"
     private static let hiddenInternetKey = "library.hiddenInternet"
     private static let signInOfferKey = "library.signInOfferDismissed"
     private static let welcomedKey = "library.welcomed"
@@ -59,6 +60,47 @@ final class Library {
     private(set) var lastPlayedID: Console.ID? {
         didSet { memory?.set(lastPlayedID, forKey: Self.lastPlayedKey) }
     }
+    /// The default console (right-click › Set as Default): Couchjet starts playing it when it
+    /// opens. Kept in the app's own defaults, through the id changes `lastPlayedID` follows.
+    private(set) var defaultConsoleID: Console.ID? {
+        didSet { memory?.set(defaultConsoleID, forKey: Self.defaultConsoleKey) }
+    }
+    @ObservationIgnored private var playedDefault = false
+
+    /// Makes `id` the default console, or none when it already is.
+    func toggleDefault(_ id: Console.ID) {
+        defaultConsoleID = defaultConsoleID == id ? nil : id
+    }
+
+    /// Once per launch, after the first search: plays the default console if it is set up and
+    /// answered on this network (asleep is fine, playing wakes it).
+    func playDefaultOnce() {
+        guard !playedDefault else { return }
+        playedDefault = true
+        guard let c = defaultConsoleID.flatMap(console), c.isPaired, c.state != .unreachable else { return }
+        requestPlay(c.id)
+    }
+
+    /// Settings › Quick Launch, with a default console set up: at launch the game opens
+    /// straight away, without waiting for the search, and the library stays out of sight
+    /// until the game window closes. A console that doesn't answer says so in that window.
+    var quickLaunches: Bool {
+        !playedDefault && UserDefaults.standard.object(forKey: SettingKey.quickLaunch) as? Bool ?? true
+            && defaultConsoleID.flatMap(console)?.isPaired == true
+    }
+
+    #if os(macOS)
+    /// The library window has just been made: under Quick Launch it leaves before it is seen,
+    /// and the default console starts.
+    func quickLaunch(hiding window: NSWindow) {
+        guard quickLaunches, let id = defaultConsoleID else { return }
+        playedDefault = true
+        libraryHidden = true
+        window.orderOut(nil)
+        requestPlay(id)
+    }
+    #endif
+
     /// A line for the library to show once, from something started outside it (the widget).
     var notice: String?
     var selection: Console.ID? {
@@ -269,6 +311,7 @@ final class Library {
         let last = memory?.string(forKey: Self.selectionKey)
         selection = consoles.first { $0.id == last }?.id ?? consoles.first?.id
         lastPlayedID = memory?.string(forKey: Self.lastPlayedKey)
+        defaultConsoleID = memory?.string(forKey: Self.defaultConsoleKey)
         // Someone with a console or a sign-in from before has been here: no welcome for them.
         let known = !consoles.isEmpty || Pairing.accountID != nil
         if known { memory?.set(true, forKey: Self.welcomedKey) }
@@ -390,6 +433,9 @@ final class Library {
         if let last = lastPlayedID, console(last) == nil {
             lastPlayedID = Self.remapped(last, before: before, after: consoles)
         }
+        if let id = defaultConsoleID, console(id) == nil {
+            defaultConsoleID = Self.remapped(id, before: before, after: consoles)
+        }
     }
 
     func add(address: String) async throws {
@@ -414,7 +460,7 @@ final class Library {
     /// console set up here already keeps its keys. Returns a line for the person.
     func importConsoles(_ data: Data) async -> String {
         guard let entries = ConsoleTransfer.decode(data), !entries.isEmpty else {
-            return String(localized: "That file has no PlayStations Couchjet can read.")
+            return String(localized: "That file has no PlayStations PPlayer can read.")
         }
         if Pairing.accountID == nil, let id = entries.compactMap(\.psnAccountId).first(where: { !$0.isEmpty }) {
             Pairing.accountID = id
@@ -663,6 +709,7 @@ final class Library {
         lastGames[id] = nil
         if selection == id { selection = consoles.first?.id }
         if lastPlayedID == id { lastPlayedID = nil }
+        if defaultConsoleID == id { defaultConsoleID = nil }
     }
 
     func update(_ id: Console.ID, _ change: (inout Console) -> Void) {

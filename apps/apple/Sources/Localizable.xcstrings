@@ -14,12 +14,12 @@
         }
       }
     },
-    " It replaces the extra bitrate of Sharpest.": {
+    " It replaces the extra bitrate of Sharp.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "它会取代“最清晰”的额外码率。"
+            "value": "它会取代“清晰”的额外码率。"
           }
         }
       }
@@ -54,6 +54,16 @@
         }
       }
     },
+    " on every %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（对每个 %@ 生效）"
+          }
+        }
+      }
+    },
     "%@": {
       "shouldTranslate": false
     },
@@ -76,6 +86,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 电量"
+          }
+        }
+      }
+    },
+    "%@ connected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已连接"
           }
         }
       }
@@ -106,6 +126,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 未能唤醒。请在 PS5 上前往“设置 › 系统 › 节电 › 待机模式中可用的功能”，然后开启“保持连接到互联网”和“允许通过网络开启 PS5”。"
+          }
+        }
+      }
+    },
+    "%@ disconnected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已断开"
           }
         }
       }
@@ -407,12 +437,32 @@
         }
       }
     },
+    "A panel in the style of Apple's Metal HUD: frame rate, each frame's time by stage, and a graph of the last minute.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Metal HUD 风格的面板：帧率、每帧各阶段耗时，以及最近一分钟的帧率曲线。"
+          }
+        }
+      }
+    },
     "A short chime when a game starts or ends.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "游戏开始或结束时播放简短提示音。"
+          }
+        }
+      }
+    },
+    "A stick near its centre reads as centred, so a worn stick doesn't creep. The drift check's own measure wins where it has one.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摇杆接近中心时按回中处理，磨损的摇杆就不会自己慢慢移动。做过漂移检查的手柄用检查测出的数值。"
           }
         }
       }
@@ -507,6 +557,26 @@
         }
       }
     },
+    "As Direct, but each frame waits for the screen's refresh. No tearing, about 1 ms more.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同直接呈现，但每帧等屏幕刷新再上屏。不撕裂，多约 1 ms。"
+          }
+        }
+      }
+    },
+    "As Direct, but each frame waits for the screen’s refresh. No tearing, about 1 ms more.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同直接呈现，但每帧等屏幕刷新再上屏。不撕裂，多约 1 ms。"
+          }
+        }
+      }
+    },
     "Asking PlayStation Network…": {
       "localizations": {
         "zh-Hans": {
@@ -553,6 +623,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动"
+          }
+        }
+      }
+    },
+    "Automatic and Standard show the picture as the console sends it. Change the range only if blacks look grey or shadows lose detail. Wider gamuts make colors more saturated.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“自动”和“标准”按主机发送的原样显示画面。只有在黑色发灰或暗部丢失细节时才需要改范围。更宽的色域会让颜色更饱和。"
           }
         }
       }
@@ -707,32 +787,12 @@
         }
       }
     },
-    "Brighter Colors (HDR)": {
+    "Brighter highlights and richer color on an HDR screen. Sharpening, Super Resolution and Super Sampling apply to SDR only.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更明亮的色彩（HDR）"
-          }
-        }
-      }
-    },
-    "Brighter colors (HDR)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更明亮的色彩（HDR）"
-          }
-        }
-      }
-    },
-    "Brighter highlights and richer color on an HDR screen. Turns off the options below.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 HDR 屏幕上呈现更亮的高光和更丰富的色彩。会关闭下方选项。"
+            "value": "在 HDR 屏幕上呈现更亮的高光和更丰富的色彩。锐化、超分辨率和超采样只对 SDR 生效。"
           }
         }
       }
@@ -753,6 +813,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "按钮"
+          }
+        }
+      }
+    },
+    "Calibrate": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪校准"
+          }
+        }
+      }
+    },
+    "Calibrating… Keep the controller still.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在校准…请保持手柄静止。"
           }
         }
       }
@@ -927,12 +1007,12 @@
         }
       }
     },
-    "Choose what each button does in games. Couchjet’s menus keep the usual buttons.": {
+    "Choose what each button does in games. PPlayer’s menus keep the usual buttons.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择每个按钮在游戏中的功能。Couchjet 的菜单仍使用常规按钮。"
+            "value": "选择每个按钮在游戏中的功能。PPlayer 的菜单仍使用常规按钮。"
           }
         }
       }
@@ -993,6 +1073,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "电视上的配对码"
+          }
+        }
+      }
+    },
+    "Color": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "色彩空间"
+          }
+        }
+      }
+    },
+    "Connect the DualSense controller and lay it still on a flat surface, then click Calibrate to calibrate the controller's gyroscope.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请连接 DualSense 手柄，并将其平稳放在平坦的表面上，然后点击“陀螺仪校准”来校准手柄的陀螺仪。"
           }
         }
       }
@@ -1117,6 +1217,36 @@
         }
       }
     },
+    "Controller Feedback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制器反馈"
+          }
+        }
+      }
+    },
+    "Controller Gyroscope": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制器陀螺仪"
+          }
+        }
+      }
+    },
+    "Controller Gyroscope, Corrected": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制器陀螺仪 修正"
+          }
+        }
+      }
+    },
     "Controller battery": {
       "localizations": {
         "zh-Hans": {
@@ -1137,12 +1267,12 @@
         }
       }
     },
-    "Copies the app and system versions, this %@’s model, your controller types, your picture and control settings, your console’s model and system software, the last minute of your last game’s log, and the last crash report if Couchjet crashed in the past 30 days. Your console’s name, network addresses and keys are left out.": {
+    "Copies the app and system versions, this %@’s model, your controller types, your picture and control settings, your console’s model and system software, the last minute of your last game’s log, and the last crash report if PPlayer crashed in the past 30 days. Your console’s name, network addresses and keys are left out.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制 App 和系统版本、这台 %@ 的型号、你的手柄类型、画面和控制设置、主机型号和系统软件、上一局游戏日志的最后一分钟，以及过去 30 天内 Couchjet 崩溃时的最近一份崩溃报告。不含主机名称、网络地址和密钥。"
+            "value": "复制 App 和系统版本、这台 %@ 的型号、你的手柄类型、画面和控制设置、主机型号和系统软件、上一局游戏日志的最后一分钟，以及过去 30 天内 PPlayer 崩溃时的最近一份崩溃报告。不含主机名称、网络地址和密钥。"
           }
         }
       }
@@ -1153,79 +1283,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "复制报告"
-          }
-        }
-      }
-    },
-    "Couchjet": {
-      "shouldTranslate": false
-    },
-    "Couchjet can’t see your network": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 无法访问你的网络"
-          }
-        }
-      }
-    },
-    "Couchjet changes language the next time it opens.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 将在下次打开时更改语言。"
-          }
-        }
-      }
-    },
-    "Couchjet doesn’t have the setup for this PlayStation anymore. Set it up again to play.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 中已没有此 PlayStation 的设置。请重新设置后再游玩。"
-          }
-        }
-      }
-    },
-    "Couchjet ignores the first 30%% of the %@ stick’s travel%@, which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 会忽略%@摇杆前 30%% 的行程%@，但可能无法完全消除漂移。清洁摇杆周围或维修通常可以解决。"
-          }
-        }
-      }
-    },
-    "Couchjet ignores tiny movements of the %@ stick%@ (up to %@ of a push).": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 会忽略%@摇杆的微小移动%@（最多到推动幅度的 %@）。"
-          }
-        }
-      }
-    },
-    "Couchjet is free software under the GNU AGPL 3.0. It is built with these open-source packages, each under its own license.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 是基于 GNU AGPL 3.0 的自由软件。它使用了以下开源软件包构建，每个软件包均有各自的许可。"
-          }
-        }
-      }
-    },
-    "Couchjet isn’t allowed to use the microphone. Turn it on in %@ › Microphone.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couchjet 未获准使用麦克风。请在“%@ › 麦克风”中开启。"
           }
         }
       }
@@ -1355,7 +1412,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更锐利的色彩边缘"
+            "value": "色度滤波"
           }
         }
       }
@@ -1450,6 +1507,16 @@
         }
       }
     },
+    "Decode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解码"
+          }
+        }
+      }
+    },
     "Delay": {
       "localizations": {
         "zh-Hans": {
@@ -1466,6 +1533,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "描述你的反馈…"
+          }
+        }
+      }
+    },
+    "Detailed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "详细"
+          }
+        }
+      }
+    },
+    "Direct": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接呈现"
+          }
+        }
+      }
+    },
+    "Direct with Vertical Sync": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接呈现 + 垂直同步"
+          }
+        }
+      }
+    },
+    "Disabled": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "禁用"
           }
         }
       }
@@ -1490,12 +1597,32 @@
         }
       }
     },
+    "Display Link": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示链接"
+          }
+        }
+      }
+    },
     "Does nothing by default.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "默认无操作。"
+          }
+        }
+      }
+    },
+    "Double Buffered": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双缓冲"
           }
         }
       }
@@ -1510,12 +1637,22 @@
         }
       }
     },
-    "Downloads in the background and installs when you quit Couchjet. Off: Couchjet asks first.": {
+    "Downloads in the background and installs when you quit PPlayer. Off: PPlayer asks first.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在后台下载，并在退出 Couchjet 时安装。关闭后，Couchjet 会先询问你。"
+            "value": "在后台下载，并在退出 PPlayer 时安装。关闭后，PPlayer 会先询问你。"
+          }
+        }
+      }
+    },
+    "Dropped": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "丢帧"
           }
         }
       }
@@ -1532,6 +1669,16 @@
     },
     "DualShock 4": {
       "shouldTranslate": false
+    },
+    "Each frame goes up as soon as it is decoded. The best balance: every frame shown, about 22 ms.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每帧解码完立即上屏。最均衡：不丢帧，约 22 ms。"
+          }
+        }
+      }
     },
     "Each number goes up to 255, as in 192.168.1.30.": {
       "localizations": {
@@ -1583,6 +1730,16 @@
         }
       }
     },
+    "Enhancement": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面增强"
+          }
+        }
+      }
+    },
     "Enlarges the picture to hide most of the bars, but keeps scores and maps on screen.": {
       "localizations": {
         "zh-Hans": {
@@ -1615,6 +1772,16 @@
     },
     "Esc": {
       "shouldTranslate": false
+    },
+    "Every movement of the sticks reaches the game.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摇杆的每一点移动都会传给游戏。"
+          }
+        }
+      }
     },
     "Excellent": {
       "localizations": {
@@ -1736,6 +1903,16 @@
         }
       }
     },
+    "Filters the picture's color more finely, for crisper colored text and icons.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更精细地处理画面色彩，让彩色文字和图标更清晰。"
+          }
+        }
+      }
+    },
     "Find your PlayStation": {
       "localizations": {
         "zh-Hans": {
@@ -1786,6 +1963,26 @@
         }
       }
     },
+    "Fixed Shape": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定比例"
+          }
+        }
+      }
+    },
+    "Follow the Screen": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随屏幕"
+          }
+        }
+      }
+    },
     "Frame Rate": {
       "localizations": {
         "zh-Hans": {
@@ -1802,6 +1999,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "帧率"
+          }
+        }
+      }
+    },
+    "Frame rate, delay and data in a line at the corner of the game.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在画面右上角用一行显示帧率、延迟和码率。"
           }
         }
       }
@@ -1832,6 +2039,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "派对中的好友会通过这台 %@ 的麦克风听到你的声音。"
+          }
+        }
+      }
+    },
+    "Full Range": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全范围"
+          }
+        }
+      }
+    },
+    "Full Touch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整触控"
           }
         }
       }
@@ -1892,6 +2119,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "游戏音量"
+          }
+        }
+      }
+    },
+    "Games that aim or steer by tilting the controller get its motion as it is.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用倾斜手柄来瞄准或转向的游戏会原样收到手柄的动作。"
+          }
+        }
+      }
+    },
+    "Gamut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "色域"
           }
         }
       }
@@ -2006,8 +2253,58 @@
         }
       }
     },
+    "Gyroscope Calibration": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪校准"
+          }
+        }
+      }
+    },
+    "Gyroscope Calibration…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪校准…"
+          }
+        }
+      }
+    },
+    "Gyroscope Feedback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪反馈"
+          }
+        }
+      }
+    },
+    "Gyroscope calibrated. Corrected motion is on.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪已校准，已开启修正。"
+          }
+        }
+      }
+    },
     "HDR": {
       "shouldTranslate": false
+    },
+    "HDR Range": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HDR 范围"
+          }
+        }
+      }
     },
     "Help": {
       "localizations": {
@@ -2019,12 +2316,62 @@
         }
       }
     },
+    "Quick Launch": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速启动"
+          }
+        }
+      }
+    },
+    "With a default console, PPlayer opens straight into its game. The main window shows when the game closes.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设有默认主机时，PPlayer 打开后直接进入串流，不显示主窗口；关闭串流后再显示主窗口。"
+          }
+        }
+      }
+    },
+    "Remember Window Position": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记住窗口位置"
+          }
+        }
+      }
+    },
+    "Windows open where you last left them, on the same display. If that display isn’t connected, they open on the main one.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口会在上次关闭的位置和显示器上打开。如果那台显示器未连接，则在主显示器上打开。"
+          }
+        }
+      }
+    },
     "Hide the Main Window While Playing": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "游戏时隐藏主窗口"
+          }
+        }
+      }
+    },
+    "High": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高"
           }
         }
       }
@@ -2079,12 +2426,22 @@
         }
       }
     },
-    "If you’re asked to let Couchjet find devices on your network, choose Allow.": {
+    "If games still move on their own, check again.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "如果系统询问是否允许 Couchjet 查找网络中的设备，请选择“允许”。"
+            "value": "如果游戏里仍会自己移动，请再检查一次。"
+          }
+        }
+      }
+    },
+    "If you’re asked to let PPlayer find devices on your network, choose Allow.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果系统询问是否允许 PPlayer 查找网络中的设备，请选择“允许”。"
           }
         }
       }
@@ -2289,6 +2646,16 @@
         }
       }
     },
+    "Latency Mode applies from the next game. Super Resolution and Super Sampling use MetalFX and cost GPU time; HDR pictures are not enlarged.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延迟模式在下次开始游戏时生效。超分辨率和超采样使用 MetalFX，会占用显卡时间；HDR 画面不会被放大。"
+          }
+        }
+      }
+    },
     "Left arrow": {
       "localizations": {
         "zh-Hans": {
@@ -2384,17 +2751,27 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "浅色"
+            "value": "轻"
           }
         }
       }
     },
-    "Local Network is turned off for Couchjet, so it can’t reach your PlayStation. Turn it on in %@ › Local Network.": {
+    "Limited Range": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couchjet 的本地网络权限已关闭，因此无法连接你的 PlayStation。请在 %@ › 本地网络中打开。"
+            "value": "限制范围"
+          }
+        }
+      }
+    },
+    "Local Network is turned off for PPlayer, so it can’t reach your PlayStation. Turn it on in %@ › Local Network.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 的本地网络权限已关闭，因此无法连接你的 PlayStation。请在 %@ › 本地网络中打开。"
           }
         }
       }
@@ -2429,12 +2806,32 @@
         }
       }
     },
+    "Loss": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "丢包"
+          }
+        }
+      }
+    },
     "Lost on network": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "网络丢包"
+          }
+        }
+      }
+    },
+    "Low": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "低"
           }
         }
       }
@@ -2475,6 +2872,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "手动码率"
+          }
+        }
+      }
+    },
+    "Match Window": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随窗口"
           }
         }
       }
@@ -2522,12 +2929,32 @@
         }
       }
     },
+    "Microphone On from the Next Game": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风将从下一局开启"
+          }
+        }
+      }
+    },
     "Middle click": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "中键点按"
+          }
+        }
+      }
+    },
+    "Minimal": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "简洁"
           }
         }
       }
@@ -2672,6 +3099,16 @@
         }
       }
     },
+    "Mute When in the Background": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切到其他 App 时静音"
+          }
+        }
+      }
+    },
     "Mute game sound": {
       "localizations": {
         "zh-Hans": {
@@ -2712,12 +3149,22 @@
         }
       }
     },
-    "New keys can be saved once Couchjet has found this PlayStation with a search.": {
+    "Network": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couchjet 搜索到这台 PlayStation 之后，才能保存新密钥。"
+            "value": "网络"
+          }
+        }
+      }
+    },
+    "New keys can be saved once PPlayer has found this PlayStation with a search.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 搜索到这台 PlayStation 之后，才能保存新密钥。"
           }
         }
       }
@@ -2728,6 +3175,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nintendo 布局"
+          }
+        }
+      }
+    },
+    "No Correction": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无修正"
           }
         }
       }
@@ -2778,6 +3235,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "未连接手柄"
+          }
+        }
+      }
+    },
+    "No controller with a gyroscope": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有带陀螺仪的手柄"
+          }
+        }
+      }
+    },
+    "No controller with a gyroscope is connected.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有连接带陀螺仪的手柄。"
           }
         }
       }
@@ -2922,6 +3399,16 @@
         }
       }
     },
+    "Only a press of the touchpad reaches the game, so a resting thumb moves nothing.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有按下触控板才会传给游戏，拇指搭在上面不会误触。"
+          }
+        }
+      }
+    },
     "Open Bluetooth settings": {
       "localizations": {
         "zh-Hans": {
@@ -2942,12 +3429,12 @@
         }
       }
     },
-    "Opens Couchjet and starts playing on your PlayStation.": {
+    "Opens PPlayer and starts playing on your PlayStation.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 Couchjet 并开始在你的 PlayStation 上游戏。"
+            "value": "打开 PPlayer 并开始在你的 PlayStation 上游戏。"
           }
         }
       }
@@ -2988,6 +3475,89 @@
           "stringUnit": {
             "state": "translated",
             "value": "通过互联网"
+          }
+        }
+      }
+    },
+    "PPlayer": {
+      "shouldTranslate": false
+    },
+    "PPlayer can’t see your network": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 无法访问你的网络"
+          }
+        }
+      }
+    },
+    "PPlayer changes language the next time it opens.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 将在下次打开时更改语言。"
+          }
+        }
+      }
+    },
+    "PPlayer doesn’t have the setup for this PlayStation anymore. Set it up again to play.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 中已没有此 PlayStation 的设置。请重新设置后再游玩。"
+          }
+        }
+      }
+    },
+    "PPlayer ignores the first 30%% of the %@ stick’s travel%@, which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 会忽略%@摇杆前 30%% 的行程%@，但可能无法完全消除漂移。清洁摇杆周围或维修通常可以解决。"
+          }
+        }
+      }
+    },
+    "PPlayer ignores tiny movements of the %@ stick%@ (up to %@ of a push).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 会忽略%@摇杆的微小移动%@（最多到推动幅度的 %@）。"
+          }
+        }
+      }
+    },
+    "PPlayer is free software under the GNU AGPL 3.0. It is built with these open-source packages, each under its own license.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 是基于 GNU AGPL 3.0 的自由软件。它使用了以下开源软件包构建，每个软件包均有各自的许可。"
+          }
+        }
+      }
+    },
+    "PPlayer isn’t allowed to use the microphone. Turn it on in %@ › Microphone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PPlayer 未获准使用麦克风。请在“%@ › 麦克风”中开启。"
+          }
+        }
+      }
+    },
+    "PPlayer starts playing it when it opens.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 PPlayer 时自动开始玩这台主机。"
           }
         }
       }
@@ -3072,6 +3642,16 @@
         }
       }
     },
+    "Performance Monitor": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "性能监视"
+          }
+        }
+      }
+    },
     "Picks what looks best on your screen. Good for most people.": {
       "localizations": {
         "zh-Hans": {
@@ -3088,6 +3668,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "画面"
+          }
+        }
+      }
+    },
+    "Picture Filters": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面滤镜"
           }
         }
       }
@@ -3284,6 +3874,16 @@
         }
       }
     },
+    "Present Mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上屏模式"
+          }
+        }
+      }
+    },
     "Press Create to capture": {
       "localizations": {
         "zh-Hans": {
@@ -3374,6 +3974,16 @@
         }
       }
     },
+    "Quality Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画质设置"
+          }
+        }
+      }
+    },
     "Quick Menu": {
       "localizations": {
         "zh-Hans": {
@@ -3410,6 +4020,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "R3（按下右摇杆）"
+          }
+        }
+      }
+    },
+    "RTT": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "往返延迟"
+          }
+        }
+      }
+    },
+    "Range": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "范围"
           }
         }
       }
@@ -3574,12 +4204,12 @@
         }
       }
     },
-    "Restart Couchjet": {
+    "Restart PPlayer": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新启动 Couchjet"
+            "value": "重新启动 PPlayer"
           }
         }
       }
@@ -3630,6 +4260,19 @@
           "stringUnit": {
             "state": "translated",
             "value": "右键点按"
+          }
+        }
+      }
+    },
+    "SDR": {
+      "shouldTranslate": false
+    },
+    "SDR Range": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SDR 范围"
           }
         }
       }
@@ -3814,6 +4457,16 @@
         }
       }
     },
+    "Set as Default": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为默认"
+          }
+        }
+      }
+    },
     "Set up from the file: %lld.": {
       "localizations": {
         "zh-Hans": {
@@ -3914,6 +4567,16 @@
         }
       }
     },
+    "Sharp": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清晰"
+          }
+        }
+      }
+    },
     "Sharper Picture": {
       "localizations": {
         "zh-Hans": {
@@ -3930,16 +4593,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "内建显示器上画面更清晰"
-          }
-        }
-      }
-    },
-    "Sharpest": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最清晰"
           }
         }
       }
@@ -4057,12 +4710,12 @@
         }
       }
     },
-    "Sign in to set up a PlayStation on this %@. Your password goes to Sony, not to Couchjet.": {
+    "Sign in to set up a PlayStation on this %@. Your password goes to Sony, not to PPlayer.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "登录以在这台 %@ 上设置 PlayStation。你的密码会发送给 Sony，而不是 Couchjet。"
+            "value": "登录以在这台 %@ 上设置 PlayStation。你的密码会发送给 Sony，而不是 PPlayer。"
           }
         }
       }
@@ -4077,12 +4730,12 @@
         }
       }
     },
-    "Signed in to PlayStation Network. Couchjet uses your account to set up a PlayStation on this %@.": {
+    "Signed in to PlayStation Network. PPlayer uses your account to set up a PlayStation on this %@.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已登录 PlayStation Network。Couchjet 会使用你的账户在这台 %@ 上设置 PlayStation。"
+            "value": "已登录 PlayStation Network。PPlayer 会使用你的账户在这台 %@ 上设置 PlayStation。"
           }
         }
       }
@@ -4127,12 +4780,22 @@
         }
       }
     },
+    "Smooth": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流畅"
+          }
+        }
+      }
+    },
     "Smoother Skies and Shadows": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更流畅的天空和阴影"
+            "value": "柔和色带"
           }
         }
       }
@@ -4157,12 +4820,12 @@
         }
       }
     },
-    "Smoothest on slow Wi-Fi": {
+    "Smooths the stepped bands a compressed picture leaves in skies and shadows.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "弱网最流畅"
+            "value": "平滑压缩画面在天空和阴影中留下的色带。"
           }
         }
       }
@@ -4247,6 +4910,16 @@
         }
       }
     },
+    "Standard": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标准"
+          }
+        }
+      }
+    },
     "Start in Full Screen": {
       "localizations": {
         "zh-Hans": {
@@ -4257,12 +4930,22 @@
         }
       }
     },
-    "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this %@ is yours. Your password goes to Sony, not to Couchjet. Then you’ll type a code from your TV, so stay near the console.": {
+    "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this %@ is yours. Your password goes to Sony, not to PPlayer. Then you’ll type a code from your TV, so stay near the console.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "第 1 步，共 2 步。登录 PlayStation Network，让你的 PlayStation 知道这台 %@ 属于你。你的密码会发送给 Sony，而不是 Couchjet。之后你需要输入电视上的配对码，所以请留在主机附近。"
+            "value": "第 1 步，共 2 步。登录 PlayStation Network，让你的 PlayStation 知道这台 %@ 属于你。你的密码会发送给 Sony，而不是 PPlayer。之后你需要输入电视上的配对码，所以请留在主机附近。"
+          }
+        }
+      }
+    },
+    "Stick Correction": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摇杆修正"
           }
         }
       }
@@ -4367,12 +5050,52 @@
         }
       }
     },
+    "Super Resolution": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超分辨率"
+          }
+        }
+      }
+    },
+    "Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged. Present Mode applies from the next game.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超分辨率和超采样使用 MetalFX 让放大后的画面更清晰，会占用显卡时间；HDR 画面不会被放大。上屏模式在下次开始游戏时生效。"
+          }
+        }
+      }
+    },
+    "Super Sampling": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超采样"
+          }
+        }
+      }
+    },
     "Swaps A with B and X with Y, for controllers with A on the right.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "交换 A 与 B、X 与 Y，适用于 A 键在右侧的手柄。"
+          }
+        }
+      }
+    },
+    "Swipes and presses reach the game.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滑动和按压都会传给游戏。"
           }
         }
       }
@@ -4450,12 +5173,12 @@
         }
       }
     },
-    "That file has no PlayStations Couchjet can read.": {
+    "That file has no PlayStations PPlayer can read.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这个文件里没有 Couchjet 能读取的 PlayStation 主机。"
+            "value": "这个文件里没有 PPlayer 能读取的 PlayStation 主机。"
           }
         }
       }
@@ -4560,6 +5283,16 @@
         }
       }
     },
+    "The console gets no motion, as if the controller had no sensors.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主机收不到任何动作，如同手柄没有体感传感器。"
+          }
+        }
+      }
+    },
     "The console is slow to answer: check that it's on the same home network.": {
       "localizations": {
         "zh-Hans": {
@@ -4580,12 +5313,12 @@
         }
       }
     },
-    "The file holds the keys Couchjet uses to connect and your PlayStation Network sign-in, so anyone with it can play your consoles and use your account. Keep it somewhere private.": {
+    "The file holds the keys PPlayer uses to connect and your PlayStation Network sign-in, so anyone with it can play your consoles and use your account. Keep it somewhere private.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文件中包含 Couchjet 连接主机所用的密钥和你的 PlayStation Network 登录凭证，拿到它的人都能玩你的主机、使用你的账号。请妥善保管。"
+            "value": "文件中包含 PPlayer 连接主机所用的密钥和你的 PlayStation Network 登录凭证，拿到它的人都能玩你的主机、使用你的账号。请妥善保管。"
           }
         }
       }
@@ -4596,6 +5329,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "画面一出现，游戏就自动进入全屏。"
+          }
+        }
+      }
+    },
+    "The game goes quiet while another app is in front, and comes back with PPlayer.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他 App 在前台时游戏静音，回到 PPlayer 后恢复。"
+          }
+        }
+      }
+    },
+    "The gyroscope didn't answer. Try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "陀螺仪没有响应，请再试一次。"
           }
         }
       }
@@ -4620,12 +5373,42 @@
         }
       }
     },
+    "The quick menu's readout, with the time spent on each frame, kept at the corner.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷菜单里的统计面板（含每帧耗时）常驻画面右上角。"
+          }
+        }
+      }
+    },
     "The right trigger clicks, the left one pushes back.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "右扳机有段落感，左扳机有阻力。"
+          }
+        }
+      }
+    },
+    "The same, less the drift measured by Gyroscope Calibration, so a still controller reads still.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同上，但减去陀螺仪校准测得的漂移，静止的手柄读数就是静止。"
+          }
+        }
+      }
+    },
+    "The screen's own clock paces the frames. The steadiest, about 42 ms.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "由屏幕自己的时钟控制节奏。最稳，约 42 ms。"
           }
         }
       }
@@ -4700,12 +5483,12 @@
         }
       }
     },
-    "This copy of Couchjet was built from source, so it doesn’t check for updates.": {
+    "This copy of PPlayer was built from source, so it doesn’t check for updates.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此 Couchjet 副本是从源代码构建的，因此不会检查更新。"
+            "value": "此 PPlayer 副本是从源代码构建的，因此不会检查更新。"
           }
         }
       }
@@ -4740,6 +5523,26 @@
         }
       }
     },
+    "Touchpad Feedback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触控板反馈"
+          }
+        }
+      }
+    },
+    "Touchpad Press Only": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅转发触控板按键"
+          }
+        }
+      }
+    },
     "Touchpad press": {
       "localizations": {
         "zh-Hans": {
@@ -4760,12 +5563,32 @@
         }
       }
     },
+    "Trigger Feedback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扳机反馈"
+          }
+        }
+      }
+    },
     "Triggers that push back": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "会产生阻力的扳机"
+          }
+        }
+      }
+    },
+    "Trims the sides of the picture to %@ and shows the rest whole, for a screen of that shape.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把画面左右两边裁成 %@，剩下的部分完整显示，适合这个比例的屏幕。"
           }
         }
       }
@@ -4806,6 +5629,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭修复"
+          }
+        }
+      }
+    },
+    "Turn On Microphone": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启麦克风"
           }
         }
       }
@@ -4900,6 +5733,16 @@
         }
       }
     },
+    "Two drawables instead of three: about 6 ms, but frames are dropped when one is late.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用两块画布代替三块：约 6 ms，但有帧来晚时会丢帧。"
+          }
+        }
+      }
+    },
     "Type its IP address. On the PlayStation, it’s under Settings › Network › Connection Status.": {
       "localizations": {
         "zh-Hans": {
@@ -4916,6 +5759,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入你在 %@ 上登录时使用的 4 位登录密码。"
+          }
+        }
+      }
+    },
+    "Ultra": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "超高"
           }
         }
       }
@@ -4990,6 +5843,16 @@
         }
       }
     },
+    "Use HDR": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启 HDR"
+          }
+        }
+      }
+    },
     "Use a code from your TV instead": {
       "localizations": {
         "zh-Hans": {
@@ -5030,8 +5893,28 @@
         }
       }
     },
+    "Vibration Feedback": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "震动反馈"
+          }
+        }
+      }
+    },
     "View": {
       "shouldTranslate": false
+    },
+    "Vivid": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鲜艳"
+          }
+        }
+      }
     },
     "Voice chat": {
       "localizations": {
@@ -5049,6 +5932,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "音量"
+          }
+        }
+      }
+    },
+    "Volume Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音量设置"
           }
         }
       }
@@ -5226,6 +6119,16 @@
         }
       }
     },
+    "Zeroing Correction": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回零修正"
+          }
+        }
+      }
+    },
     "clear picture": {
       "localizations": {
         "zh-Hans": {
@@ -5256,12 +6159,42 @@
         }
       }
     },
+    "late": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "迟到"
+          }
+        }
+      }
+    },
+    "left": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左"
+          }
+        }
+      }
+    },
     "no frames dropped": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "无掉帧"
+          }
+        }
+      }
+    },
+    "right": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右"
           }
         }
       }

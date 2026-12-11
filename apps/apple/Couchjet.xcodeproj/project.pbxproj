@@ -15,6 +15,7 @@
 		10ED235B0C876A3A7B839650 /* Motion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADE3234AC916470A9E5A5E6 /* Motion.swift */; };
 		1394EBD574818056D0886C9E /* WidgetLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A15E178BF0A1F83FA08597 /* WidgetLinkTests.swift */; };
 		14DBDACF9594BE4B50D88FA6 /* ButtonMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0D4FB2920FF8BEA81746EE8 /* ButtonMap.swift */; };
+		17F94FB6D5A6243AD9BD7106 /* ControllerOptionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7E0B698289C6DFB547B912 /* ControllerOptionsTests.swift */; };
 		18F27ACAA57A4330D045AAD6 /* LastCrashTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65EE38CDDD6A0948A82E7D7C /* LastCrashTests.swift */; };
 		1FBA12141F7483A0A7583897 /* LANEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = D07B83B78EBD1FD490F0E303 /* LANEngine.swift */; };
 		216159039AD3333242E745AC /* InstallCount.swift in Sources */ = {isa = PBXBuildFile; fileRef = C74E510CFCE2EC8E5F60368D /* InstallCount.swift */; };
@@ -72,7 +73,9 @@
 		754E9C025877FDD737219071 /* VPNTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4FB581ADA060100E9CA8672 /* VPNTests.swift */; };
 		77B36065A1622C28870F84C2 /* LastFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A2D4F5C92A5D911644D86E1 /* LastFrames.swift */; };
 		77F8D09D1D8616A2A89EAF3B /* SessionSummaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D71E3A1A179F8DFEF9BFBF22 /* SessionSummaryTests.swift */; };
+		794107056A619D75EB1CBFFE /* ControllerOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BA91D33E70EA9BCC31A701 /* ControllerOptions.swift */; };
 		7C23350B9464A47D2717B02A /* PadFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = B140C059D0977A21A3021085 /* PadFocus.swift */; };
+		7F0BFB925FAF792EA6293599 /* ControllerOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8BA91D33E70EA9BCC31A701 /* ControllerOptions.swift */; };
 		7F955C1056FE08AFDEF0B212 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 2AA4FE322AAD66559977EC6C /* Sparkle */; };
 		80E6D38FFBBCAAFA1CD3383A /* ConsoleDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = D74BD623E62BAB0484758BA2 /* ConsoleDetail.swift */; };
 		835B734A69E955E7DEDF71CA /* AppIcon-Dev.icon in Resources */ = {isa = PBXBuildFile; fileRef = E3A6F6B9F88C86680EE54BAC /* AppIcon-Dev.icon */; };
@@ -90,6 +93,7 @@
 		9C822F3B4BC285133B9C527D /* Chime.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3397EF6BAD82E1D015C7902 /* Chime.swift */; };
 		9D94A4B99C6D4A098D8D29C7 /* ConsoleEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB0A2F98396DD3575A90C6C /* ConsoleEditor.swift */; };
 		A0C51F45DE4689B6F9680761 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34FCA1F0D87F0A250556B4D6 /* Pairing.swift */; };
+		AA5D2F001BAAF33E9E0F59CB /* PictureOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BCF33C6A43377A40DBE7F4B /* PictureOptions.swift */; };
 		B13A6D726F33CD5929F936BC /* licenses.json in Resources */ = {isa = PBXBuildFile; fileRef = 54058F3BCB8342902A21B6D7 /* licenses.json */; };
 		B452B8D315249B89DD9BF694 /* AccountPairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E6ACB47B3B671CE385C164 /* AccountPairingTests.swift */; };
 		B6AE29247E83AB1DA04641FD /* rp_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF4E2C7C0A9BD0F4F8574F3 /* rp_ffi.swift */; };
@@ -135,6 +139,7 @@
 		F8D087858D0404033712FC38 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E408D39381EC685825AD30 /* Sheets.swift */; };
 		FA8E7C715221197121184F3A /* SignInFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 332A5463216E490120B2ACAF /* SignInFile.swift */; };
 		FDF7D2B8536E4BF7B602229F /* PSNSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF8FD14DC76CE6A8BBB6FB6 /* PSNSignIn.swift */; };
+		FE927DB10EDF9D2DB32B8687 /* PictureOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BCF33C6A43377A40DBE7F4B /* PictureOptions.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -197,10 +202,12 @@
 		0E7E3030E3964E3454CBB194 /* StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamView.swift; sourceTree = "<group>"; };
 		14C4D29E6414F4427EEB66ED /* VPN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPN.swift; sourceTree = "<group>"; };
 		19CCEF2C2A1350D355ADECB6 /* LastCrash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LastCrash.swift; sourceTree = "<group>"; };
+		1A7E0B698289C6DFB547B912 /* ControllerOptionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerOptionsTests.swift; sourceTree = "<group>"; };
 		1CF8FD14DC76CE6A8BBB6FB6 /* PSNSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PSNSignIn.swift; sourceTree = "<group>"; };
 		2048F08A492D390EF4B7B2A4 /* MiniWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniWindowTests.swift; sourceTree = "<group>"; };
 		264CADC2F547165A5F7BF8FD /* StreamSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamSessionTests.swift; sourceTree = "<group>"; };
 		27E6ACB47B3B671CE385C164 /* AccountPairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountPairingTests.swift; sourceTree = "<group>"; };
+		2BCF33C6A43377A40DBE7F4B /* PictureOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureOptions.swift; sourceTree = "<group>"; };
 		323718B209B9D572B6E34F31 /* CouchjetApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouchjetApp.swift; sourceTree = "<group>"; };
 		331AF4064A47CCAEF806853D /* Feedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feedback.swift; sourceTree = "<group>"; };
 		332A5463216E490120B2ACAF /* SignInFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInFile.swift; sourceTree = "<group>"; };
@@ -257,6 +264,7 @@
 		DE3F1757E2A6660162EF9CC0 /* ButtonMapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonMapTests.swift; sourceTree = "<group>"; };
 		E3A6F6B9F88C86680EE54BAC /* AppIcon-Dev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "AppIcon-Dev.icon"; sourceTree = "<group>"; };
 		E4FB581ADA060100E9CA8672 /* VPNTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNTests.swift; sourceTree = "<group>"; };
+		E8BA91D33E70EA9BCC31A701 /* ControllerOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerOptions.swift; sourceTree = "<group>"; };
 		EBB548AABDE6148731C1964E /* FirstRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstRun.swift; sourceTree = "<group>"; };
 		F6FAD52291F9FC497D66E64C /* CouchjetTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CouchjetTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9A15E178BF0A1F83FA08597 /* WidgetLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetLinkTests.swift; sourceTree = "<group>"; };
@@ -325,6 +333,7 @@
 				27E6ACB47B3B671CE385C164 /* AccountPairingTests.swift */,
 				DE3F1757E2A6660162EF9CC0 /* ButtonMapTests.swift */,
 				858FF4F42EB8742B44916B3D /* ConsoleTransferTests.swift */,
+				1A7E0B698289C6DFB547B912 /* ControllerOptionsTests.swift */,
 				7B60C2F326C260703DE58A04 /* DiagnosticsReportTests.swift */,
 				5993E6F826C301813BF1CFAB /* FeedbackTests.swift */,
 				706392489B02BD928DE6180B /* InstallCountTests.swift */,
@@ -395,6 +404,7 @@
 				B3397EF6BAD82E1D015C7902 /* Chime.swift */,
 				D74BD623E62BAB0484758BA2 /* ConsoleDetail.swift */,
 				CEB0A2F98396DD3575A90C6C /* ConsoleEditor.swift */,
+				E8BA91D33E70EA9BCC31A701 /* ControllerOptions.swift */,
 				EBB548AABDE6148731C1964E /* FirstRun.swift */,
 				0988AD213B81F86A1373304B /* GlassCompat.swift */,
 				B856E5048F27D8F1ECD745E8 /* Gloss.swift */,
@@ -404,6 +414,7 @@
 				6ADE3234AC916470A9E5A5E6 /* Motion.swift */,
 				D3AA6664F884F711DC050128 /* PictureFit.swift */,
 				051AD1EF2AD634A41E5A44FF /* PictureInPicture.swift */,
+				2BCF33C6A43377A40DBE7F4B /* PictureOptions.swift */,
 				1CF8FD14DC76CE6A8BBB6FB6 /* PSNSignIn.swift */,
 				FE3EC2592A8A94EB78867423 /* QuickMenu.swift */,
 				A8620B444E6047688F25F887 /* SettingsView.swift */,
@@ -688,6 +699,7 @@
 				80E6D38FFBBCAAFA1CD3383A /* ConsoleDetail.swift in Sources */,
 				9D94A4B99C6D4A098D8D29C7 /* ConsoleEditor.swift in Sources */,
 				71E9C6FFDEA2D7111F47CF89 /* ConsoleTransfer.swift in Sources */,
+				7F0BFB925FAF792EA6293599 /* ControllerOptions.swift in Sources */,
 				468223951010CAE861ADD272 /* Controllers.swift in Sources */,
 				E9B0AC8FB2136A96692CC4C5 /* CouchjetApp.swift in Sources */,
 				463FD6456A8D9332520AE0FF /* DiagnosticsReport.swift in Sources */,
@@ -714,6 +726,7 @@
 				A0C51F45DE4689B6F9680761 /* Pairing.swift in Sources */,
 				BF0F310DB6E40E90F5D4258A /* PictureFit.swift in Sources */,
 				23ABDEAAB95725CFBFA5A0AE /* PictureInPicture.swift in Sources */,
+				AA5D2F001BAAF33E9E0F59CB /* PictureOptions.swift in Sources */,
 				391374383F512AA64F87F16D /* Platform.swift in Sources */,
 				92639874CBDB7A610D7ADD1D /* PostHog.swift in Sources */,
 				31D0C38BB57726FB9616AB09 /* QuickMenu.swift in Sources */,
@@ -749,6 +762,7 @@
 				B452B8D315249B89DD9BF694 /* AccountPairingTests.swift in Sources */,
 				43281FED7B9822A2B3B6C53E /* ButtonMapTests.swift in Sources */,
 				51B22B48740A5B8E152AF727 /* ConsoleTransferTests.swift in Sources */,
+				17F94FB6D5A6243AD9BD7106 /* ControllerOptionsTests.swift in Sources */,
 				CC20C2EDD2166D2AC15C7312 /* DiagnosticsReportTests.swift in Sources */,
 				0C16131A0A2ED2288EFC94A7 /* FeedbackTests.swift in Sources */,
 				D3D3C2E6498660ECBD117DE4 /* InstallCountTests.swift in Sources */,
@@ -773,6 +787,7 @@
 				4138221545EF9424F4AF7061 /* ConsoleDetail.swift in Sources */,
 				2D36FD611B881E7783D3FD7C /* ConsoleEditor.swift in Sources */,
 				37EE4631560ECA6502BCB71C /* ConsoleTransfer.swift in Sources */,
+				794107056A619D75EB1CBFFE /* ControllerOptions.swift in Sources */,
 				9B68AE14CF4A37A9DBE18F45 /* Controllers.swift in Sources */,
 				F064BC942590C1D39C5F67F8 /* CouchjetApp.swift in Sources */,
 				DEA99421796C58650211E35E /* DiagnosticsReport.swift in Sources */,
@@ -799,6 +814,7 @@
 				4B79D45D37979957F0862446 /* Pairing.swift in Sources */,
 				DCDA3CFE0809B8B65D195217 /* PictureFit.swift in Sources */,
 				306DFF593415B1017E434A66 /* PictureInPicture.swift in Sources */,
+				FE927DB10EDF9D2DB32B8687 /* PictureOptions.swift in Sources */,
 				EF58357EFC04C00E9DB51677 /* Platform.swift in Sources */,
 				E2A6239740D58E97B2F5754A /* PostHog.swift in Sources */,
 				568A602F0F4429B02C3A9380 /* QuickMenu.swift in Sources */,
@@ -868,11 +884,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Generated";
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Couchjet (Beta)";
+				INFOPLIST_KEY_CFBundleDisplayName = PPlayer;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Couchjet reads your controller's battery level over Bluetooth, so it can show it while you play.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Couchjet looks for PlayStation consoles on your network so you can play them on this Mac.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Couchjet uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "PPlayer looks for PlayStation consoles on your network so you can play them on this Mac.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "PPlayer uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -970,11 +986,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Generated";
 				INFOPLIST_FILE = "Info-iPad.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Couchjet (Beta)";
+				INFOPLIST_KEY_CFBundleDisplayName = PPlayer;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Couchjet reads your controller's battery level over Bluetooth, so it can show it while you play.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Couchjet looks for PlayStation consoles on your network so you can play them on this device.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Couchjet uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "PPlayer looks for PlayStation consoles on your network so you can play them on this device.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "PPlayer uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -1111,11 +1127,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Generated";
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Couchjet (Beta)";
+				INFOPLIST_KEY_CFBundleDisplayName = PPlayer;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Couchjet reads your controller's battery level over Bluetooth, so it can show it while you play.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Couchjet looks for PlayStation consoles on your network so you can play them on this Mac.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Couchjet uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "PPlayer looks for PlayStation consoles on your network so you can play them on this Mac.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "PPlayer uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1150,11 +1166,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Generated";
 				INFOPLIST_FILE = "Info-iPad.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Couchjet (Beta)";
+				INFOPLIST_KEY_CFBundleDisplayName = PPlayer;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
-				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Couchjet reads your controller's battery level over Bluetooth, so it can show it while you play.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Couchjet looks for PlayStation consoles on your network so you can play them on this device.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Couchjet uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "PPlayer looks for PlayStation consoles on your network so you can play them on this device.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "PPlayer uses the microphone only when you turn on voice chat, so friends in your party can hear you.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

@@ -37,18 +37,20 @@ struct VideoLayerView: PlatformViewWrapper {
     let video: VideoLayer
     /// The "Sharper picture" setting. Applied only while the window is on a built-in display.
     var sharpen = false
-    /// The "Cleaner upscaling" setting.
-    var upscale = false
     /// The "Smoother motion" setting.
     var generatedFrames = false
-    /// The "Smoother skies and shadows" setting.
-    var deband = false
-    /// The "Crisper color edges" setting.
-    var chroma = false
     /// The "Picture fit" setting. Picture in Picture asks for `.fit`.
     var fit = PictureFit.fit
     /// A pinch on top of it (iPad and iPhone).
     var zoom = PictureZoom.none
+    @AppStorage(SettingKey.deband) private var deband = false
+    @AppStorage(SettingKey.chroma) private var chroma = false
+    @AppStorage(SettingKey.colorRange) private var colorRange = ColorRange.auto
+    @AppStorage(SettingKey.colorGamut) private var colorGamut = ColorGamut.standard
+    @AppStorage(SettingKey.hdrColorRange) private var hdrColorRange = ColorRange.auto
+    @AppStorage(SettingKey.presentMode) private var present = PresentMode.direct
+    @AppStorage(SettingKey.superResolution) private var superResolution = SuperResolution.off
+    @AppStorage(SettingKey.superSampling) private var superSampling = SuperSampling.off
 
     final class Host: PlatformView {
         let metal: CAMetalLayer
@@ -62,6 +64,13 @@ struct VideoLayerView: PlatformViewWrapper {
         var generatedFrames = false { didSet { applyGeneratedFrames() } }
         var deband = false { didSet { metal.setValue(deband, forKey: "rpDeband") } }
         var chroma = false { didSet { metal.setValue(chroma, forKey: "rpChroma") } }
+        /// `PictureColor.layerCode`s, for SDR and HDR streams; rp-media reads the one that applies.
+        var color = 0 { didSet { metal.setValue(color, forKey: "rpColor") } }
+        var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
+        /// Read by rp-media when a game starts.
+        var present = PresentMode.direct { didSet { metal.setValue(present.rawValue, forKey: "rpPresent") } }
+        var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
+        var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
         var fit = PictureFit.fit { didSet { if fit != oldValue { place() } } }
         var zoom = PictureZoom.none { didSet { if zoom != oldValue { place() } } }
 
@@ -170,7 +179,9 @@ struct VideoLayerView: PlatformViewWrapper {
         /// part of it on screen. No extra pass: the presenter draws into the drawable as for Fit,
         /// and a crop or pinch only changes which part of it the layer shows.
         private func place() {
-            guard let placed = PictureGeometry.layer(in: bounds.size, fit: fit, zoom: zoom, pixelScale: layerScale)
+            guard let placed = PictureGeometry.layer(in: bounds.size, fit: fit, zoom: zoom,
+                                                     pixelScale: layerScale * superSampling.factor,
+                                                     drawableHeight: superResolution.height)
             else { return }
             CATransaction.begin()
             defer { CATransaction.commit() }
@@ -188,10 +199,16 @@ struct VideoLayerView: PlatformViewWrapper {
 
     func update(_ view: Host, _ context: Context) {
         view.sharpen = sharpen
-        view.upscale = upscale
+        // The extra pixels of Super Sampling are only worth it through MetalFX too.
+        view.upscale = superResolution != .off || superSampling != .off
         view.generatedFrames = generatedFrames
         view.deband = deband
         view.chroma = chroma
+        view.color = PictureColor.layerCode(colorRange, colorGamut)
+        view.hdrColor = PictureColor.layerCode(hdrColorRange)
+        view.present = present
+        view.superResolution = superResolution
+        view.superSampling = superSampling
         view.fit = fit
         view.zoom = zoom
     }

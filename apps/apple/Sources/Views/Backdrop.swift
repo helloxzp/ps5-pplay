@@ -211,18 +211,18 @@ struct MessageScreen: View {
                     Button(action: primary.run) { label(primary.title).fontWeight(.semibold) }
                         .padTarget("screen-primary", shape: .round, isDefault: true, isPrimary: true,
                                    action: primary.run)
-                        .glassProminentButton()
+                        .glassProminentCapsuleButton()
                         .keyboardShortcut(primary.shortcut)
                     if let secondary {
                         Button(action: secondary.run) { label(secondary.title) }
                             .padTarget("screen-secondary", shape: .round, action: secondary.run)
-                            .glassButton()
+                            .glassCapsuleButton()
                             .keyboardShortcut(secondary.shortcut)
                     }
                     if let tertiary {
                         Button(action: tertiary.run) { label(tertiary.title) }
                             .padTarget("screen-tertiary", shape: .round, action: tertiary.run)
-                            .glassButton()
+                            .glassCapsuleButton()
                             .keyboardShortcut(tertiary.shortcut)
                     }
                 }

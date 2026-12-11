@@ -105,7 +105,7 @@ struct ConsoleEditSheet: View {
                     Text("Setup")
                 } footer: {
                     if console.isManual {
-                        Text("New keys can be saved once Couchjet has found this PlayStation with a search.")
+                        Text("New keys can be saved once PPlayer has found this PlayStation with a search.")
                     }
                 }
                 .font(.callout.monospaced())

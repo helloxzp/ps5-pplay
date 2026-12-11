@@ -32,7 +32,7 @@ struct PairingSheet: View {
             if needsSignIn {
                 FormSheet(
                     title: String(localized: "Set Up \(console.name)"),
-                    instructions: String(localized: "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this \(ThisDevice.name) is yours. Your password goes to Sony, not to Couchjet. Then you’ll type a code from your TV, so stay near the console."),
+                    instructions: String(localized: "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this \(ThisDevice.name) is yours. Your password goes to Sony, not to PPlayer. Then you’ll type a code from your TV, so stay near the console."),
                     message: nil,
                     primaryTitle: String(localized: "Sign In"), isBusy: false, canSubmit: true,
                     submit: { isSigningIn = true }

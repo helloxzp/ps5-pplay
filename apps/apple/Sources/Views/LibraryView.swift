@@ -95,7 +95,11 @@ struct LibraryView: View {
         .modifier(ConsoleTransferPanels())
         #if os(macOS)
         .background(WindowReader(window: $window))
-        .onChange(of: window, initial: true) { _, window in library.libraryWindow = window }
+        .onChange(of: window, initial: true) { _, window in
+            library.libraryWindow = window
+            window?.remembersPlace(as: "library")
+            if let window { library.quickLaunch(hiding: window) }
+        }
         #endif
         .sheet(item: $library.editingConsole) { ConsoleEditSheet(console: $0) }
         .sheet(isPresented: $library.isSigningIn) { PSNSignInSheet {} }
@@ -117,7 +121,10 @@ struct LibraryView: View {
         // Not behind the first-launch page: the search brings up the system's Local Network
         // question, and that page says so first.
         .task(id: library.needsWelcome) {
-            if !library.needsWelcome { await library.scan() }
+            if !library.needsWelcome {
+                await library.scan()
+                library.playDefaultOnce()
+            }
         }
         // A game controller moves through the consoles only while this window is in front.
         .onChange(of: appearsActive, initial: true) { _, active in library.isLibraryFrontmost = active }
@@ -301,6 +308,10 @@ struct ConsoleActions: View {
         }
         if showsSetUp { Divider() }
         // Only the list entry; setup stays, and the console comes back if it answers a search.
+        Toggle("Set as Default", isOn: Binding(get: { library.defaultConsoleID == console.id },
+                                              set: { _ in library.toggleDefault(console.id) }))
+            .disabled(console.isInternetOnly)
+            .help("PPlayer starts playing it when it opens.")
         Button("Edit…") { library.editingConsole = console }
             .disabled(console.isInternetOnly)
         Button("Remove from List", role: .destructive) { library.remove(console.id) }

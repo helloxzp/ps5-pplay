@@ -87,7 +87,7 @@ enum DiagnosticsReport {
     static func text(_ log: DiagnosticsLog, device: DiagnosticsDevice, crash: String? = nil, known: [String] = []) -> String {
         let redact = Redactor(secrets: (log.session?.secrets ?? []) + known)
         var out = [
-            "Couchjet report",
+            "PPlayer report",
             "App: \(device.app)",
             "System: \(device.system), \(device.hardware)",
             "Controllers: \(device.controllers.isEmpty ? "none" : device.controllers.joined(separator: ", "))",
@@ -111,7 +111,7 @@ enum DiagnosticsReport {
             }
             if log.entries.isEmpty { out.append("(empty)") }
         } else {
-            out.append("No game has been played since Couchjet was opened.")
+            out.append("No game has been played since PPlayer was opened.")
         }
         if let crash {
             out += ["", "Last crash"] + crash.split(separator: "\n", omittingEmptySubsequences: false).map { redact(String($0)) }
@@ -165,8 +165,9 @@ enum DiagnosticsReport {
     /// The settings worth a line: what changes the picture, the sound path and the input path.
     static let settingKeys = [
         SettingKey.quality, SettingKey.hdr, SettingKey.frameRate, SettingKey.bitrateManual, SettingKey.bitrateMbps, SettingKey.generatedFrames, SettingKey.sharpen,
-        SettingKey.upscale, SettingKey.deband, SettingKey.chroma, SettingKey.microphone, SettingKey.haptics,
-        SettingKey.adaptiveTriggers, SettingKey.keyboardMouse, SettingKey.pictureInPicture,
+        SettingKey.superResolution, SettingKey.superSampling, SettingKey.presentMode,
+        SettingKey.colorRange, SettingKey.colorGamut, SettingKey.hdrColorRange, SettingKey.deband, SettingKey.chroma, SettingKey.microphone, SettingKey.haptics,
+        SettingKey.adaptiveTriggers, SettingKey.triggerStrength, SettingKey.gyroFeedback, SettingKey.touchpadFeedback, SettingKey.stickCorrection, SettingKey.soundVolume, SettingKey.muteInBackground, SettingKey.performanceMonitor, SettingKey.rememberWindowPlace, SettingKey.quickLaunch,SettingKey.keyboardMouse, SettingKey.pictureInPicture,
     ]
 
     @MainActor

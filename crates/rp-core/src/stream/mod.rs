@@ -268,7 +268,7 @@ impl Stream {
             return Err(self.tripped(trip));
         }
         self.link.poll(now_us, io)?;
-        // The assembly deadline, and once connected an IDR at most every 250 ms while the
+        // The assembly deadline, and once connected an IDR at most once per `IDR_INTERVAL_US` while the
         // decoder side wants one.
         let needs_idr = io.needs_idr();
         if let Some(tap) = &mut self.up.tap {

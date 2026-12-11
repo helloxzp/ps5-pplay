@@ -13,7 +13,7 @@ struct PlayWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "PlayStation"
     static let description = IntentDescription("Choose the PlayStation this widget plays on.")
 
-    @Parameter(title: "PlayStation name (optional)", description: "The name Couchjet shows for it. Leave empty to play the last one you played.")
+    @Parameter(title: "PlayStation name (optional)", description: "The name PPlayer shows for it. Leave empty to play the last one you played.")
     var consoleName: String?
 
     init() {}

@@ -9,7 +9,7 @@ extension ScreenStep {
     /// Said before the first search, which is what brings the system's question up.
     static let allow = ScreenStep(
         symbol: "hand.raised",
-        text: String(localized: "If you’re asked to let Couchjet find devices on your network, choose Allow."))
+        text: String(localized: "If you’re asked to let PPlayer find devices on your network, choose Allow."))
     static let signIn = ScreenStep(
         symbol: "globe",
         text: String(localized: "Away from home? Sign in to PlayStation Network to play over the internet."))
@@ -48,7 +48,7 @@ struct FindingView: View {
         }
         if library.network.isDenied {
             return MessageScreen(
-                title: String(localized: "Couchjet can’t see your network"),
+                title: String(localized: "PPlayer can’t see your network"),
                 message: EngineError.localNetworkOff.localizedDescription,
                 primary: ScreenAction(title: LocalNetworkAccess.settingsTitle) { library.network.openSettings() },
                 // A way on if the system's answer was wrong, or was just changed.

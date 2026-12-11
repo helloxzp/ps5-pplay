@@ -24,7 +24,7 @@ struct DiagnosticsReportTests {
         let text = DiagnosticsReport.text(DiagnosticsLog(), device: device)
         #expect(text.contains("App: 1.0 (7) on Mac"))
         #expect(text.contains("Controllers: DualSense"))
-        #expect(text.hasSuffix("No game has been played since Couchjet was opened."))
+        #expect(text.hasSuffix("No game has been played since PPlayer was opened."))
     }
 
     @Test func saysWhetherTheBitrateWasAskedFor() {

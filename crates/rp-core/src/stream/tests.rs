@@ -78,6 +78,7 @@ mod watchdog {
 
 // Stream through `step`, against `FakeConsole`, with scripted inputs and a recording `StreamIo`.
 
+use crate::idr::IDR_INTERVAL_US;
 use super::fake_console::{config, FakeConsole, MTU};
 use rp_proto::mic::MicPacketizer;
 
@@ -373,15 +374,15 @@ fn silence_beats_no_video() {
 fn a_paced_idr_ask_goes_out_in_the_same_tick() {
     let mut r = Run::connected(1080);
     r.io.needs_idr = true;
-    // The connect-time IDR went out at UP; the pacer allows the next 250 ms later.
+    // The connect-time IDR went out at UP; the pacer allows the next one interval later.
     woke(r.tick(UP + 100_000, false));
     assert!(!r.sent("IdrRequest"));
     assert_eq!(r.s.link.facts().idr_requests, 1);
     // Counted by the link as it sends; a Takion resend of the first one is not counted.
-    woke(r.tick(UP + 250_000, false));
+    woke(r.tick(UP + IDR_INTERVAL_US, false));
     assert_eq!(r.s.link.facts().idr_requests, 2, "sent within the Tick that raised it");
     assert!(r.sent("IdrRequest"));
-    r.halt(UP + 300_000, Halt::Stop);
+    r.halt(UP + IDR_INTERVAL_US + 50_000, Halt::Stop);
     let log = r.log();
     assert_eq!(log.last().map(String::as_str), Some("sample end=true idr=2"), "Link counted both: {log:?}");
 }
@@ -578,13 +579,14 @@ mod recorded {
         woke(r.feed(UP + 500, d));
         r.io.needs_idr = true;
         for i in 0..20u16 {
-            let t = UP + 1_000 + i as u64 * 20_000;
+            // Spread over more than one IDR interval, so a paced ask follows the connect-time one.
+            let t = UP + 1_000 + i as u64 * (IDR_INTERVAL_US / 16);
             let d = r.console.audio(i);
             wire.push(d.clone());
             woke(r.feed(t, d));
             woke(r.tick(t + 1, false));
         }
-        r.halt(UP + 500_000, Halt::Stop);
+        r.halt(UP + 2 * IDR_INTERVAL_US, Halt::Stop);
         (std::fs::read(path).unwrap(), wire)
     }
 
@@ -725,21 +727,22 @@ mod recorded {
         assert_eq!((out.net.frames, out.net.corrupt, out.corrupt_asks), (1, 0, 0));
     }
 
-    /// The IDR pacer fires on Ticks. In a `needs_idr` window longer than its 250 ms with no AV
+    /// The IDR pacer fires on Ticks. In a `needs_idr` window longer than its interval with no AV
     /// at all, the replay asks as often as the live run did, at the same Ticks.
     #[test]
     fn idr_asks_match_through_a_long_needs_idr_window_with_no_av() {
         let path = std::env::temp_dir().join(format!("rp-core-{}-idr-window.rprec", std::process::id()));
         let (mut r, _) = recorded_run(&path, 33_000);
         r.io.needs_idr = true;
+        let step = IDR_INTERVAL_US / 12;
         for i in 1..=40 {
-            woke(r.tick(UP + i * 20_000, false));
+            woke(r.tick(UP + i * step, false));
         }
         r.io.needs_idr = false;
-        woke(r.tick(UP + 820_000, false));
-        let out = stop_and_replay(r, UP + 900_000, &path);
+        woke(r.tick(UP + 41 * step, false));
+        let out = stop_and_replay(r, UP + 42 * step, &path);
         out.check().unwrap();
-        // The connect-time ask and three paced ones (at about 250, 500 and 750 ms).
+        // The connect-time ask and three paced ones (at about one, two and three intervals).
         assert_eq!((out.recorded_idr_asks, out.idr_asks), (4, 4), "{out:?}");
         assert_eq!(out.av, 0);
     }

@@ -14,14 +14,18 @@ struct StreamView: View {
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
     @AppStorage(SettingKey.sharpen) private var sharpen = false
-    @AppStorage(SettingKey.upscale) private var upscale = false
     @AppStorage(SettingKey.generatedFrames) private var generatedFrames = false
-    @AppStorage(SettingKey.deband) private var deband = false
-    @AppStorage(SettingKey.chroma) private var chroma = false
     @AppStorage(SettingKey.pictureFit) private var pictureFit = PictureFit.fit
     @AppStorage(SettingKey.microphone) private var microphone = false
     @AppStorage(SettingKey.soundMuted) private var soundMuted = false
     @AppStorage(SettingKey.soundVolume) private var soundVolume = 1.0
+    @AppStorage(SettingKey.muteInBackground) private var muteInBackground = false
+    @AppStorage(SettingKey.performanceMonitor) private var monitor = PerformanceMonitor.off
+    /// The top bar's middle, from the window's top edge: Performance Monitor lines up with it.
+    /// A constant, not measured: the bar slides in and out, and the monitor must not follow.
+    private let barMidY: CGFloat = 32
+    /// PPlayer is the app in front (for Mute When in the Background).
+    @State private var appInFront = true
     @State private var session = StreamSession()
     @State private var video = VideoLayer()
     /// Voice chat is part of this session (setting on and the Mac allows the microphone).
@@ -179,6 +183,38 @@ struct StreamView: View {
         session.phase == .waking || session.phase == .connecting || arrivalPending
     }
 
+    /// Performance Monitor, its middle on the bar's (`barMidY`) whether the bar is up or not.
+    @ViewBuilder private func performanceMonitor(_ console: Console) -> some View {
+        let stats = session.stats
+        Group {
+            switch monitor {
+            case .minimal:
+                Text(verbatim: "\(stats.fps) fps · \(Int(stats.rttMs.rounded())) ms · \(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps")
+                    .font(.caption.monospacedDigit())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.6), in: .capsule)
+                    .frame(height: barMidY * 2)
+            case .detailed:
+                StreamReadout(consoleName: console.name, playingSince: playingSince, stats: stats,
+                              picture: session.format?.summary, status: quickMenuStatus, failed: false,
+                              pad: controllers.primary, detail: .timing, plainBackdrop: true)
+                    .frame(width: 360)
+                    .scaleEffect(0.8, anchor: .topTrailing)
+                    .padding(.top, max(barMidY - 22, 8))
+            case .metalHUD:
+                MetalStyleHUD(stats: stats, picture: session.format?.summary)
+                    .padding(.top, max(barMidY - 22, 8))
+            case .off:
+                EmptyView()
+            }
+        }
+        .padding(.trailing, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
     private var quickMenuStatus: String {
         let parts: [String?] = [connectionStatus(session.netCheck, rttMs: session.stats.rttMs), session.route?.title]
         return parts.compactMap { $0 }.joined(separator: " · ")
@@ -192,8 +228,8 @@ struct StreamView: View {
             // Always present, so the engine's layer is sized before the first frame.
             // Picture in Picture shows the whole picture: the Mac's small window is 16:9 anyway,
             // and the iPad's has a layer of its own (`PictureInPicture`).
-            VideoLayerView(video: video, sharpen: sharpen, upscale: upscale, generatedFrames: generatedFrames,
-                           deband: deband, chroma: chroma, fit: inPiP ? .fit : pictureFit, zoom: zoom)
+            VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
+                           fit: inPiP ? .fit : pictureFit, zoom: zoom)
                 .ignoresSafeArea()
                 // A new fit starts unzoomed.
                 .onChange(of: pictureFit) { zoom = .none }
@@ -252,6 +288,10 @@ struct StreamView: View {
                         // The picture is back: get out of its way quickly.
                         removal: .opacity.animation(.easeOut(duration: 0.25))))
             }
+            // Performance Monitor: over the game, out of the quick menu's way.
+            if session.phase == .streaming, !quickMenuOpen, !inPiP, let console {
+                performanceMonitor(console)
+            }
             if quickMenuOpen, let console {
                 QuickMenu(consoleName: console.name, playingSince: playingSince,
                           stats: session.stats, picture: session.format?.summary,
@@ -261,13 +301,10 @@ struct StreamView: View {
                           hdr: console.model == .ps5 && screenShowsHDR ? askedHDR : nil,
                           // The presenter never sharpens HDR, so the switch would claim nothing.
                           sharpen: window?.onBuiltInDisplay == true && !streamIsHDR ? sharpen : nil,
-                          deband: deband, chroma: chroma, fit: $pictureFit,
                           turningOff: session.isTurningOff,
                           notice: session.turnOffError,
                           setQuality: { quickMenuOpen = false; switchPicture(to: $0) },
-                          setHDR: { quickMenuOpen = false; switchHDR(to: $0) },
                           toggleSharpen: { sharpen.toggle() },
-                          toggleDeband: { deband.toggle() }, toggleChroma: { chroma.toggle() },
                           press: { controllers.tap($0) },
                           toggleMic: toggleMic, toggleSound: { soundMuted.toggle() },
                           resume: toggleQuickMenu, end: { dismiss() }, endAndRest: endAndRest)
@@ -359,6 +396,14 @@ struct StreamView: View {
         content
         .background(WindowReader(window: $window))
         .onChange(of: window) { _, window in
+            #if os(macOS)
+            // Opens on the screen it was last on, and goes full screen there.
+            window?.remembersPlace(as: "game")
+            // A new game comes to the front. Under Quick Launch the library left before the
+            // app was brought forward, and nothing else would: the game waited behind for a
+            // click on the Dock.
+            if window != nil { showWindow(retry: false) }
+            #endif
             // The window's first didBecomeKey can come before it is known here.
             if window?.isKeyWindow == true { library.activeStream = controlsOwner }
             if session.phase == .streaming { enterFullScreen() }
@@ -381,9 +426,12 @@ struct StreamView: View {
                 heldNetNotice = nil   // a newer, better verdict replaces one still waiting
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: AppActivity.didBecomeActive)) { _ in appInFront = true }
+        .onReceive(NotificationCenter.default.publisher(for: AppActivity.didResignActive)) { _ in appInFront = false }
         // The flag can stay set for good on a slow device, so a notice held back by the quick menu
         // or a reconnect is given once the game is back in view.
         .onChange(of: session.stats.framegenBehind) { tellFramegenBehind() }
+        .onChange(of: hdr) { _, on in followHDRSetting(on) }
         .onChange(of: quickMenuOpen) { _, open in
             guard !open else { return }
             // One notice at a time: the held network one first; Smoother motion's stays untold
@@ -465,7 +513,8 @@ struct StreamView: View {
                   initial: true) { _, state in publishControls(state) }
         // Sound is set at start (StreamOptions); this re-applies it at the first picture and on
         // every change while streaming.
-        .onChange(of: SoundState(streaming: session.phase == .streaming, muted: soundMuted, volume: soundVolume)) { _, state in
+        .onChange(of: SoundState(streaming: session.phase == .streaming,
+                                 muted: soundMuted || (muteInBackground && !appInFront), volume: soundVolume)) { _, state in
             guard state.streaming else { return }
             session.setGameSound(muted: state.muted, volume: state.volume, console: consoleID, library: library)
         }
@@ -842,11 +891,17 @@ struct StreamView: View {
         restart(switchingTo: new.title) { setQuality(old) }
     }
 
-    private func switchHDR(to on: Bool) {
-        guard on != askedHDR, canRestart else { return }
+    /// The HDR setting changed: Settings, the Game menu and the quick menu all just write it. A
+    /// console with its own HDR (Edit) follows it too, and a live stream restarts into it when
+    /// that changes what it shows. A refused restart puts the setting back.
+    private func followHDRSetting(_ on: Bool) {
+        var own = ConsoleProfile.load(consoleID)
+        if own.hdr != nil, own.hdr != on { own.hdr = on; own.save(consoleID) }
+        let shows = on && library.console(consoleID)?.model == .ps5 && screenShowsHDR
+        guard shows != askedHDR, canRestart else { return }
+        quickMenuOpen = false
         let old = askedHDR
-        setHDR(on)
-        restart(switchingTo: on ? "HDR" : String(localized: "standard color")) { setHDR(old) }
+        restart(switchingTo: on ? "HDR" : String(localized: "standard color")) { hdr = old }
     }
 
     /// A console with its own Picture (Edit) keeps the change there; else it is Settings'.
@@ -855,10 +910,6 @@ struct StreamView: View {
         if own.quality == nil { quality = new } else { own.quality = new; own.save(consoleID) }
     }
 
-    private func setHDR(_ on: Bool) {
-        var own = ConsoleProfile.load(consoleID)
-        if own.hdr == nil { hdr = on } else { own.hdr = on; own.save(consoleID) }
-    }
 
     private var canRestart: Bool { session.phase == .streaming && switchingTo == nil }
 
@@ -1494,8 +1545,64 @@ private struct StartKey: Hashable {
     var hasWindow: Bool
 }
 
+#if os(macOS)
+extension NSWindow {
+    /// Back where the window called `name` was last left, on the same screen, and saved again
+    /// each time it is moved or resized (not while full screen). Under a key of our own:
+    /// SwiftUI saves its scenes' frames under their ids, and writes its default place over
+    /// that at launch. Settings › Remember Window Position turns it off.
+    func remembersPlace(as name: String) {
+        let key = "window.frame.\(name)"
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: SettingKey.rememberWindowPlace) as? Bool ?? true else { return }
+        // SwiftUI's own saving would put its place back over ours.
+        setFrameAutosaveName("")
+        // After SwiftUI has placed the window, or it moves it back; and saving starts only
+        // then, so that move isn't taken for the person's.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let saved = defaults.string(forKey: key),
+               let place = WindowPlace.restored(NSRectFromString(saved), on: NSScreen.screens.map(\.visibleFrame)) {
+                self.setFrame(place, display: true)
+            }
+            let save: @Sendable (Notification) -> Void = { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.styleMask.contains(.fullScreen) else { return }
+                    UserDefaults.standard.set(NSStringFromRect(self.frame), forKey: key)
+                }
+            }
+            for name in [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification] {
+                NotificationCenter.default.addObserver(forName: name, object: self, queue: .main, using: save)
+            }
+        }
+    }
+}
+#endif
+
+/// Where a saved window goes back to, as displays come and go.
+enum WindowPlace {
+    /// `saved` on the display it overlaps most (`screens` are their usable areas), shrunk to
+    /// fit and moved fully inside it if that display got smaller. Nil when no display holds
+    /// enough of it to grab: that display was unplugged, so the system places the window.
+    static func restored(_ saved: CGRect, on screens: [CGRect]) -> CGRect? {
+        guard saved.width > 0, saved.height > 0 else { return nil }
+        let best = screens.max { overlap(saved, $0) < overlap(saved, $1) }
+        guard let screen = best, overlap(saved, screen) >= 40 * 40 else { return nil }
+        let size = CGSize(width: min(saved.width, screen.width), height: min(saved.height, screen.height))
+        let x = min(max(saved.minX, screen.minX), screen.maxX - size.width)
+        let y = min(max(saved.minY, screen.minY), screen.maxY - size.height)
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
+    private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        return i.isNull ? 0 : i.width * i.height
+    }
+}
+
 /// Hands the hosting window to SwiftUI: here for full screen and screen size, in Settings to
 /// close its own window.
+
 struct WindowReader: PlatformViewWrapper {
     @Binding var window: PlatformWindow?
 
@@ -1556,7 +1663,6 @@ private struct HUD: View {
     let end: () -> Void
     let endAndRest: () -> Void
 
-    private static let levels = [1.0, 0.75, 0.5, 0.25]
 
     private var soundIcon: String {
         if soundMuted || volume == 0 { return "speaker.slash.fill" }
@@ -1650,12 +1756,8 @@ private struct HUD: View {
                 Menu {
                     Button(soundMuted ? "Unmute Game Sound" : "Mute Game Sound", action: toggleSound)
                     // Nearest step, so a level set in Settings still shows a checkmark.
-                    Picker("Volume", selection: Binding(
-                        get: { Self.levels.min { abs($0 - volume) < abs($1 - volume) } ?? 1 },
-                        set: { volume = $0 })) {
-                        ForEach(Self.levels, id: \.self) { level in
-                            Text(level.formatted(.percent)).tag(level)
-                        }
+                    Picker("Volume", selection: Binding(get: { GameVolume.nearest(volume) }, set: { volume = $0 })) {
+                        ForEach(GameVolume.steps, id: \.self) { Text(GameVolume.title($0)).tag($0) }
                     }
                     .pickerStyle(.inline)
                 } label: {
@@ -1899,9 +2001,9 @@ extension StreamQuality {
     var title: String {
         switch self {
         case .auto: String(localized: "Automatic")
-        case .sharp: String(localized: "Sharpest")
+        case .light: String(localized: "Smooth")
         case .balanced: String(localized: "Balanced")
-        case .light: String(localized: "Smoothest on slow Wi-Fi")
+        case .sharp: String(localized: "Sharp")
         }
     }
 }
@@ -2026,3 +2128,60 @@ final class RefreshLog: NSObject {
     }
 }
 #endif
+
+/// Performance Monitor › Metal HUD: drawn here in the look of Apple's (the system's own can't be
+/// turned on for one layer on macOS 15), from the engine's figures.
+private struct MetalStyleHUD: View {
+    let stats: StreamStats
+    let picture: String?
+    /// Frame rate, a reading a second, for the last minute.
+    @State private var history: [Int] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: "\(stats.fps)").font(.system(size: 26, weight: .semibold, design: .monospaced))
+                Text(verbatim: "FPS").foregroundStyle(.secondary)
+                Spacer()
+                Text(verbatim: stats.fps > 0 ? String(format: "%.2f ms", 1000 / Double(stats.fps)) : "– ms")
+            }
+            graph.frame(height: 34)
+            row("Picture", picture ?? "–")
+            row("Network", "\(stats.fpsNet) fps · \(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps")
+            row("RTT", String(format: "%.1f ms", stats.rttMs))
+            row("Receive", String(format: "%.1f ms", stats.receiveMs))
+            row("Decode", String(format: "%.1f ms", stats.decodeMs))
+            row("Display", String(format: "%.1f ms", stats.displayMs))
+            row("Dropped", "\(stats.framesDropped) · \(String(localized: "late")) \(stats.framesLate)")
+            row("Loss", String(format: "%.1f%%", stats.lossPct))
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .foregroundStyle(.white)
+        .padding(10)
+        .frame(width: 230)
+        .background(.black.opacity(0.62), in: .rect(cornerRadius: 10))
+        .onChange(of: stats, initial: true) { _, s in history = Array((history + [s.fps]).suffix(60)) }
+    }
+
+    private func row(_ name: LocalizedStringKey, _ value: String) -> some View {
+        HStack {
+            Text(name).foregroundStyle(.secondary)
+            Spacer()
+            Text(verbatim: value)
+        }
+    }
+
+    /// Frame rate over the last minute, green near its best and red where it fell.
+    private var graph: some View {
+        Canvas { ctx, size in
+            let top = max(Double(history.max() ?? 1), 1)
+            let w = size.width / 60
+            for (i, fps) in history.enumerated() {
+                let h = max(1, size.height * Double(fps) / top)
+                let bar = CGRect(x: size.width - Double(history.count - i) * w, y: size.height - h, width: w - 1, height: h)
+                ctx.fill(Path(bar), with: .color(Double(fps) >= top * 0.9 ? .green : Double(fps) >= top * 0.6 ? .yellow : .red))
+            }
+        }
+        .background(.white.opacity(0.06))
+    }
+}

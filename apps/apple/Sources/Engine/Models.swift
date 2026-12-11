@@ -323,7 +323,8 @@ struct NetCheck: Sendable, Equatable {
 
 /// The Picture setting. `nil` resolution means fit the screen.
 enum StreamQuality: String, CaseIterable {
-    case auto, sharp, balanced, light
+    // Listed from the lightest to the sharpest after Automatic, as every picker shows them.
+    case auto, light, balanced, sharp
 
     /// Rows to ask for. `nil` (Automatic) means fit the picture. Sharpest and Balanced both ask
     /// for the console's best and differ only in `highQuality`.
@@ -385,6 +386,20 @@ enum TriggerEffect: Sendable, Equatable {
     case feedbackZones([Float])
     /// One amplitude per trigger position (10).
     case vibrationZones(amplitudes: [Float], frequency: Float)
+}
+
+extension TriggerEffect {
+    /// The effect with its resistance or amplitude times `k` (0...1): Trigger Feedback's strength.
+    func scaled(_ k: Float) -> TriggerEffect {
+        switch self {
+        case .off: .off
+        case let .feedback(start, strength): .feedback(start: start, strength: strength * k)
+        case let .weapon(start, end, strength): .weapon(start: start, end: end, strength: strength * k)
+        case let .vibration(start, amplitude, frequency): .vibration(start: start, amplitude: amplitude * k, frequency: frequency)
+        case let .feedbackZones(zones): .feedbackZones(zones.map { $0 * k })
+        case let .vibrationZones(amplitudes, frequency): .vibrationZones(amplitudes: amplitudes.map { $0 * k }, frequency: frequency)
+        }
+    }
 }
 
 /// How a game reaches the console, said in the game's bar and its details.
@@ -485,7 +500,7 @@ enum EngineError: LocalizedError, Equatable {
         case .noPath(let name):
             String(localized: "Couldn’t find a path to \(name) from this network. Some networks, like hotel or office Wi-Fi, don’t let games through. Try another network or your phone’s hotspot.")
         case .localNetworkOff:
-            String(localized: "Local Network is turned off for Couchjet, so it can’t reach your PlayStation. Turn it on in \(ThisDevice.privacySettings) ›\u{00A0}Local Network.")
+            String(localized: "Local Network is turned off for PPlayer, so it can’t reach your PlayStation. Turn it on in \(ThisDevice.privacySettings) ›\u{00A0}Local Network.")
         case .internetDropped(let name): String(localized: "The connection to \(name) dropped. Over the internet, a game can’t pick up where it left off on its own. Try again to get back in.")
         }
     }

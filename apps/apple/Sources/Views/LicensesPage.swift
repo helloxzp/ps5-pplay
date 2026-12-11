@@ -9,7 +9,7 @@ struct LicensesPage: View {
     var body: some View {
         Form {
             Section {
-                Text("Couchjet is free software under the GNU AGPL 3.0. It is built with these open-source packages, each under its own license.")
+                Text("PPlayer is free software under the GNU AGPL 3.0. It is built with these open-source packages, each under its own license.")
                     .foregroundStyle(.secondary)
             }
             Section {

@@ -1,6 +1,7 @@
 //! MediaRx through its interface: decrypted AV in, `StreamIo` calls and asks out.
 
 use super::*;
+use crate::idr::IDR_INTERVAL_US;
 use crate::stream::io::InputTx;
 use rp_proto::feedback::Rumble;
 use rp_proto::mic::MicPacket;
@@ -212,19 +213,19 @@ fn an_incomplete_frame_is_reported_at_its_deadline() {
 }
 
 #[test]
-fn one_idr_ask_at_connect_then_at_most_one_per_250_ms_while_needed() {
+fn one_idr_ask_at_connect_then_at_most_one_per_interval_while_needed() {
     let (mut m, mut io) = (media(), ScriptIo::default());
     m.poll(0, true, &mut io);
     assert_eq!(asks(&mut m), vec![], "not connected: no pacing");
     m.connected(1_000);
     assert_eq!(asks(&mut m), vec![Ask::Idr]);
-    m.poll(1_000 + 249_999, true, &mut io);
+    m.poll(1_000 + IDR_INTERVAL_US - 1, true, &mut io);
     assert_eq!(asks(&mut m), vec![]);
-    m.poll(1_000 + 250_000, true, &mut io);
+    m.poll(1_000 + IDR_INTERVAL_US, true, &mut io);
     assert_eq!(asks(&mut m), vec![Ask::Idr]);
-    m.poll(1_000 + 600_000, false, &mut io);
+    m.poll(1_000 + 2 * IDR_INTERVAL_US, false, &mut io);
     assert_eq!(asks(&mut m), vec![], "not needed");
-    m.poll(1_000 + 600_001, true, &mut io);
+    m.poll(1_000 + 2 * IDR_INTERVAL_US + 1, true, &mut io);
     assert_eq!(asks(&mut m), vec![Ask::Idr]);
     assert_eq!(io.take(), vec![]);
 }
@@ -579,7 +580,7 @@ fn h265_concealment_allocates_nothing_after_warm_up() {
     let n = crate::alloc_count::counted(|| run(&mut m, &mut io, hot));
     assert_eq!(n, 0, "allocations after warm-up");
     let s = m.sample(t, false, LinkFacts::default());
-    assert!(idr_asks >= 2 && s.net.concealed > 50 && io.frames > 150, "{idr_asks} IDR asks, {} concealed, {} frames", s.net.concealed, io.frames);
+    assert!(idr_asks >= 1 && s.net.concealed > 50 && io.frames > 150, "{idr_asks} IDR asks, {} concealed, {} frames", s.net.concealed, io.frames);
 }
 
 

@@ -10,7 +10,13 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(crate) const IDR_INTERVAL_US: u64 = 250_000;
+/// One second, as chiaki-ng waits (`VIDEO_IDR_RETRY_INTERVAL_MS`). An IDR of a busy 1080p scene is
+/// several hundred kilobytes and takes the console a few hundred milliseconds to send at the
+/// stream's bitrate. Asked every 250 ms (the old value), the console queued four of them a
+/// second: about 22 Mbps of IDRs over Wi-Fi, none of which arrived whole, so the picture never
+/// started and every frame counted as corrupt (live run 2026-12-12: 150 s, 114 frames decoded,
+/// 578 IDR requests).
+pub(crate) const IDR_INTERVAL_US: u64 = 1_000_000;
 
 /// Times are µs on the session clock.
 #[derive(Debug, Default)]
@@ -88,8 +94,8 @@ mod tests {
         assert!(p.connected(t0));
         // Needed again 100 ms later: too soon.
         assert!(!p.poll(t0 + 100_000, true));
-        assert!(p.poll(t0 + 250_000, true));
-        assert!(!p.poll(t0 + 400_000, true));
+        assert!(p.poll(t0 + IDR_INTERVAL_US, true));
+        assert!(!p.poll(t0 + IDR_INTERVAL_US + 150_000, true));
         // Not needed: never sent.
         assert!(!p.poll(t0 + 5_000_000, false));
         assert!(p.poll(t0 + 5_000_000, true));

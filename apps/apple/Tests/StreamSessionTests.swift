@@ -260,6 +260,29 @@ struct InternetPlayTests {
         return memory
     }
 
+    /// The default console plays once at launch, after the first search, and is kept across
+    /// launches; removing the console clears it.
+    @Test func theDefaultConsolePlaysOnceAtLaunch() async {
+        let memory = remembering([home], test: "default")
+        let first = await searched(AccountEngine(found: [home], linked: []), memory: memory)
+        first.toggleDefault(home.id)
+        #expect(first.defaultConsoleID == home.id)
+
+        let next = await searched(AccountEngine(found: [home], linked: []), memory: memory)
+        #expect(next.defaultConsoleID == home.id)
+        var opened: [Console.ID] = []
+        next.openStream = { opened.append($0) }
+        next.playDefaultOnce()
+        next.playDefaultOnce()
+        #expect(opened == [home.id])
+
+        next.toggleDefault(home.id)
+        #expect(next.defaultConsoleID == nil)
+        next.toggleDefault(home.id)
+        next.remove(home.id)
+        #expect(next.defaultConsoleID == nil)
+    }
+
     /// This network first: a console that answers here plays here, whatever the account says.
     @Test func aConsoleThatAnswersHerePlaysHereAndOneThatDoesNotPlaysOverTheInternet() async {
         let library = await searched(AccountEngine(found: [home], linked: [atHome, cabin]))

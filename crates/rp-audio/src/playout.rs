@@ -512,7 +512,8 @@ impl Playout {
         true
     }
 
-    /// Ramps from the previous gain to the current one across this buffer (no clicks).
+    /// Ramps from the previous gain to the current one across this buffer (no clicks). A gain
+    /// above 1 can push a peak past full scale: it is held there instead of wrapping.
     fn apply_gain(&mut self, out: &mut [f32]) {
         let g = self.shared.gain();
         let (g0, ch) = (self.gain, self.channels);
@@ -523,7 +524,11 @@ impl Playout {
         let frames = (out.len() / ch).max(1) as f32;
         for (i, frame) in out.chunks_mut(ch).enumerate() {
             let k = g0 + (g - g0) * (i as f32 + 1.0) / frames;
-            frame.iter_mut().for_each(|x| *x *= k);
+            if k > 1.0 {
+                frame.iter_mut().for_each(|x| *x = (*x * k).clamp(-1.0, 1.0));
+            } else {
+                frame.iter_mut().for_each(|x| *x *= k);
+            }
         }
     }
 

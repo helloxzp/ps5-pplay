@@ -36,11 +36,11 @@ settingGroups:
       GENERATE_INFOPLIST_FILE: YES
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       # "(Beta)" until 1.0. Also in Mac/en.lproj/InfoPlist.strings and the Android manifest.
-      # Widgets keep plain Couchjet.
-      INFOPLIST_KEY_CFBundleDisplayName: Couchjet (Beta)
+      # The name people see; the bundle, its id and the product file keep Couchjet.
+      INFOPLIST_KEY_CFBundleDisplayName: PPlayer
       INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.games
-      INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Couchjet reads your controller's battery level over Bluetooth, so it can show it while you play.
-      INFOPLIST_KEY_NSMicrophoneUsageDescription: Couchjet uses the microphone only when you turn on voice chat, so friends in your party can hear you.
+      INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.
+      INFOPLIST_KEY_NSMicrophoneUsageDescription: PPlayer uses the microphone only when you turn on voice chat, so friends in your party can hear you.
     # Debug builds get a black and white icon, so a dev build is never mistaken for a release.
     configs:
       Debug:
@@ -110,7 +110,7 @@ targets:
         LIBRARY_SEARCH_PATHS: "$(SRCROOT)/../../target/couchjet/$(CONFIGURATION:lower)"
         PRODUCT_BUNDLE_IDENTIFIER: dev.couchjet.app
         INFOPLIST_FILE: Info.plist
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Couchjet looks for PlayStation consoles on your network so you can play them on this Mac.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: PPlayer looks for PlayStation consoles on your network so you can play them on this Mac.
         # Ad hoc for local and CI builds; scripts/release-mac.sh signs with Developer ID and the
         # hardened runtime when a team is given.
         CODE_SIGN_IDENTITY: "-"
@@ -173,7 +173,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Couchjet looks for PlayStation consoles on your network so you can play them on this device.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: PPlayer looks for PlayStation consoles on your network so you can play them on this device.
 
   # The Play widget: a Home Screen / desktop widget with a Play button. It reads nothing from the
   # app. Touching it opens couchjet://play (widgetURL), and the app, in Library.play(fromLink:),
@@ -189,7 +189,7 @@ targets:
     info:
       path: Widget/Info-Mac.plist
       properties:
-        CFBundleDisplayName: Couchjet
+        CFBundleDisplayName: PPlayer
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -225,7 +225,7 @@ targets:
     info:
       path: Widget/Info-iPad.plist
       properties:
-        CFBundleDisplayName: Couchjet
+        CFBundleDisplayName: PPlayer
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
