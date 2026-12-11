@@ -13,18 +13,18 @@ enum PictureFit: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .fit: "Fit"
-        case .fill: "Fill"
-        case .safeZoom: "Safe zoom"
+        case .fit: String(localized: "Fit")
+        case .fill: String(localized: "Fill")
+        case .safeZoom: String(localized: "Safe zoom")
         }
     }
 
     /// The setting's description.
     var note: String {
         switch self {
-        case .fit: "Shows the whole picture. Black bars fill the rest of the screen."
-        case .fill: "Fills the screen and trims the edges of the picture."
-        case .safeZoom: "Enlarges the picture to hide most of the bars, but keeps scores and maps on screen."
+        case .fit: String(localized: "Shows the whole picture. Black bars fill the rest of the screen.")
+        case .fill: String(localized: "Fills the screen and trims the edges of the picture.")
+        case .safeZoom: String(localized: "Enlarges the picture to hide most of the bars, but keeps scores and maps on screen.")
         }
     }
 }

@@ -4389,6 +4389,26 @@ public func consoleKeys(keysDir: String, hostId: String?, name: String) -> Conso
 })
 }
 /**
+ * Saves keys made elsewhere (a settings file exported by this app or another Remote Play app)
+ * as the pairing for the console whose discovery host-id is `mac`. Without `replace`, a pairing
+ * already saved for that MAC or nickname stays and nothing is written: `AlreadyPaired`. With
+ * it (the person typed new keys for this console), the old files are moved to a backup, never
+ * deleted, as [`RegistFile::save`] does.
+ */
+public func importPairing(keysDir: String, mac: String, nickname: String, target: String, registKey: Data, rpKey: Data, replace: Bool)throws   {try rustCallWithError(FfiConverterTypePsnPairingError_lift) {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_import_pairing(
+        FfiConverterString.lower(keysDir),
+        FfiConverterString.lower(mac),
+        FfiConverterString.lower(nickname),
+        FfiConverterString.lower(target),
+        FfiConverterData.lower(registKey),
+        FfiConverterData.lower(rpKey),
+        FfiConverterBool.lower(replace),uniffiCallStatus
+    )
+}
+}
+/**
  * Pairs with the console at `host` using the 8-digit code on its screen, then saves the keys
  * as `<keys_dir>/<mac>.regist` (mode 0600 on Unix). An existing file for the same console is
  * renamed to `.regist.bak`, never overwritten.
@@ -4530,6 +4550,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_func_console_keys() != 20779) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rp_ffi_checksum_func_import_pairing() != 58936) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_func_pair_console() != 57717) {

@@ -8,9 +8,9 @@ enum VibrationStrength: String, CaseIterable, Identifiable, Sendable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .light: "Light"
-        case .medium: "Medium"
-        case .strong: "Strong"
+        case .light: String(localized: "Light")
+        case .medium: String(localized: "Medium")
+        case .strong: String(localized: "Strong")
         }
     }
     var scale: Float {
@@ -159,7 +159,7 @@ final class Controllers {
         let next = controllers.map { c in
             Pad(
                 id: ObjectIdentifier(c),
-                name: c.vendorName ?? "Controller",
+                name: c.vendorName ?? String(localized: "Controller"),
                 isDualSense: c.extendedGamepad is GCDualSenseGamepad,
                 kind: c.extendedGamepad.map(ControllerKind.init) ?? .other,
                 // Xbox pads over Bluetooth report 0 with an unknown state; BluetoothBattery reads their charge instead.
@@ -787,7 +787,7 @@ final class Controllers {
 
     /// GameController has no per-unit ID, so a fix follows the model: every pad of that model gets it.
     private static func padName(_ controller: GCController) -> String {
-        controller.vendorName ?? "Controller"
+        controller.vendorName ?? String(localized: "Controller")
     }
 
     /// The last check saw a stick pushed too far to be drift.

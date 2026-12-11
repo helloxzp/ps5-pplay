@@ -49,18 +49,18 @@ enum Pairing {
     /// The library listens: the account decides which consoles play over the internet.
     static let accountChanged = Notification.Name("Couchjet.Pairing.accountChanged")
 
-    /// Forgets the account. Consoles already set up keep their keys and keep working. The
-    /// sign-in kept in the Keychain is left alone (`rp` shares it); the app stops using it,
-    /// and the next sign-in here replaces it.
+    /// Forgets the account and the sign-in kept for it (`SignInFile`). Consoles already set up
+    /// keep their keys and keep working.
     @MainActor
     static func signOut() {
+        try? SignInFile.shared.clear()
         accountID = nil
         onlineID = nil
         NotificationCenter.default.post(name: accountChanged, object: false)
     }
 
     /// Exchanges the sign-in redirect for the account and remembers who signed in. The engine
-    /// keeps the sign-in itself in the Keychain, for play over the internet.
+    /// keeps the sign-in itself in `SignInFile`, for play over the internet.
     /// Saves on the main actor: views watch the account ID through `@AppStorage`.
     /// False when the sign-in worked but couldn't be kept: setup works, play over the internet
     /// will ask to sign in again.
@@ -76,6 +76,22 @@ enum Pairing {
         } catch {
             log.error("sign-in failed: \(String(describing: error), privacy: .private)")
             throw error
+        }
+    }
+
+    /// Saves keys from an imported settings file as the pairing for `console`, which discovery
+    /// found (its id is the MAC the key file is named for). False when it is set up here
+    /// already: those keys stay as they are, unless `replace` (keys typed in Edit), which keeps
+    /// the old ones as a backup.
+    static func importKeys(_ keys: (regist: Data, rp: Data), target: String, for console: Console,
+                           replace: Bool = false) throws -> Bool {
+        let dir = preparedKeysDirectory().path(percentEncoded: false)
+        do {
+            try importPairing(keysDir: dir, mac: console.id, nickname: console.name, target: target,
+                              registKey: keys.regist, rpKey: keys.rp, replace: replace)
+            return true
+        } catch PsnPairingError.AlreadyPaired {
+            return false
         }
     }
 
@@ -132,14 +148,14 @@ enum PairingProblem: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notSignedIn: "Sign in to PlayStation Network first."
-        case .unreachable: "Your PlayStation didn’t answer. Make sure it’s on and on the same network as this \(ThisDevice.name)."
-        case .screenClosed: "The code screen on your PlayStation closed. Open it again and type the new code."
-        case .wrongCode: "That code didn’t match. Check the TV and try again."
-        case .timedOut: "Your PlayStation stopped answering partway through. Try again."
+        case .notSignedIn: String(localized: "Sign in to PlayStation Network first.")
+        case .unreachable: String(localized: "Your PlayStation didn’t answer. Make sure it’s on and on the same network as this \(ThisDevice.name).")
+        case .screenClosed: String(localized: "The code screen on your PlayStation closed. Open it again and type the new code.")
+        case .wrongCode: String(localized: "That code didn’t match. Check the TV and try again.")
+        case .timedOut: String(localized: "Your PlayStation stopped answering partway through. Try again.")
         // The detail behind these two is technical (HTTP, sockets); the person can only retry.
-        case .signIn: "Signing in to PlayStation Network didn’t work. Try again."
-        case .other: "Setup didn’t finish. Try again with a new code. If it keeps failing, restart your PlayStation."
+        case .signIn: String(localized: "Signing in to PlayStation Network didn’t work. Try again.")
+        case .other: String(localized: "Setup didn’t finish. Try again with a new code. If it keeps failing, restart your PlayStation.")
         }
     }
 }
@@ -171,14 +187,14 @@ enum AccountPairingProblem: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .alreadySetUp: "A PlayStation with this name is already set up on this \(ThisDevice.name). Nothing was changed. To set it up again, use a code from your TV."
-        case .stillRunning: "Setup through your account is still running. Wait a moment, then try again."
-        case .notLinked: "This PlayStation isn’t linked to your PlayStation Network account anymore. Use a code from your TV instead."
-        case .remotePlayOff: "Remote Play is off on this PlayStation. Turn it on in Settings ›\u{00A0}System ›\u{00A0}Remote Play, then try again."
-        case .signInNeeded: "Sign in to PlayStation Network again, or use a code from your TV instead."
-        case .unreachable: "Your PlayStation didn’t answer. Make sure it’s on or in rest mode, then try again, or use a code from your TV."
-        case .notSaved: "Your PlayStation answered, but setup couldn’t be saved on this \(ThisDevice.name). Use a code from your TV instead."
-        case .other: "Setup through your account didn’t finish. Try again, or use a code from your TV instead."
+        case .alreadySetUp: String(localized: "A PlayStation with this name is already set up on this \(ThisDevice.name). Nothing was changed. To set it up again, use a code from your TV.")
+        case .stillRunning: String(localized: "Setup through your account is still running. Wait a moment, then try again.")
+        case .notLinked: String(localized: "This PlayStation isn’t linked to your PlayStation Network account anymore. Use a code from your TV instead.")
+        case .remotePlayOff: String(localized: "Remote Play is off on this PlayStation. Turn it on in Settings ›\u{00A0}System ›\u{00A0}Remote Play, then try again.")
+        case .signInNeeded: String(localized: "Sign in to PlayStation Network again, or use a code from your TV instead.")
+        case .unreachable: String(localized: "Your PlayStation didn’t answer. Make sure it’s on or in rest mode, then try again, or use a code from your TV.")
+        case .notSaved: String(localized: "Your PlayStation answered, but setup couldn’t be saved on this \(ThisDevice.name). Use a code from your TV instead.")
+        case .other: String(localized: "Setup through your account didn’t finish. Try again, or use a code from your TV instead.")
         }
     }
 }

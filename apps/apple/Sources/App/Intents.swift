@@ -43,7 +43,10 @@ struct ConsoleQuery: EntityQuery {
 struct PlayConsoleIntent: AppIntent {
     static let title: LocalizedStringResource = "Play PlayStation"
     static let description = IntentDescription("Opens Couchjet and starts playing on your PlayStation.")
-    static let supportedModes: IntentModes = .foreground(.immediate)
+    @available(macOS 26.0, iOS 26.0, *)
+    static var supportedModes: IntentModes { .foreground(.immediate) }
+    // macOS 15 has no IntentModes: this is its way to open the app.
+    static var openAppWhenRun: Bool { true }
 
     @Parameter(title: "PlayStation")
     var console: ConsoleEntity?

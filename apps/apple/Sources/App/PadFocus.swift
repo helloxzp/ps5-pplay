@@ -574,11 +574,11 @@ private struct PadHints: View {
                 let glyphs = focus.glyphs
                 let adjusts = scope.focus.flatMap { scope.targets[$0] }?.adjusts == true
                 HStack(spacing: 18) {
-                    hint("Select", glyphs.select)
-                    if adjusts { hint("Change", "dpad.fill") }
-                    if canGoBack { hint("Back", glyphs.back) }
-                    if scope.level == .window, focus.openSettings != nil { hint("Settings", glyphs.menu) }
-                    if switches { hint("Console", glyphs.previous, glyphs.next) }
+                    hint(String(localized: "Select"), glyphs.select)
+                    if adjusts { hint(String(localized: "Change"), "dpad.fill") }
+                    if canGoBack { hint(String(localized: "Back"), glyphs.back) }
+                    if scope.level == .window, focus.openSettings != nil { hint(String(localized: "Settings"), glyphs.menu) }
+                    if switches { hint(String(localized: "Console"), glyphs.previous, glyphs.next) }
                 }
                 .font(.callout)
                 .modifier(HintsBackground(level: scope.level))
@@ -614,7 +614,7 @@ private struct HintsBackground: ViewModifier {
             content
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .glassEffect(.regular, in: .capsule)
+                .glass(.regular, in: .capsule)
                 .padding(.bottom, 16)
         case .sheet:
             content

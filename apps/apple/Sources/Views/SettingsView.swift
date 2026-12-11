@@ -59,22 +59,29 @@ enum SettingKey {
     static let updateSkipped = "updates.skipped"
     /// Switching to another app keeps the game playing in a small window on top (Mac).
     static let pictureInPicture = "picture.pip"
+    /// Mac: a game goes full screen by itself when its picture arrives (off by default).
+    static let autoFullScreen = "stream.autoFullScreen"
+    /// The bar over the game stays up instead of hiding after a moment (its pin button).
+    static let barPinned = "stream.barPinned"
+    /// Mac: the library window steps aside while a game window is open (on by default).
+    static let hideLibrary = "stream.hideLibrary"
 }
 
 /// The pages of Settings, listed down a sidebar the way System Settings lists its own.
 enum SettingsPage: String, Hashable, CaseIterable {
-    case account, picture, controller, buttons, sound, updates, help, licenses
+    case account, picture, controller, buttons, sound, updates, language, help, licenses
 
     var title: String {
         switch self {
-        case .account: "PlayStation Network"
-        case .picture: "Picture"
-        case .controller: "Controller"
-        case .buttons: "Buttons"
-        case .sound: "Sound"
-        case .updates: "Software Update"
-        case .help: "Help"
-        case .licenses: "Licenses"
+        case .account: String(localized: "PlayStation Network")
+        case .picture: String(localized: "Picture")
+        case .controller: String(localized: "Controller")
+        case .buttons: String(localized: "Buttons")
+        case .sound: String(localized: "Sound")
+        case .updates: String(localized: "Software Update")
+        case .language: String(localized: "Language")
+        case .help: String(localized: "Help")
+        case .licenses: String(localized: "Licenses")
         }
     }
 
@@ -86,6 +93,7 @@ enum SettingsPage: String, Hashable, CaseIterable {
         case .buttons: "circle.grid.cross.fill"
         case .sound: "speaker.wave.2.fill"
         case .updates: "gear.badge"
+        case .language: "globe"
         case .help: "questionmark"
         case .licenses: "doc.text.fill"
         }
@@ -100,6 +108,7 @@ enum SettingsPage: String, Hashable, CaseIterable {
         case .buttons: .orange
         case .sound: .red
         case .updates: .gray
+        case .language: .blue
         case .help: .gray
         case .licenses: .gray
         }
@@ -120,7 +129,8 @@ struct SettingsView: View {
     /// Settings reopens on the page last used.
     private static let lastPageKey = "settings.page"
     private static var lastPage: SettingsPage {
-        UserDefaults.standard.string(forKey: lastPageKey).flatMap(SettingsPage.init) ?? .picture
+        // Software Update has no row anymore: a window last left on it opens on Picture.
+        UserDefaults.standard.string(forKey: lastPageKey).flatMap(SettingsPage.init).flatMap { $0 == .updates ? nil : $0 } ?? .picture
     }
     #else
     /// Nothing chosen on a narrow iPad sheet shows the list first, as the Settings app does.
@@ -148,13 +158,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            SettingsSidebar(page: $page, recent: recent, showsBoth: showsBoth,
-                            isSignedIn: accountID != nil, onlineID: onlineID)
-        } detail: {
-            detail(page ?? .picture)
-                .navigationTitle((page ?? .picture).title)
-        }
+        columnsView
         // Circle (B) closes Settings, as Escape or ⌘W would; on iPad it first goes back to the list.
         // A level above the library, so it keeps the pad as a sheet on iPad too.
         .padFocusScope(.sheet) {
@@ -189,6 +193,32 @@ struct SettingsView: View {
         #endif
     }
 
+    /// The list and the page. On the Mac they are two fixed columns laid out here, not a split
+    /// view: its divider could be dragged until the sidebar closed, with no button in Settings to
+    /// bring it back, and neither a column width nor the split view's own item settings held it.
+    @ViewBuilder private var columnsView: some View {
+        #if os(macOS)
+        HStack(spacing: 0) {
+            SettingsSidebar(page: $page, recent: recent, showsBoth: showsBoth,
+                            isSignedIn: accountID != nil, onlineID: onlineID)
+                .listStyle(.sidebar)
+                .frame(width: 180)
+            Divider().ignoresSafeArea()
+            detail(page ?? .picture)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationTitle((page ?? .picture).title)
+        }
+        #else
+        NavigationSplitView {
+            SettingsSidebar(page: $page, recent: recent, showsBoth: showsBoth,
+                            isSignedIn: accountID != nil, onlineID: onlineID)
+        } detail: {
+            detail(page ?? .picture)
+                .navigationTitle((page ?? .picture).title)
+        }
+        #endif
+    }
+
     /// Brings the library window forward (opening it if it was closed), where setup sheets show.
     private func showLibrary() {
         #if os(macOS)
@@ -213,6 +243,7 @@ struct SettingsView: View {
         case .buttons: ButtonsPage()
         case .sound: SoundPage()
         case .updates: UpdatesPage()
+        case .language: LanguagePage()
         case .help: HelpPage()
         case .licenses: LicensesPage()
         }
@@ -239,10 +270,6 @@ private struct SettingsSidebar: View {
     /// drawn in the accent color, as for the arrow keys (the library's sidebar does the same).
     /// Not on iPad, where a focused list also moves its selection on pad presses.
     @FocusState private var listFocused: Bool
-    @State private var isSendingFeedback = false
-
-    private func sendFeedback() { isSendingFeedback = true }
-
     /// On iPad the pad also moves UIKit's own focus in the list, and the list's selection
     /// follows that focus, a row behind or ahead of the pad's. While the pad is in use (the ring
     /// is up; a touch takes it down) only the pad picks the row, through `PageTarget`.
@@ -274,7 +301,7 @@ private struct SettingsSidebar: View {
                 }
             }
             Section {
-                ForEach([SettingsPage.updates, .help, .licenses], id: \.self) { item in
+                ForEach([SettingsPage.language, .help, .licenses], id: \.self) { item in
                     Label {
                         Text(item.title)
                     } icon: {
@@ -285,30 +312,12 @@ private struct SettingsSidebar: View {
                     .tag(item)
                 }
             }
-            Section {
-                // An action, not a page: opens a sheet and leaves the selection alone.
-                Button(action: sendFeedback) {
-                    // A bare glyph, not a tile: an action, set apart from the pages.
-                    Label("Send Feedback", systemImage: "bubble.left")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                // The sidebar tints its icons with the accent color and ignores
-                // `foregroundStyle`. Grey, as the tiles of the rows above.
-                .listItemTint(.monochrome)
-                .modifier(FeedbackTarget(reachable: showsBoth || page == nil, action: sendFeedback))
-            }
         }
-        .sheet(isPresented: $isSendingFeedback) { FeedbackSheet() }
         #if os(macOS)
         .focused($listFocused)
         // Only for pad moves: a click on a row moves the focus too, and keeps the list's focus.
         .onChange(of: pad?.focus) { padMoved() }
         .onChange(of: PadFocus.shared.showsRing) { padMoved() }
-        .navigationSplitViewColumnWidth(220)
-        // Always shown, as in System Settings.
-        .toolbar(removing: .sidebarToggle)
         #else
         .navigationTitle("Settings")
         #endif
@@ -344,20 +353,6 @@ private struct PageTarget: ViewModifier {
             content.padTarget(
                 "page.\(item)", shape: followsFocus ? .selection : .rect, isDefault: isDefault,
                 group: "pages", isSelected: isSelected, onFocus: followsFocus ? open : nil, action: open)
-        } else {
-            content
-        }
-    }
-}
-
-/// The Send Feedback row for the pad, reachable only while the list is on screen, as `PageTarget`.
-private struct FeedbackTarget: ViewModifier {
-    let reachable: Bool
-    let action: () -> Void
-
-    func body(content: Content) -> some View {
-        if reachable {
-            content.padTarget("sendFeedback", shape: .rect, group: "pages", action: action)
         } else {
             content
         }
@@ -410,7 +405,7 @@ private struct AccountRow: View {
         HStack(spacing: 10) {
             AccountBadge(size: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(isSignedIn ? onlineID ?? "PlayStation Network" : "Sign In")
+                Text(isSignedIn ? onlineID ?? String(localized: "PlayStation Network") : String(localized: "Sign In"))
                     .font(.headline)
                     .lineLimit(1)
                 Text(isSignedIn ? (onlineID == nil ? "Signed in" : "PlayStation Network") : "with PlayStation Network")
@@ -455,7 +450,7 @@ private struct AccountPage: View {
             Section {
                 VStack(spacing: 8) {
                     AccountBadge(size: 64)
-                    Text(isSignedIn ? onlineID ?? "PlayStation Network" : "PlayStation Network")
+                    Text(isSignedIn ? onlineID ?? String(localized: "PlayStation Network") : String(localized: "PlayStation Network"))
                         .font(.title2.bold())
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -467,7 +462,7 @@ private struct AccountPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if !isSignedIn {
                         Button("Sign In…", action: signIn)
-                            .buttonStyle(.glassProminent)
+                            .glassProminentButton()
                             .controlSize(.large)
                             .padTarget("signIn", isDefault: ringStartsHere, action: signIn)
                             .padding(.top, 6)
@@ -478,14 +473,14 @@ private struct AccountPage: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         Button("Sign In Again…", action: signIn)
-                            .buttonStyle(.glass)
+                            .glassButton()
                             .padTarget("signIn", isDefault: ringStartsHere, action: signIn)
                             .padding(.top, 2)
                     }
                     if isSignedIn {
                         // Consoles already set up keep working; only play over the internet stops.
                         Button("Sign Out", role: .destructive, action: Pairing.signOut)
-                            .buttonStyle(.glass)
+                            .glassButton()
                             .padTarget("signOut", action: Pairing.signOut)
                             .padding(.top, 6)
                     }
@@ -561,15 +556,15 @@ private struct NetworkCheckSection: View {
 
     static func sentence(_ check: NetworkCheck) -> String {
         if check.mapping == .blocked {
-            return "No answer came back. This network may block internet play, or it is offline."
+            return String(localized: "No answer came back. This network may block internet play, or it is offline.")
         }
         if check.carrierNat {
-            return "Internet play may not connect here. This network shares one internet address with other customers, as mobile data often does."
+            return String(localized: "Internet play may not connect here. This network shares one internet address with other customers, as mobile data often does.")
         }
         switch check.mapping {
-        case .noNat, .endpointIndependent: return "This check found no problem on this network. Internet play also depends on your PS5's network, and some mobile networks still block it."
-        case .endpointDependent: return "Internet play may not connect here. This network uses a different port for each connection, so the PS5 may not find this device."
-        case .unknown, .blocked: return "The check could not finish. Try again in a moment."
+        case .noNat, .endpointIndependent: return String(localized: "This check found no problem on this network. Internet play also depends on your PS5's network, and some mobile networks still block it.")
+        case .endpointDependent: return String(localized: "Internet play may not connect here. This network uses a different port for each connection, so the PS5 may not find this device.")
+        case .unknown, .blocked: return String(localized: "The check could not finish. Try again in a moment.")
         }
     }
 }
@@ -616,24 +611,26 @@ private struct PicturePage: View {
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
     @AppStorage(SettingKey.pictureFit) private var pictureFit = PictureFit.fit
     @AppStorage(SettingKey.pictureInPicture) private var pictureInPicture = false
+    @AppStorage(SettingKey.autoFullScreen) private var autoFullScreen = false
+    @AppStorage(SettingKey.hideLibrary) private var hideLibrary = true
     /// Read again whenever a display comes, goes or changes refresh rate.
     @State private var smoothMotion = GeneratedFramesReach.now
 
     /// The chosen Picture setting's use, upside and cost.
     private var qualityNote: String {
         switch quality {
-        case .auto: "Picks what looks best on your screen. Good for most people."
-        case .sharp: "The clearest picture. Needs strong Wi-Fi, or it may freeze or stutter."
-        case .balanced: "Almost as clear, and more steady on ordinary Wi-Fi."
-        case .light: "Blurrier, but keeps playing when Wi-Fi is weak or busy."
+        case .auto: String(localized: "Picks what looks best on your screen. Good for most people.")
+        case .sharp: String(localized: "The clearest picture. Needs strong Wi-Fi, or it may freeze or stutter.")
+        case .balanced: String(localized: "Almost as clear, and more steady on ordinary Wi-Fi.")
+        case .light: String(localized: "Blurrier, but keeps playing when Wi-Fi is weak or busy.")
         }
     }
 
     /// What Bitrate does, and when it overrides the Picture setting's own bitrate.
     private var bitrateNote: String {
-        guard bitrateManual else { return "Uses the bitrate of the Picture setting." }
-        let overrides = quality == .sharp ? " It replaces the extra bitrate of Sharpest." : ""
-        return "Asks for \(clampedMbps) Mbps whatever the Picture setting says, which still sets the size.\(overrides) A console sends less than it is asked, and a weak connection steps it down. Changes apply the next time you play."
+        guard bitrateManual else { return String(localized: "Uses the bitrate of the Picture setting.") }
+        let overrides = quality == .sharp ? String(localized: " It replaces the extra bitrate of Sharpest.") : ""
+        return String(localized: "Asks for \(clampedMbps) Mbps whatever the Picture setting says, which still sets the size.\(overrides) A console sends less than it is asked, and a weak connection steps it down. Changes apply the next time you play.")
     }
 
     private var clampedMbps: Int { min(max(bitrateMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps) }
@@ -641,7 +638,7 @@ private struct PicturePage: View {
     /// The chosen fit's description. On iPad and iPhone, also how to zoom by hand.
     private var pictureFitNote: String {
         #if os(iOS)
-        pictureFit.note + " Pinch to zoom in, double tap to zoom back out. Works while the on-screen controls are hidden."
+        pictureFit.note + String(localized: " Pinch to zoom in, double tap to zoom back out. Works while the on-screen controls are hidden.")
         #else
         pictureFit.note
         #endif
@@ -649,9 +646,9 @@ private struct PicturePage: View {
 
     /// Smoother motion's description, naming the displays it works on when some can't.
     private var smoothMotionNote: String {
-        var note = "Turns 30 fps games into 60. Adds about 20 ms to what you press."
+        var note = String(localized: "Turns 30 fps games into 60. Adds about 20 ms to what you press.")
         if smoothMotion.partial {
-            note += " Works while the game is on \(smoothMotion.displays.formatted(.list(type: .or)))."
+            note += String(localized: " Works while the game is on \(smoothMotion.displays.formatted(.list(type: .or))).")
         }
         return note
     }
@@ -747,6 +744,20 @@ private struct PicturePage: View {
                 }
                 .padToggle("pictureInPicture", $pictureInPicture)
             }
+            #if os(macOS)
+            Section("Game Window") {
+                Toggle(isOn: $autoFullScreen) {
+                    Text("Start in Full Screen")
+                    Text("The game fills the screen as soon as its picture arrives.")
+                }
+                .padToggle("autoFullScreen", $autoFullScreen)
+                Toggle(isOn: $hideLibrary) {
+                    Text("Hide the Main Window While Playing")
+                    Text("It comes back when the game window closes.")
+                }
+                .padToggle("hideLibrary", $hideLibrary)
+            }
+            #endif
             Section {
                 SpeedCheck()
             } header: {
@@ -1067,6 +1078,80 @@ private struct SoundPage: View {
     }
 }
 
+/// The app's language: the system's unless one is picked here. Takes effect at the next launch,
+/// as when it is picked for the app in System Settings, which writes the same `AppleLanguages`.
+enum AppLanguage: String, CaseIterable {
+    case system = "", english = "en", simplifiedChinese = "zh-Hans"
+
+    /// Each language in its own words, so someone who can't read the current one finds theirs.
+    var title: String {
+        switch self {
+        case .system: String(localized: "Same as System")
+        case .english: "English"
+        case .simplifiedChinese: "简体中文"
+        }
+    }
+
+    private static let key = "AppleLanguages"
+
+    /// The pick saved for this app only, not the system's list of languages.
+    static var chosen: AppLanguage {
+        let list = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[key] as? [String]
+        guard let first = list?.first else { return .system }
+        return allCases.first { $0 != .system && first.hasPrefix($0.rawValue) } ?? .system
+    }
+
+    /// What this launch is showing.
+    static let launched = chosen
+
+    func save() {
+        if self == .system {
+            UserDefaults.standard.removeObject(forKey: Self.key)
+        } else {
+            UserDefaults.standard.set([rawValue], forKey: Self.key)
+        }
+    }
+}
+
+private struct LanguagePage: View {
+    @State private var language = AppLanguage.chosen
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Language", selection: $language) {
+                    ForEach(AppLanguage.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } footer: {
+                if language != AppLanguage.launched {
+                    Text("Couchjet changes language the next time it opens.")
+                }
+            }
+            #if os(macOS)
+            if language != AppLanguage.launched {
+                Section {
+                    Button("Restart Couchjet", action: relaunch)
+                }
+            }
+            #endif
+        }
+        .formStyle(.grouped)
+        .onChange(of: language) { _, picked in picked.save() }
+    }
+
+    #if os(macOS)
+    private func relaunch() {
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-n", Bundle.main.bundlePath]
+        try? open.run()
+        NSApp.terminate(nil)
+    }
+    #endif
+}
+
 private struct HelpPage: View {
     @State private var copied = false
 
@@ -1112,7 +1197,7 @@ private struct SpeedCheck: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(checking ? "Checking…" : "Check this \(ThisDevice.name)’s connection")
-                if let text = result ?? (checking ? nil : "Tells you if your Wi-Fi is fast enough to play.") {
+                if let text = result ?? (checking ? nil : String(localized: "Tells you if your Wi-Fi is fast enough to play.")) {
                     Text(text)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -1142,10 +1227,10 @@ enum LinkCheck {
     /// a 1080p stream uses about 15 Mbit/s, and below about -67 dBm signal
     /// Wi-Fi starts retrying packets, which shows up as stutter rather than lower speed.
     static func run() async -> String {
-        if await isWired() { return "Connected by cable." }
+        if await isWired() { return String(localized: "Connected by cable.") }
         #if os(macOS)
         guard let wifi = CWWiFiClient.shared().interface() else {
-            return "This Mac isn’t connected to Wi-Fi or a cable."
+            return String(localized: "This Mac isn’t connected to Wi-Fi or a cable.")
         }
         // An idle link reports a low rate (58 vs 292 Mbps measured on the same link), so take
         // the best of several readings and the average signal.
@@ -1157,33 +1242,33 @@ enum LinkCheck {
             if rssi != 0 { signal.append(rssi) }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        guard rate > 0, !signal.isEmpty else { return "This Mac isn’t connected to Wi-Fi or a cable." }
+        guard rate > 0, !signal.isEmpty else { return String(localized: "This Mac isn’t connected to Wi-Fi or a cable.") }
         let mbps = Int(rate)
         let rssi = signal.reduce(0, +) / signal.count
         let on24 = wifi.wlanChannel()?.channelBand == .band2GHz
-        let speed = "\(mbps) Mbps"
+        let speed = String(localized: "\(mbps) Mbps")
         if mbps >= 200, rssi >= -67 {
-            return "Fast Wi-Fi (\(speed)). Enough for the sharpest picture."
+            return String(localized: "Fast Wi-Fi (\(speed)). Enough for the sharpest picture.")
         }
         if mbps >= 100, rssi >= -75 {
-            return "Good Wi-Fi (\(speed)). Enough for a sharp picture. "
-                + (on24 ? "Your router’s 5 GHz network would be faster, if it has one." : "A cable would make it steadier.")
+            return String(localized: "Good Wi-Fi (\(speed)). Enough for a sharp picture. ")
+                + (on24 ? String(localized: "Your router’s 5 GHz network would be faster, if it has one.") : String(localized: "A cable would make it steadier."))
         }
         if mbps >= 100 {
-            return "Weak Wi-Fi signal. Games may stutter. Moving closer to your router or using a cable helps."
+            return String(localized: "Weak Wi-Fi signal. Games may stutter. Moving closer to your router or using a cable helps.")
         }
-        let tip = on24 ? "Switch to your router’s 5 GHz network if it has one."
-            : "Moving closer to your router or using a cable helps."
-        return "Slow Wi-Fi (\(speed)). Games may look blurry or stutter. \(tip)"
+        let tip = on24 ? String(localized: "Switch to your router’s 5 GHz network if it has one.")
+            : String(localized: "Moving closer to your router or using a cable helps.")
+        return String(localized: "Slow Wi-Fi (\(speed)). Games may look blurry or stutter. \(tip)")
         #else
         // iPadOS doesn't tell apps the Wi-Fi speed or signal, so all it can say is how you're connected.
         // First path update only, like isWired(): filtering with `where` would wait forever off Wi-Fi.
         for await path in NWPathMonitor() {
             return path.usesInterfaceType(.wifi)
-                ? "Connected over Wi-Fi. Staying close to your router helps the picture stay sharp."
-                : "This \(ThisDevice.name) isn’t connected to Wi-Fi or a cable."
+                ? String(localized: "Connected over Wi-Fi. Staying close to your router helps the picture stay sharp.")
+                : String(localized: "This \(ThisDevice.name) isn’t connected to Wi-Fi or a cable.")
         }
-        return "This \(ThisDevice.name) isn’t connected to Wi-Fi or a cable."
+        return String(localized: "This \(ThisDevice.name) isn’t connected to Wi-Fi or a cable.")
         #endif
     }
 
@@ -1204,7 +1289,7 @@ private struct DriftCheck: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(controllers.isCheckingDrift ? "Let go of both sticks…" : "Check if a stick moves by itself")
-                if let note = note ?? (controllers.isCheckingDrift ? nil : "Finds a stick that drifts and makes games ignore it.") {
+                if let note = note ?? (controllers.isCheckingDrift ? nil : String(localized: "Finds a stick that drifts and makes games ignore it.")) {
                     Text(note)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -1236,17 +1321,17 @@ private struct DriftCheck: View {
     private var note: String? {
         guard !controllers.isCheckingDrift else { return nil }
         if controllers.wasTouched {
-            let kept = fixed.isEmpty ? "" : " Your earlier fix stays on."
-            return "A stick was far off center. Let go of both sticks and check again. If it keeps happening, the stick needs cleaning or a repair.\(kept)"
+            let kept = fixed.isEmpty ? "" : String(localized: " Your earlier fix stays on.")
+            return String(localized: "A stick was far off center. Let go of both sticks and check again. If it keeps happening, the stick needs cleaning or a repair.\(kept)")
         }
         guard !fixed.isEmpty else {
-            return controllers.drift == nil ? nil : "Both sticks rest at center. Nothing to fix."
+            return controllers.drift == nil ? nil : String(localized: "Both sticks rest at center. Nothing to fix.")
         }
         let pad = controllers.deadzonePad.map { " on every \($0)" } ?? ""
         let lines = fixed.map { stick, dz in
             dz >= Controllers.maxDeadzone
-                ? "Couchjet ignores the first 30% of the \(stick) stick’s travel\(pad), which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it."
-                : "Couchjet ignores tiny movements of the \(stick) stick\(pad) (up to \(Double(dz).formatted(.percent.precision(.fractionLength(0)))) of a push)."
+                ? String(localized: "Couchjet ignores the first 30% of the \(stick) stick’s travel\(pad), which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.")
+                : String(localized: "Couchjet ignores tiny movements of the \(stick) stick\(pad) (up to \(Double(dz).formatted(.percent.precision(.fractionLength(0)))) of a push).")
         }
         let capped = fixed.contains { $0.1 >= Controllers.maxDeadzone }
         return (capped ? lines : lines + ["If games still move on their own, check again."]).joined(separator: " ")
@@ -1262,7 +1347,7 @@ private struct TriggerCheck: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(controllers.isCheckingTriggers ? "Press both triggers now" : "Feel the triggers")
                 do {
-                    let note = note ?? "Tightens both triggers for a few seconds, so you know they work."
+                    let note = note ?? String(localized: "Tightens both triggers for a few seconds, so you know they work.")
                     Text(note)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -1278,8 +1363,8 @@ private struct TriggerCheck: View {
 
     private var note: String? {
         switch controllers.triggersResponded {
-        case false?: "The triggers didn’t respond. Connect the controller with a USB‑C cable, then try again."
-        case true? where controllers.isCheckingTriggers: "The right trigger clicks, the left one pushes back."
+        case false?: String(localized: "The triggers didn’t respond. Connect the controller with a USB‑C cable, then try again.")
+        case true? where controllers.isCheckingTriggers: String(localized: "The right trigger clicks, the left one pushes back.")
         default: nil
         }
     }
@@ -1296,7 +1381,7 @@ private struct ControllerStatus: View {
                 .frame(width: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(pad?.name ?? "No controller connected")
+                Text(pad?.name ?? String(localized: "No controller connected"))
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -1319,10 +1404,10 @@ private struct ControllerStatus: View {
 
     private var detail: String {
         guard let pad else {
-            return "Turn it on. For a new controller, hold PS + Create (PS + Share on a DualShock 4) until the light flashes, then choose it in Bluetooth settings."
+            return String(localized: "Turn it on. For a new controller, hold PS + Create (PS + Share on a DualShock 4) until the light flashes, then choose it in Bluetooth settings.")
         }
-        if pad.charging { return "Charging" }
-        return pad.isDualSense ? "Ready" : "Ready · Some features need a DualSense"
+        if pad.charging { return String(localized: "Charging") }
+        return pad.isDualSense ? String(localized: "Ready") : String(localized: "Ready · Some features need a DualSense")
     }
 }
 

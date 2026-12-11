@@ -45,7 +45,7 @@ private struct ToastHost: ViewModifier {
                         .truncationMode(.tail)
                         .padding(.horizontal, 16)   // same capsule as the stream bar
                         .frame(height: 40)
-                        .glassEffect(.regular, in: .capsule)
+                        .glass(.regular, in: .capsule)
                         .padding(edge == .top ? .top : .bottom, edge == .top ? 14 : 28)
                         .id(toast.id)
                         .transition(reduceMotion ? .opacity : .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))

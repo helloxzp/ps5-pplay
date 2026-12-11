@@ -15,6 +15,8 @@ struct CouchjetApp: App {
     #endif
 
     init() {
+        // Before anything signs in or lists the account's consoles.
+        psnUseTokenStore(store: SignInFile.shared)
         // Real consoles by default. COUCHJET_MOCK (any value; debug builds only) swaps in fake data for UI work.
         #if DEBUG
         let mode = ProcessInfo.processInfo.environment["COUCHJET_MOCK"]
@@ -139,6 +141,11 @@ private struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Add PlayStation…") { library.isAddingConsole = true }
                 .keyboardShortcut("n")
+        }
+        CommandGroup(after: .importExport) {
+            Button("Import PlayStations…") { library.isImportingConsoles = true }
+            Button("Export PlayStations…") { library.isExportingConsoles = true }
+                .disabled(library.consoles.isEmpty)
         }
         CommandMenu("Game") { StreamMenu(library: library) }
         CommandGroup(after: .sidebar) {

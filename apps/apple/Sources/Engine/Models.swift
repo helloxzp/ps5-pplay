@@ -5,7 +5,7 @@ enum ConsoleModel: String, Sendable {
     case ps5 = "PS5"
     case ps4 = "PS4"
 
-    var displayName: String { self == .ps5 ? "PlayStation 5" : "PlayStation 4" }
+    var displayName: String { self == .ps5 ? String(localized: "PlayStation 5") : String(localized: "PlayStation 4") }
 }
 
 enum ConsoleState: Sendable, Equatable {
@@ -58,14 +58,14 @@ struct LinkInfo: Hashable, Sendable {
         /// Plain words for people who don’t think in milliseconds.
         var label: String {
             switch self {
-            case .excellent: "Excellent"
-            case .good: "Good"
-            case .fair: "Fair"
-            case .weak: "Weak"
+            case .excellent: String(localized: "Excellent")
+            case .good: String(localized: "Good")
+            case .fair: String(localized: "Fair")
+            case .weak: String(localized: "Weak")
             }
         }
 
-        var headline: String { "\(label) connection" }
+        var headline: String { String(localized: "\(label) connection") }
 
         /// 0...1 for the signal glyph.
         var bars: Double {
@@ -82,16 +82,16 @@ struct LinkInfo: Hashable, Sendable {
     var headline: String { quality.headline }
 
     var explanation: String {
-        let how = wired ? "Connected by cable" : "Connected over Wi-Fi"
-        let picture = resolution >= 1080 ? (hdr ? "sharp picture with HDR" : "sharp picture")
-            : resolution >= 720 ? "clear picture" : "smooth picture"
-        return quality == .fair ? "\(how). Games may feel a little delayed." : "\(how), \(picture)."
+        let how = wired ? String(localized: "Connected by cable") : String(localized: "Connected over Wi-Fi")
+        let picture = resolution >= 1080 ? (hdr ? String(localized: "sharp picture with HDR") : String(localized: "sharp picture"))
+            : resolution >= 720 ? String(localized: "clear picture") : String(localized: "smooth picture")
+        return quality == .fair ? String(localized: "\(how). Games may feel a little delayed.") : String(localized: "\(how), \(picture).")
     }
 
     /// Hover detail for the curious.
     var technical: String {
         let ms = rttMs.formatted(.number.precision(.fractionLength(1)))
-        return "\(ms) ms round trip · \(resolution)p · \(fps) fps\(hdr ? " · HDR" : "")"
+        return String(localized: "\(ms) ms round trip · \(resolution)p · \(fps) fps") + (hdr ? " · HDR" : "")
     }
 
     /// 0...1 for the signal glyph.
@@ -113,6 +113,8 @@ struct Console: Identifiable, Hashable, Sendable {
     /// The signed-in account's entry for this console, when it has one; nil otherwise. Set by
     /// the library after each search, never kept between launches.
     var internet: InternetConsole? = nil
+    /// The person gave it a name of their own (Edit), which a search doesn't replace.
+    var renamed = false
     /// Names the console to PlayStation Network. In memory only, never logged or saved.
     var internetID: String? { internet?.id }
 
@@ -158,12 +160,12 @@ struct Console: Identifiable, Hashable, Sendable {
 
     var statusLine: String {
         switch state {
-        case .unreachable: remotePlayIsOff ? "Remote Play is off" : playsOverInternet ? "Over the internet" : "Offline"
-        case .resting: isPaired ? "Asleep" : "Asleep · Needs setup"
+        case .unreachable: remotePlayIsOff ? String(localized: "Remote Play is off") : playsOverInternet ? String(localized: "Over the internet") : String(localized: "Offline")
+        case .resting: isPaired ? String(localized: "Asleep") : String(localized: "Asleep · Needs setup")
         case .ready:
-            if !isPaired { "Needs setup" }
-            else if let app = runningApp { "Playing \(app.title)" }
-            else { "Ready to play" }
+            if !isPaired { String(localized: "Needs setup") }
+            else if let app = runningApp { String(localized: "Playing \(app.title)") }
+            else { String(localized: "Ready to play") }
         }
     }
 
@@ -186,6 +188,7 @@ enum KnownConsoles {
         var model: String?
         var firmware: String?
         var paired: Bool?
+        var renamed: Bool?
     }
 
     /// Skips an entry it can't read instead of failing the whole list.
@@ -198,7 +201,7 @@ enum KnownConsoles {
     static func encode(_ consoles: [Console]) -> Data? {
         try? JSONEncoder().encode(consoles.filter { !$0.isInternetOnly }.map {
             Entry(id: $0.id, address: $0.address, name: $0.name, model: $0.model.rawValue,
-                  firmware: $0.firmware, paired: $0.isPaired)
+                  firmware: $0.firmware, paired: $0.isPaired, renamed: $0.renamed ? true : nil)
         })
     }
 
@@ -210,7 +213,7 @@ enum KnownConsoles {
             out.append(Console(
                 id: e.id, name: e.name ?? "PlayStation", model: e.model.flatMap(ConsoleModel.init) ?? .ps5,
                 address: e.address, firmware: e.firmware ?? "", state: .unreachable, runningApp: nil,
-                isPaired: e.paired ?? false, link: nil))
+                isPaired: e.paired ?? false, link: nil, renamed: e.renamed ?? false))
         }
         return out
     }
@@ -249,9 +252,10 @@ enum KnownConsoles {
     /// the console, an answer from before it woke doesn't put it back to sleep.
     private static func combined(_ old: Console, _ fresh: Console, live: Bool) -> Console {
         var c = Console(
-            id: fresh.isManual && !old.isManual ? old.id : fresh.id, name: fresh.name, model: fresh.model,
-            address: fresh.address, firmware: fresh.firmware, state: fresh.state,
-            runningApp: fresh.runningApp, isPaired: fresh.isPaired || old.isPaired, link: fresh.link ?? old.link)
+            id: fresh.isManual && !old.isManual ? old.id : fresh.id, name: old.renamed ? old.name : fresh.name,
+            model: fresh.model, address: fresh.address, firmware: fresh.firmware, state: fresh.state,
+            runningApp: fresh.runningApp, isPaired: fresh.isPaired || old.isPaired, link: fresh.link ?? old.link,
+            renamed: old.renamed)
         if live, old.state == .ready, c.state == .resting { c.state = .ready }
         return c
     }
@@ -313,7 +317,7 @@ struct NetCheck: Sendable, Equatable {
     enum Fix: Sendable { case nothing, wifiBusy, droppingData, uneven, slowOnWifi, slowNetwork, useCable, turnOffVpn }
     var grade: Grade
     var fix: Fix
-    /// One plain sentence from the engine, shown as is ("Great: wired, 2 ms").
+    /// One plain sentence in the app's language ("Great: wired, 2 ms").
     var advice: String
 }
 
@@ -394,9 +398,9 @@ enum PlayRoute: Equatable, Sendable {
 
     var title: String {
         switch self {
-        case .homeNetwork: "Home network"
-        case .homeNetworkThroughPSN: "Home network, through PSN"
-        case .internet: "Internet, through PSN"
+        case .homeNetwork: String(localized: "Home network")
+        case .homeNetworkThroughPSN: String(localized: "Home network, through PSN")
+        case .internet: String(localized: "Internet, through PSN")
         }
     }
 
@@ -461,28 +465,28 @@ enum EngineError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .noAnswer(let address): "No console answered at \(address). Check the number and try again."
-        case .wrongCode: "That code didn’t match. Check the TV and try again."
-        case .unreachable(let name): "\(name) isn’t answering. Make sure it’s plugged in and connected to the internet, then try again."
+        case .noAnswer(let address): String(localized: "No console answered at \(address). Check the number and try again.")
+        case .wrongCode: String(localized: "That code didn’t match. Check the TV and try again.")
+        case .unreachable(let name): String(localized: "\(name) isn’t answering. Make sure it’s plugged in and connected to the internet, then try again.")
         case .cannotWake(let name, .ps5):
-            "\(name) didn’t wake up. On your PS5, go to Settings ›\u{00A0}System ›\u{00A0}Power Saving ›\u{00A0}Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS5 from Network."
+            String(localized: "\(name) didn’t wake up. On your PS5, go to Settings ›\u{00A0}System ›\u{00A0}Power Saving ›\u{00A0}Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS5 from Network.")
         case .cannotWake(let name, .ps4):
-            "\(name) didn’t wake up. On your PS4, go to Settings ›\u{00A0}Power Saving Settings ›\u{00A0}Set Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS4 from Network."
-        case .busy(let name): "Someone else is playing \(name) remotely. When they stop, try again."
-        case .connectionLost(let name): "The connection to \(name) dropped and didn’t come back. Moving closer to your Wi-Fi router can help."
+            String(localized: "\(name) didn’t wake up. On your PS4, go to Settings ›\u{00A0}Power Saving Settings ›\u{00A0}Set Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS4 from Network.")
+        case .busy(let name): String(localized: "Someone else is playing \(name) remotely. When they stop, try again.")
+        case .connectionLost(let name): String(localized: "The connection to \(name) dropped and didn’t come back. Moving closer to your Wi-Fi router can help.")
         case .remotePlayOff(let name, .ps5):
-            "Remote Play is turned off on \(name). On your PS5, go to Settings ›\u{00A0}System ›\u{00A0}Remote Play and turn on Enable Remote Play."
+            String(localized: "Remote Play is turned off on \(name). On your PS5, go to Settings ›\u{00A0}System ›\u{00A0}Remote Play and turn on Enable Remote Play.")
         case .remotePlayOff(let name, .ps4):
-            "Remote Play is turned off on \(name). On your PS4, go to Settings ›\u{00A0}Remote Play Connection Settings and turn on Enable Remote Play."
-        case .signInNeeded: "Your PlayStation Network sign-in has run out. Sign in again, then try again."
-        case .psnUnavailable: "PlayStation Network isn’t answering right now. Check your internet connection and try again in a moment."
-        case .psnRefused: "PlayStation Network couldn’t start this connection. Check your internet connection and try again in a moment."
-        case .startFailed(let name): "\(name) stopped the game. Try again. If it keeps happening, restart the console."
+            String(localized: "Remote Play is turned off on \(name). On your PS4, go to Settings ›\u{00A0}Remote Play Connection Settings and turn on Enable Remote Play.")
+        case .signInNeeded: String(localized: "Your PlayStation Network sign-in has run out. Sign in again, then try again.")
+        case .psnUnavailable: String(localized: "PlayStation Network isn’t answering right now. Check your internet connection and try again in a moment.")
+        case .psnRefused: String(localized: "PlayStation Network couldn’t start this connection. Check your internet connection and try again in a moment.")
+        case .startFailed(let name): String(localized: "\(name) stopped the game. Try again. If it keeps happening, restart the console.")
         case .noPath(let name):
-            "Couldn’t find a path to \(name) from this network. Some networks, like hotel or office Wi-Fi, don’t let games through. Try another network or your phone’s hotspot."
+            String(localized: "Couldn’t find a path to \(name) from this network. Some networks, like hotel or office Wi-Fi, don’t let games through. Try another network or your phone’s hotspot.")
         case .localNetworkOff:
-            "Local Network is turned off for Couchjet, so it can’t reach your PlayStation. Turn it on in \(ThisDevice.privacySettings) ›\u{00A0}Local Network."
-        case .internetDropped(let name): "The connection to \(name) dropped. Over the internet, a game can’t pick up where it left off on its own. Try again to get back in."
+            String(localized: "Local Network is turned off for Couchjet, so it can’t reach your PlayStation. Turn it on in \(ThisDevice.privacySettings) ›\u{00A0}Local Network.")
+        case .internetDropped(let name): String(localized: "The connection to \(name) dropped. Over the internet, a game can’t pick up where it left off on its own. Try again to get back in.")
         }
     }
 }

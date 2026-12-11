@@ -13,6 +13,9 @@ struct LibraryView: View {
     /// The same for a compact width (iPhone, Slide Over), which shows one column at a time.
     @State private var chosenCompactColumn: NavigationSplitViewColumn?
     @State private var toast: Toast?
+    #if os(macOS)
+    @State private var window: PlatformWindow?
+    #endif
     /// Controllers found while the window opens were already there; only later changes are news.
     @State private var padsSettleAt = Date.distantFuture
     #if os(iOS)
@@ -89,6 +92,12 @@ struct LibraryView: View {
         }
         .sheet(item: $library.pairingTarget) { PairingSheet(console: $0) }
         .sheet(isPresented: $library.isAddingConsole, onDismiss: library.addSheetClosed) { AddConsoleSheet() }
+        .modifier(ConsoleTransferPanels())
+        #if os(macOS)
+        .background(WindowReader(window: $window))
+        .onChange(of: window, initial: true) { _, window in library.libraryWindow = window }
+        #endif
+        .sheet(item: $library.editingConsole) { ConsoleEditSheet(console: $0) }
         .sheet(isPresented: $library.isSigningIn) { PSNSignInSheet {} }
         #if os(iOS)
         .sheet(isPresented: $showsSettings, onDismiss: runAfterSettings) {
@@ -119,10 +128,13 @@ struct LibraryView: View {
             padsSettleAt = .now + 1.5
             #if os(macOS)
             PadFocus.shared.openSettings = { [openSettings] in openSettings() }
-            library.openStream = { [openWindow] id in openWindow(id: "stream", value: id) }
+            library.openStream = { [openWindow, library] id in
+                openWindow(id: "stream", value: id)
+                library.hideLibraryWindow()
+            }
             if let id = library.playRequest {
                 library.playRequest = nil
-                openWindow(id: "stream", value: id)
+                library.openStream?(id)
             }
             #else
             PadFocus.shared.openSettings = { [$showsSettings] in $showsSettings.wrappedValue = true }
@@ -218,6 +230,9 @@ private struct Sidebar: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
+            // Pinned to the bottom edge: it takes no part in the sidebar sliding open or the
+            // list settling, which otherwise carry it down into place the first time.
+            .transaction { $0.animation = nil }
         }
     }
 
@@ -286,10 +301,14 @@ struct ConsoleActions: View {
         }
         if showsSetUp { Divider() }
         // Only the list entry; setup stays, and the console comes back if it answers a search.
+        Button("Edit…") { library.editingConsole = console }
+            .disabled(console.isInternetOnly)
         Button("Remove from List", role: .destructive) { library.remove(console.id) }
             .disabled(!library.canRemove(console.id))
         // Reachable here when the sidebar, and its Add PlayStation button, is hidden.
         Divider()
         Button("Add PlayStation…") { library.isAddingConsole = true }
+        Button("Import PlayStations…") { library.isImportingConsoles = true }
+        Button("Export PlayStations…") { library.isExportingConsoles = true }
     }
 }

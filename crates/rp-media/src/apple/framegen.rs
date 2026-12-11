@@ -143,6 +143,8 @@ pub(super) struct FrameGen {
 impl FrameGen {
     /// `Some` when this system has the processor.
     pub(super) fn new() -> Option<Arc<Self>> {
+        // macOS and iPadOS before 26 have no such class, and objc2 panics on a missing one.
+        objc2::runtime::AnyClass::get(c"VTLowLatencyFrameInterpolationConfiguration")?;
         // SAFETY: a class property that takes no arguments.
         let supported = unsafe { VTLowLatencyFrameInterpolationConfiguration::isSupported() };
         supported.then(|| {

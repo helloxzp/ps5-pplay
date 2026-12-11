@@ -65,29 +65,29 @@ enum PSButton: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .cross: "Cross"
-        case .circle: "Circle"
-        case .square: "Square"
-        case .triangle: "Triangle"
-        case .up: "D-pad up"
-        case .down: "D-pad down"
-        case .left: "D-pad left"
-        case .right: "D-pad right"
+        case .cross: String(localized: "Cross")
+        case .circle: String(localized: "Circle")
+        case .square: String(localized: "Square")
+        case .triangle: String(localized: "Triangle")
+        case .up: String(localized: "D-pad up")
+        case .down: String(localized: "D-pad down")
+        case .left: String(localized: "D-pad left")
+        case .right: String(localized: "D-pad right")
         case .l1: "L1"
         case .r1: "R1"
         case .l2: "L2"
         case .r2: "R2"
-        case .l3: "L3 (press left stick)"
-        case .r3: "R3 (press right stick)"
-        case .options: "Options"
-        case .create: "Create"
-        case .touchpad: "Touchpad press"
+        case .l3: String(localized: "L3 (press left stick)")
+        case .r3: String(localized: "R3 (press right stick)")
+        case .options: String(localized: "Options")
+        case .create: String(localized: "Create")
+        case .touchpad: String(localized: "Touchpad press")
         case .ps: "PS button"
-        case .stickUp: "Left stick up"
-        case .stickDown: "Left stick down"
-        case .stickLeft: "Left stick left"
-        case .stickRight: "Left stick right"
-        case .off: "Nothing"
+        case .stickUp: String(localized: "Left stick up")
+        case .stickDown: String(localized: "Left stick down")
+        case .stickLeft: String(localized: "Left stick left")
+        case .stickRight: String(localized: "Left stick right")
+        case .off: String(localized: "Nothing")
         }
     }
 }
@@ -205,16 +205,16 @@ enum KeyboardKey: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .space: "Space"
-        case .shift: "Shift"
-        case .control: "Control"
-        case .tab: "Tab"
-        case .escape: "Esc"
-        case .enter: "Return"
-        case .up: "Up arrow"
-        case .down: "Down arrow"
-        case .left: "Left arrow"
-        case .right: "Right arrow"
+        case .space: String(localized: "Space")
+        case .shift: String(localized: "Shift")
+        case .control: String(localized: "Control")
+        case .tab: String(localized: "Tab")
+        case .escape: String(localized: "Esc")
+        case .enter: String(localized: "Return")
+        case .up: String(localized: "Up arrow")
+        case .down: String(localized: "Down arrow")
+        case .left: String(localized: "Left arrow")
+        case .right: String(localized: "Right arrow")
         default: rawValue.uppercased()
         }
     }
@@ -268,9 +268,9 @@ enum MouseButton: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .left: "Left click"
-        case .right: "Right click"
-        case .middle: "Middle click"
+        case .left: String(localized: "Left click")
+        case .right: String(localized: "Right click")
+        case .middle: String(localized: "Middle click")
         }
     }
 }
@@ -569,10 +569,10 @@ enum ControllerKind: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .dualSense: "DualSense"
-        case .dualShock: "DualShock 4"
-        case .xbox: "Xbox"
-        case .other: "Other controllers"
-        case .keyboardMouse: "Keyboard & Mouse"
+        case .dualShock: String(localized: "DualShock 4")
+        case .xbox: String(localized: "Xbox")
+        case .other: String(localized: "Other controllers")
+        case .keyboardMouse: String(localized: "Keyboard & Mouse")
         }
     }
 
@@ -590,37 +590,37 @@ enum ControllerKind: String, CaseIterable, Identifiable, Sendable {
     /// The name printed on this kind of controller.
     func name(of button: PadButton) -> String {
         switch (self, button) {
-        case (.dualSense, .a), (.dualShock, .a): "Cross"
-        case (.dualSense, .b), (.dualShock, .b): "Circle"
-        case (.dualSense, .x), (.dualShock, .x): "Square"
-        case (.dualSense, .y), (.dualShock, .y): "Triangle"
-        case (.dualSense, .menu), (.dualShock, .menu): "Options"
-        case (.dualSense, .options): "Create"
-        case (.dualShock, .options): "Share"
+        case (.dualSense, .a), (.dualShock, .a): String(localized: "Cross")
+        case (.dualSense, .b), (.dualShock, .b): String(localized: "Circle")
+        case (.dualSense, .x), (.dualShock, .x): String(localized: "Square")
+        case (.dualSense, .y), (.dualShock, .y): String(localized: "Triangle")
+        case (.dualSense, .menu), (.dualShock, .menu): String(localized: "Options")
+        case (.dualSense, .options): String(localized: "Create")
+        case (.dualShock, .options): String(localized: "Share")
         case (.dualSense, .l1), (.dualShock, .l1): "L1"
         case (.dualSense, .r1), (.dualShock, .r1): "R1"
-        case (.dualSense, .l3), (.dualShock, .l3): "L3 (press left stick)"
-        case (.dualSense, .r3), (.dualShock, .r3): "R3 (press right stick)"
+        case (.dualSense, .l3), (.dualShock, .l3): String(localized: "L3 (press left stick)")
+        case (.dualSense, .r3), (.dualShock, .r3): String(localized: "R3 (press right stick)")
         case (_, .a): "A"
         case (_, .b): "B"
         case (_, .x): "X"
         case (_, .y): "Y"
         case (_, .l1): "LB"
         case (_, .r1): "RB"
-        case (_, .l3): "Press left stick"
-        case (_, .r3): "Press right stick"
-        case (_, .menu): "Menu"
-        case (_, .options): "View"
-        case (_, .up): "D-pad up"
-        case (_, .down): "D-pad down"
-        case (_, .left): "D-pad left"
-        case (_, .right): "D-pad right"
-        case (_, .touchpad): "Touchpad press"
-        case (_, .share): "Share"
-        case (_, .paddle1): "Paddle P1"
-        case (_, .paddle2): "Paddle P2"
-        case (_, .paddle3): "Paddle P3"
-        case (_, .paddle4): "Paddle P4"
+        case (_, .l3): String(localized: "Press left stick")
+        case (_, .r3): String(localized: "Press right stick")
+        case (_, .menu): String(localized: "Menu")
+        case (_, .options): String(localized: "View")
+        case (_, .up): String(localized: "D-pad up")
+        case (_, .down): String(localized: "D-pad down")
+        case (_, .left): String(localized: "D-pad left")
+        case (_, .right): String(localized: "D-pad right")
+        case (_, .touchpad): String(localized: "Touchpad press")
+        case (_, .share): String(localized: "Share")
+        case (_, .paddle1): String(localized: "Paddle P1")
+        case (_, .paddle2): String(localized: "Paddle P2")
+        case (_, .paddle3): String(localized: "Paddle P3")
+        case (_, .paddle4): String(localized: "Paddle P4")
         }
     }
 }

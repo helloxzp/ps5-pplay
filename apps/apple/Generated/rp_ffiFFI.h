@@ -467,6 +467,11 @@ RustBuffer uniffi_rp_ffi_fn_func_check_network(RustCallStatus *_Nonnull out_stat
 RustBuffer uniffi_rp_ffi_fn_func_console_keys(RustBuffer keys_dir, RustBuffer host_id, RustBuffer name, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_IMPORT_PAIRING
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_IMPORT_PAIRING
+void uniffi_rp_ffi_fn_func_import_pairing(RustBuffer keys_dir, RustBuffer mac, RustBuffer nickname, RustBuffer target, RustBuffer regist_key, RustBuffer rp_key, int8_t replace, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_PAIR_CONSOLE
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_PAIR_CONSOLE
 RustBuffer uniffi_rp_ffi_fn_func_pair_console(RustBuffer host, RustBuffer pin, RustBuffer account_id, RustBuffer keys_dir, RustCallStatus *_Nonnull out_status
@@ -809,6 +814,12 @@ uint16_t uniffi_rp_ffi_checksum_func_check_network(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_CONSOLE_KEYS
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_CONSOLE_KEYS
 uint16_t uniffi_rp_ffi_checksum_func_console_keys(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_IMPORT_PAIRING
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_IMPORT_PAIRING
+uint16_t uniffi_rp_ffi_checksum_func_import_pairing(void
     
 );
 #endif

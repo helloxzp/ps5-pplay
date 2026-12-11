@@ -252,7 +252,7 @@ enum LANEngineError: LocalizedError {
     case notYet
 
     var errorDescription: String? {
-        "Couchjet doesn’t have the setup for this PlayStation anymore. Set it up again to play."
+        String(localized: "Couchjet doesn’t have the setup for this PlayStation anymore. Set it up again to play.")
     }
 }
 

@@ -95,9 +95,9 @@ final class LocalNetworkAccess {
     }
 
     #if os(macOS)
-    static let settingsTitle = "Open System Settings"
+    static let settingsTitle = String(localized: "Open System Settings")
     #else
-    static let settingsTitle = "Open Settings"
+    static let settingsTitle = String(localized: "Open Settings")
     #endif
 
     /// Opens the place where Local Network can be turned on: Couchjet's own page in Settings on

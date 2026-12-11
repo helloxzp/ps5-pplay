@@ -66,6 +66,11 @@ final class Library {
     }
     var pairingTarget: Console?
     var isAddingConsole = false
+    /// The menu asked to read or write a settings file of consoles (`ConsoleTransferPanels`).
+    var isImportingConsoles = false
+    /// The console whose Edit sheet is open (`ConsoleEditSheet`).
+    var editingConsole: Console?
+    var isExportingConsoles = false
     /// The PlayStation Network sign-in sheet, opened from the library's own offers.
     var isSigningIn = false
 
@@ -241,7 +246,7 @@ final class Library {
     /// remembered console the first search hasn't heard from yet.
     func statusLine(_ c: Console) -> String {
         if let live = liveStream(c.id) { return live.statusLine }
-        return c.state == .unreachable && !hasScanned ? "Checking…" : c.statusLine
+        return c.state == .unreachable && !hasScanned ? String(localized: "Checking…") : c.statusLine
     }
 
     /// The session open for this console, if one is connecting or playing.
@@ -404,6 +409,66 @@ final class Library {
         if isAddingConsole { pairingAfterAdd = added } else { pairingTarget = added }
     }
 
+    /// Adds the consoles in a settings file (`ConsoleTransfer`) and sets up those it has keys for.
+    /// A console answers first, at the file's address, so its keys are saved under its own MAC; a
+    /// console set up here already keeps its keys. Returns a line for the person.
+    func importConsoles(_ data: Data) async -> String {
+        guard let entries = ConsoleTransfer.decode(data), !entries.isEmpty else {
+            return String(localized: "That file has no PlayStations Couchjet can read.")
+        }
+        if Pairing.accountID == nil, let id = entries.compactMap(\.psnAccountId).first(where: { !$0.isEmpty }) {
+            Pairing.accountID = id
+        }
+        // The file's sign-in, for the account in use here and only when none is kept.
+        if let account = Pairing.accountID,
+           let entry = entries.first(where: { $0.psnAccountId == account && $0.refreshToken?.isEmpty == false }),
+           SignInFile.shared.adopt(refreshToken: entry.refreshToken ?? "", accountID: account) {
+            NotificationCenter.default.post(name: Pairing.accountChanged, object: true)
+        }
+        var setUp = 0, kept = 0, added = 0
+        var failed: [String] = []
+        for entry in entries {
+            let console: Console
+            if let known = consoles.first(where: { $0.address == entry.hostAddr && !$0.isManual && !$0.isInternetOnly }) {
+                console = known
+            } else if let found = try? await engine.probe(address: entry.hostAddr), !found.isManual {
+                settle { KnownConsoles.merge([found], into: $0) }
+                console = found
+                added += 1
+            } else {
+                failed.append(entry.hostName)
+                continue
+            }
+            guard let keys = entry.keys else { continue }
+            do {
+                if try Pairing.importKeys(keys, target: entry.targetName, for: console) { setUp += 1 } else { kept += 1 }
+            } catch {
+                failed.append(entry.hostName)
+            }
+        }
+        if setUp > 0 || added > 0 { await scan() }
+        var lines: [String] = []
+        if setUp > 0 { lines.append(String(localized: "Set up from the file: \(setUp).")) }
+        if setUp == 0, added > 0 { lines.append(String(localized: "Added to the list: \(added).")) }
+        if kept > 0 { lines.append(String(localized: "Already set up here, left as they were: \(kept).")) }
+        if !failed.isEmpty {
+            lines.append(String(localized: "Couldn’t import \(failed.formatted(.list(type: .and))). Make sure they’re on and on this network, then import again."))
+        }
+        return lines.isEmpty ? String(localized: "Nothing new in that file.") : lines.joined(separator: " ")
+    }
+
+    /// What the Edit sheet changed. A name of the person's own stays through later searches; the
+    /// address and model are what a search tells next time the console answers.
+    func update(_ id: Console.ID, name: String, address: String, model: ConsoleModel, isPaired: Bool) {
+        guard let i = consoles.firstIndex(where: { $0.id == id }) else { return }
+        var c = consoles[i]
+        if c.name != name { c.name = name; c.renamed = true }
+        c.address = address
+        c.model = model
+        c.isPaired = isPaired
+        consoles[i] = c
+    }
+
     /// The Add sheet's `onDismiss`: opens setup for the console it added, if any.
     func addSheetClosed() {
         guard let added = pairingAfterAdd else { return }
@@ -520,7 +585,7 @@ final class Library {
         // Not behind the first-launch page or a sheet the person is working in.
         guard !needsWelcome, !isSheetOpen else { return }
         guard let name = Self.linkedName(url) else {
-            notice = "Couldn’t find that PlayStation."
+            notice = String(localized: "Couldn’t find that PlayStation.")
             return
         }
         // Cold launch: remembered consoles show offline until a search hears them.
@@ -544,16 +609,35 @@ final class Library {
             target = pick()
         }
         guard let target else {
-            if !name.isEmpty { notice = "Couldn’t find a PlayStation called “\(name)”." }
+            if !name.isEmpty { notice = String(localized: "Couldn’t find a PlayStation called “\(name)”.") }
             return
         }
-        if !requestPlay(target.id) { notice = "Turn on Remote Play on \(target.name) first." }
+        if !requestPlay(target.id) { notice = String(localized: "Turn on Remote Play on \(target.name) first.") }
     }
 
     // MARK: Controller navigation
 
     /// The library window is key. Set by the window; L1 and R1 step through consoles only then.
     var isLibraryFrontmost = false
+    #if os(macOS)
+    /// The library's window, for stepping aside while a game window is open (`SettingKey.hideLibrary`).
+    @ObservationIgnored weak var libraryWindow: NSWindow?
+    @ObservationIgnored private var libraryHidden = false
+
+    /// A game window is opening: the library window leaves the screen, unless Settings says stay.
+    func hideLibraryWindow() {
+        guard UserDefaults.standard.object(forKey: SettingKey.hideLibrary) as? Bool ?? true, let libraryWindow else { return }
+        libraryHidden = true
+        libraryWindow.orderOut(nil)
+    }
+
+    /// A game window closed: the library window comes back if a game hid it and none is left.
+    func showLibraryWindow() {
+        guard libraryHidden, streamControlsByWindow.isEmpty else { return }
+        libraryHidden = false
+        libraryWindow?.makeKeyAndOrderFront(nil)
+    }
+    #endif
 
     /// A sheet (setup, Add Console) is up; the pad works inside it, not on the list behind.
     private var isSheetOpen: Bool { pairingTarget != nil || isAddingConsole || actionsTarget != nil || isSigningIn }
@@ -680,7 +764,7 @@ final class StreamSession {
         do {
             try await library.engine.rest(console.id)
         } catch {
-            let message = "Couldn’t turn off \(console.name). It’s still on."
+            let message = String(localized: "Couldn’t turn off \(console.name). It’s still on.")
             turnOffError = message
             Task {
                 try? await Task.sleep(for: .seconds(4))
@@ -828,7 +912,7 @@ final class StreamSession {
                     // No console plays over the internet until the next sign-in.
                     library.signInLapsed()
                 }
-                phase = .failed(title: wasPlaying ? "Connection lost" : "Couldn’t connect", message: error.localizedDescription)
+                phase = .failed(title: wasPlaying ? String(localized: "Connection lost") : String(localized: "Couldn’t connect"), message: error.localizedDescription)
             }
         }
         if summary.isWorthShowing { library.remember(summary, for: console.id) }
@@ -862,7 +946,7 @@ final class StreamSession {
         watchdog = Task {
             try? await Task.sleep(for: Self.reconnectGrace)
             guard !Task.isCancelled, phase == .reconnecting else { return }
-            phase = .failed(title: "Connection lost", message: EngineError.connectionLost(name).localizedDescription)
+            phase = .failed(title: String(localized: "Connection lost"), message: EngineError.connectionLost(name).localizedDescription)
             consumer?.cancel()
         }
     }
@@ -876,7 +960,7 @@ struct StreamControls {
     /// The picture is up (not waking, connecting or reconnecting).
     var isPlaying: Bool
     /// For the library, in place of the console's own status.
-    var statusLine: String { isPlaying ? "Playing now" : "Connecting…" }
+    var statusLine: String { isPlaying ? String(localized: "Playing now") : String(localized: "Connecting…") }
     /// Brings the stream window to the front, from any Space.
     let show: () -> Void
     var canEnd: Bool

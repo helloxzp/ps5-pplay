@@ -40,6 +40,7 @@ struct StreamView: View {
     #endif
     @State private var window: PlatformWindow?
     @State private var wentFullScreen = false
+    @AppStorage(SettingKey.autoFullScreen) private var autoFullScreen = false
     @State private var attempt = 0
     /// The PlayStation Network sign-in sheet, over a failure that asks for it.
     @State private var signingIn = false
@@ -53,7 +54,7 @@ struct StreamView: View {
     @State private var lastPointer: (at: CGPoint, time: TimeInterval)?
     @State private var hideTask: Task<Void, Never>?
     /// Brought up by holding PS: the bar stays until it is held again.
-    @State private var chromePinned = false
+    @AppStorage(SettingKey.barPinned) private var chromePinned = false
     /// Whether this session asked for HDR, for the HDR switch.
     @State private var askedHDR = false
     /// When the picture first arrived, for the play-time readout.
@@ -100,7 +101,8 @@ struct StreamView: View {
 
     /// The bar is over the game.
     private var hudShown: Bool {
-        session.phase == .streaming && !arrivalPending && !quickMenuOpen && chromeVisible
+        // Pinned, the bar stays up over the quick menu too.
+        session.phase == .streaming && !arrivalPending && (!quickMenuOpen || chromePinned) && chromeVisible
             && switchingTo == nil && !inPiP && library.console(consoleID) != nil
     }
 
@@ -132,7 +134,7 @@ struct StreamView: View {
     private func tellPointerRelease() {
         guard !toldPointer, window?.isKeyWindow == true else { return }
         toldPointer = true
-        toast = Toast(symbol: "computermouse", text: "Press Option-Command to get the pointer back.")
+        toast = Toast(symbol: "computermouse", text: String(localized: "Press Option-Command to get the pointer back."))
     }
 
     private func clickedGame() {
@@ -177,8 +179,14 @@ struct StreamView: View {
         session.phase == .waking || session.phase == .connecting || arrivalPending
     }
 
-    var body: some View {
-        let console = library.console(consoleID)
+    private var quickMenuStatus: String {
+        let parts: [String?] = [connectionStatus(session.netCheck, rttMs: session.stats.rttMs), session.route?.title]
+        return parts.compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The picture and whatever covers it; `body` adds the bars, sheets and handlers.
+    @ViewBuilder
+    private func stage(_ console: Console?) -> some View {
         ZStack {
             Color.black.ignoresSafeArea()
             // Always present, so the engine's layer is sized before the first frame.
@@ -228,10 +236,10 @@ struct StreamView: View {
                     case .reconnecting:
                         if switchingTo == nil { Reconnecting().ignoresSafeArea() }
                     case .failed(let title, let message):
-                        failure(title: title, message: message, retryTitle: "Try Again")
+                        failure(title: title, message: message, retryTitle: String(localized: "Try Again"))
                     case .ended:
-                        failure(title: "Disconnected", message: "The connection to \(console.name) ended.",
-                                retryTitle: "Reconnect")
+                        failure(title: String(localized: "Disconnected"), message: String(localized: "The connection to \(console.name) ended."),
+                                retryTitle: String(localized: "Reconnect"))
                     }
                 }
                 .transition(.opacity)
@@ -247,8 +255,7 @@ struct StreamView: View {
             if quickMenuOpen, let console {
                 QuickMenu(consoleName: console.name, playingSince: playingSince,
                           stats: session.stats, picture: session.format?.summary,
-                          status: [connectionStatus(session.netCheck, rttMs: session.stats.rttMs), session.route?.title]
-                              .compactMap { $0 }.joined(separator: " · "),
+                          status: quickMenuStatus,
                           pad: controllers.primary, micMuted: hasMic ? session.micMuted : nil,
                           soundMuted: soundMuted, quality: runningQuality,
                           hdr: console.model == .ps5 && screenShowsHDR ? askedHDR : nil,
@@ -264,9 +271,20 @@ struct StreamView: View {
                           press: { controllers.tap($0) },
                           toggleMic: toggleMic, toggleSound: { soundMuted.toggle() },
                           resume: toggleQuickMenu, end: { dismiss() }, endAndRest: endAndRest)
-                    .transition(.opacity)
+                    // Rises a little into focus; leaving, it only fades.
+                    .transition(.rise(reduceMotion: reduceMotion))
             }
         }
+    }
+
+    var body: some View {
+        let console = library.console(consoleID)
+        lifecycle(overlays(console), console: console)
+    }
+
+    /// The stage with its bars, notices, sheets and animations.
+    private func overlays(_ console: Console?) -> some View {
+        stage(console)
         #if os(iOS)
         // No controller: the game gets on-screen controls, under the bar and the notices.
         .overlay { TouchControls(active: touchControlsActive, end: { dismiss() }) }
@@ -277,7 +295,7 @@ struct StreamView: View {
         // Over the connecting screen; goes away when the game starts, the session ends or fails,
         // or the window closes. Cancel ends the session like Stop Playing.
         .sheet(isPresented: Binding(get: { session.passcode != nil }, set: { _ in })) {
-            PasscodeSheet(consoleName: console?.name ?? "your PlayStation",
+            PasscodeSheet(consoleName: console?.name ?? String(localized: "your PlayStation"),
                           prompt: session.passcode ?? .checking,
                           submit: { session.submitPasscode($0, console: consoleID, library: library) },
                           cancel: {
@@ -295,9 +313,11 @@ struct StreamView: View {
                     micMuted: hasMic ? session.micMuted : nil,
                     toggleMic: toggleMic, soundMuted: soundMuted, volume: $soundVolume,
                     toggleSound: { soundMuted.toggle() }, pressPS: { controllers.tap(Controllers.psBit) },
-                    openMenu: toggleQuickMenu, pictureInPicture: pipAction, end: { dismiss() },
+                    openMenu: toggleQuickMenu, pictureInPicture: pipAction,
+                    pinned: chromePinned, togglePin: togglePin, end: { dismiss() },
                     endAndRest: endAndRest)
                     .padding(.top, 14)
+                    .barOverTitleBar()
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
@@ -308,8 +328,8 @@ struct StreamView: View {
         .animation(.smooth(duration: 0.3), value: chromeVisible)
         // Its glass over the picture costs a frame in full screen: the log says when it's up.
         .onChange(of: hudShown) { _, shown in streamLog.info("hud: \(shown ? "shown" : "hidden", privacy: .public)") }
-        // Opened from a key or the PS button many times a session: a short fade, no travel.
-        .animation(Motion.toggle, value: quickMenuOpen)
+        // Opened from a key or the PS button many times a session: quick, with a short rise.
+        .animation(Motion.swap, value: quickMenuOpen)
         .onChange(of: inPiP) { _, small in if small { quickMenuOpen = false } }
         // Mid-game, a controller dying or waking is worth a word; it never covers the bar.
         .onChange(of: controllers.pads) { old, new in
@@ -320,7 +340,7 @@ struct StreamView: View {
             // Closed because the bar was just hidden: leave it hidden.
             if open { hideTask?.cancel(); chromeVisible = true } else if switchingTo == nil, chromeVisible { revealChrome() }
         }
-        .navigationTitle(console?.name ?? "Game")
+        .navigationTitle(console?.name ?? String(localized: "Game"))
         .onContinuousHover { phase in
             // A held pointer still reports hovering as the mouse looks around; the bar stays down.
             if case .active(let at) = phase, !pointerHeld, pointerMoved(at) { revealChrome() }
@@ -332,6 +352,11 @@ struct StreamView: View {
         .statusBarHidden(session.phase == .streaming)
         .persistentSystemOverlays(session.phase == .streaming ? .hidden : .automatic)
         #endif
+    }
+
+    /// What the view does as the window, the session and the app change.
+    private func lifecycle(_ content: some View, console: Console?) -> some View {
+        content
         .background(WindowReader(window: $window))
         .onChange(of: window) { _, window in
             // The window's first didBecomeKey can come before it is known here.
@@ -347,7 +372,7 @@ struct StreamView: View {
                 let symbol = check.fix == .turnOffVpn ? "network.badge.shield.half.filled" : "wifi.exclamationmark"
                 // Fewer pixels help with lost data and jitter, not with a slow answer.
                 let suggestLight = [.wifiBusy, .droppingData, .uneven].contains(check.fix) && runningQuality != .light
-                let text = check.advice + (suggestLight ? " Or set Picture to \(StreamQuality.light.title)." : "")
+                let text = check.advice + (suggestLight ? String(localized: " Or set Picture to \(StreamQuality.light.title).") : "")
                 let notice = Toast(symbol: symbol, text: text)
                 // The quick menu shows the advice too, but it may be closed before it's read:
                 // the notice waits and comes up when the menu closes.
@@ -374,7 +399,7 @@ struct StreamView: View {
             if phase == .streaming {
                 // Back in the game, the bar stays down until the person asks for it (unless pinned).
                 hideTask?.cancel()
-                if !chromePinned { chromeVisible = false }
+                chromeVisible = chromePinned
                 enterFullScreen()
                 tellFramegenBehind()
             } else if phase != .reconnecting {
@@ -388,7 +413,7 @@ struct StreamView: View {
             let options = options(for: console)
             hasMic = options.microphone && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
             askedHDR = options.hdr
-            runningQuality = quality
+            runningQuality = ConsoleProfile.load(console.id).quality ?? quality
             await session.run(console, options: options, library: library)
         }
         .onChange(of: console == nil) { _, gone in if gone { dismiss() } }
@@ -515,6 +540,7 @@ struct StreamView: View {
             controllers.streamWindows -= 1
             controllers.resetFeedback()
             #if os(macOS)
+            library.showLibraryWindow()
             controllers.releasePointer(from: window)
             refreshLog.end()
             // MiniWindow puts the window back as it closes; the pad stays in the background only
@@ -530,11 +556,11 @@ struct StreamView: View {
     /// What the connecting screen says is happening. Over the internet there are two steps
     /// before connecting: PlayStation Network is asked, then a way to the console is found.
     private func connectingStep(_ console: Console) -> String {
-        if session.phase == .waking { return "Waking up…" }
+        if session.phase == .waking { return String(localized: "Waking up…") }
         switch session.reaching {
-        case .askingPSN: return "Asking PlayStation Network…"
-        case .findingPath: return "Finding a path to your \(console.model.rawValue)…"
-        case nil: return "Connecting…"
+        case .askingPSN: return String(localized: "Asking PlayStation Network…")
+        case .findingPath: return String(localized: "Finding a path to your \(console.model.rawValue)…")
+        case nil: return String(localized: "Connecting…")
         }
     }
 
@@ -545,13 +571,13 @@ struct StreamView: View {
         // sheet opens here, over the failure (the library's own is in another window on the Mac
         // and under this cover on iPad), and a sign-in that works tries again by itself.
         let primary = session.needsSignIn
-            ? ScreenAction(title: "Sign In…", shortcut: .defaultAction) { signingIn = true }
+            ? ScreenAction(title: String(localized: "Sign In…"), shortcut: .defaultAction) { signingIn = true }
             : ScreenAction(title: retryTitle, shortcut: .defaultAction) { attempt += 1 }
         // A game that ran says how it went: the delay, the drops and the likely cause.
         let game = session.summary.isWorthShowing ? session.summary : nil
         return MessageScreen(
             title: title, message: ([message, game?.line, game?.cause].compactMap { $0 }).joined(separator: "\n"), primary: primary,
-            secondary: ScreenAction(title: "Close", shortcut: .cancelAction) { dismiss() },
+            secondary: ScreenAction(title: String(localized: "Close"), shortcut: .cancelAction) { dismiss() },
             note: session.needsSignIn ? nil : VPN.notice(vpnOn: VPN.shared.isOn, situation: .connectFailed))
             .padFocusScope(.sheet) { dismiss() }
             .sheet(isPresented: $signingIn) {
@@ -572,7 +598,7 @@ struct StreamView: View {
             show: { showWindow(retry: true) },
             canEnd: !state.turningOff,
             canTurnOff: state.phase == .streaming && !state.turningOff,
-            consoleName: state.name ?? "Console",
+            consoleName: state.name ?? String(localized: "Console"),
             micMuted: state.phase == .streaming ? state.micMuted : nil,
             end: { dismiss() }, endAndRest: endAndRest, toggleMic: toggleMic,
             toggleSound: { soundMuted.toggle() }, soundMuted: state.soundMuted,
@@ -751,7 +777,7 @@ struct StreamView: View {
     private func endInBackground() {
         guard session.phase.isLive else { return }
         guard feedsPictureInPicture else { return Self.endHoldingOn(session) }
-        Self.holdBackground("Wait for Picture in Picture", seconds: 1) { [session, pip = video.pip] in
+        Self.holdBackground(String(localized: "Wait for Picture in Picture"), seconds: 1) { [session, pip = video.pip] in
             if !pip.isActive, UIApplication.shared.applicationState == .background { Self.endHoldingOn(session) }
         }
     }
@@ -762,7 +788,7 @@ struct StreamView: View {
         guard session.phase.isLive else { return }
         streamLog.info("background: ending the session to free the console")
         session.end()
-        holdBackground("End stream", seconds: 3) {}
+        holdBackground(String(localized: "End stream"), seconds: 3) {}
     }
 
     /// Keeps Couchjet running in the background for `seconds`, then runs `then`.
@@ -811,14 +837,27 @@ struct StreamView: View {
     /// the session; sound, mic and controllers carry on.
     private func switchPicture(to new: StreamQuality) {
         guard new != runningQuality, canRestart else { return }
-        quality = new
-        restart(switchingTo: new.title) { quality = runningQuality }
+        let old = runningQuality
+        setQuality(new)
+        restart(switchingTo: new.title) { setQuality(old) }
     }
 
     private func switchHDR(to on: Bool) {
         guard on != askedHDR, canRestart else { return }
-        hdr = on
-        restart(switchingTo: on ? "HDR" : "standard color") { hdr = askedHDR }
+        let old = askedHDR
+        setHDR(on)
+        restart(switchingTo: on ? "HDR" : String(localized: "standard color")) { setHDR(old) }
+    }
+
+    /// A console with its own Picture (Edit) keeps the change there; else it is Settings'.
+    private func setQuality(_ new: StreamQuality) {
+        var own = ConsoleProfile.load(consoleID)
+        if own.quality == nil { quality = new } else { own.quality = new; own.save(consoleID) }
+    }
+
+    private func setHDR(_ on: Bool) {
+        var own = ConsoleProfile.load(consoleID)
+        if own.hdr == nil { hdr = on } else { own.hdr = on; own.save(consoleID) }
     }
 
     private var canRestart: Bool { session.phase == .streaming && switchingTo == nil }
@@ -832,11 +871,11 @@ struct StreamView: View {
         Task {
             if await session.changePicture(options, console: consoleID, library: library) {
                 askedHDR = options.hdr
-                runningQuality = quality
+                runningQuality = ConsoleProfile.load(consoleID).quality ?? quality
             } else {
                 undo()
                 withAnimation { switchingTo = nil }
-                toast = Toast(symbol: "exclamationmark.triangle", text: "Couldn’t change the picture.")
+                toast = Toast(symbol: "exclamationmark.triangle", text: String(localized: "Couldn’t change the picture."))
             }
         }
     }
@@ -853,7 +892,7 @@ struct StreamView: View {
     /// iPadOS: a no-op, the cover is already full screen.
     private func enterFullScreen() {
         #if os(macOS)
-        guard !wentFullScreen, let window else { return }
+        guard autoFullScreen, !wentFullScreen, let window else { return }
         wentFullScreen = true
         if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
         #endif
@@ -866,11 +905,14 @@ struct StreamView: View {
         let maxRows = 1080
         // Smallest size that covers the picture: downscaling looks better than upscaling.
         let fit = [540, 720, 1080].first { $0 >= targetPixelHeight } ?? maxRows
+        // The console's own settings (Edit) over Settings › Picture.
+        let own = ConsoleProfile.load(console.id)
+        let quality = own.quality ?? quality
         return StreamOptions(
-            resolution: quality.resolution(max: maxRows) ?? fit, fps: frameRate,
-            hdr: hdr && console.model == .ps5 && screenShowsHDR, microphone: microphone,
+            resolution: quality.resolution(max: maxRows) ?? fit, fps: own.fps ?? frameRate,
+            hdr: (own.hdr ?? hdr) && console.model == .ps5 && screenShowsHDR, microphone: microphone,
             highQuality: quality.highQuality,
-            bitrateKbps: StreamBitrate.kbps(manual: bitrateManual, mbps: bitrateMbps),
+            bitrateKbps: own.bitrateKbps(manual: bitrateManual, mbps: bitrateMbps),
             videoLayer: video.address,
             soundMuted: soundMuted, soundVolume: Float(soundVolume), overInternet: overInternet)
     }
@@ -895,7 +937,7 @@ struct StreamView: View {
         #else
         let screen = window?.screen ?? NSScreen.main
         let scale = screen?.backingScaleFactor ?? 1
-        let fills = !wentFullScreen || window?.styleMask.contains(.fullScreen) == true
+        let fills = (autoFullScreen && !wentFullScreen) || window?.styleMask.contains(.fullScreen) == true
         // In Picture in Picture the full-size picture counts, not the corner's.
         let area = window.flatMap(miniWindow.fullSizeArea(of:))
             ?? (fills ? screen?.frame.size : window?.contentLayoutRect.size)
@@ -910,7 +952,7 @@ struct StreamView: View {
         guard session.stats.framegenBehind, !toldFramegenBehind, session.phase == .streaming, !quickMenuOpen else { return }
         toldFramegenBehind = true
         toast = Toast(symbol: "gauge.with.dots.needle.33percent",
-                      text: "Smoother motion paused. It’ll retry on its own.")
+                      text: String(localized: "Smoother motion paused. It’ll retry on its own."))
     }
 
     /// Chrome shows on any pointer movement and fades after 2.5 s of stillness, unless pinned.
@@ -978,6 +1020,17 @@ struct StreamView: View {
         defer { lastPointer = (at, time) }
         guard let last = lastPointer, time - last.time <= 0.5 else { return false }
         return last.at != at
+    }
+
+    /// The bar's pin: pinned, it stays up (in later games too); unpinned, it hides after a moment.
+    private func togglePin() {
+        chromePinned.toggle()
+        if chromePinned {
+            hideTask?.cancel()
+            chromeVisible = true
+        } else {
+            revealChrome()
+        }
     }
 
     private func toggleBar() {
@@ -1082,7 +1135,7 @@ private struct ConnectingView: View {
                         .accessibilityAddTraits(.updatesFrequently)
                         .padding(.top, 6)
                     Button("Cancel", action: cancel)
-                        .buttonStyle(.glass)
+                        .glassCapsuleButton()
                         .controlSize(.large)
                         .keyboardShortcut(.cancelAction)
                         .disabled(arriving)
@@ -1313,10 +1366,9 @@ private struct GlassIconButton: View {
                 .font((small ? Font.callout : .body).weight(.semibold))
                 .frame(width: small ? 14 : 18, height: small ? 14 : 18)
                 .contentTransition(.symbolEffect(.replace))
+                .glassCircleLabel(small ? .regular : .large)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(small ? .regular : .large)
+        .glassCircle(small ? .regular : .large)
         .help(help)
     }
 }
@@ -1332,12 +1384,12 @@ private struct PiPControls: View {
 
     var body: some View {
         // One container renders all the glass shapes together.
-        GlassEffectContainer {
+        GlassGroup {
             HStack {
-                GlassIconButton(title: "Stop Playing", symbol: "xmark", help: "Stop playing (⌘.)", small: true, action: end)
+                GlassIconButton(title: String(localized: "Stop Playing"), symbol: "xmark", help: String(localized: "Stop playing (⌘.)"), small: true, action: end)
                 Spacer()
-                GlassIconButton(title: "Minimize", symbol: "minus", help: "Minimize (⌘M)", small: true, action: minimize)
-                GlassIconButton(title: "Back to Full Size", symbol: "pip.exit", help: "Back to full size (⌥⌘P)",
+                GlassIconButton(title: String(localized: "Minimize"), symbol: "minus", help: String(localized: "Minimize (⌘M)"), small: true, action: minimize)
+                GlassIconButton(title: String(localized: "Back to Full Size"), symbol: "pip.exit", help: String(localized: "Back to full size (⌥⌘P)"),
                                 small: true, action: expand)
             }
         }
@@ -1363,7 +1415,7 @@ private struct Reconnecting: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 20)
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            .glass(.regular, in: .rect(cornerRadius: SystemCorner.panel))
         }
         .ignoresSafeArea()
         .transition(.opacity)
@@ -1499,6 +1551,8 @@ private struct HUD: View {
     let openMenu: () -> Void
     /// nil where Picture in Picture isn't offered (iPad) or can't start yet.
     let pictureInPicture: (() -> Void)?
+    let pinned: Bool
+    let togglePin: () -> Void
     let end: () -> Void
     let endAndRest: () -> Void
 
@@ -1510,7 +1564,7 @@ private struct HUD: View {
     }
 
     private var statusText: String {
-        if turningOff { return "Turning off…" }
+        if turningOff { return String(localized: "Turning off…") }
         return notice ?? connectionStatus(netCheck, rttMs: stats.rttMs)
     }
 
@@ -1521,7 +1575,7 @@ private struct HUD: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
+        GlassGroup(spacing: 10) {
             HStack(spacing: 10) {
                 Button { showDetails.toggle() } label: {
                     HStack(spacing: 10) {
@@ -1541,6 +1595,7 @@ private struct HUD: View {
                         }
                     }
                     .font(.body.weight(.semibold))
+                    .barStatusWidth()
                     .padding(.horizontal, 16)
                     #if os(iOS)
                     .frame(minHeight: 44)
@@ -1550,7 +1605,7 @@ private struct HUD: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glass(.regular.interactive(), in: .capsule)
                 .help("Connection details")
                 .popover(isPresented: $showDetails, arrowEdge: .bottom) {
                     StreamDetails(stats: stats, netCheck: netCheck, route: route, picture: picture, quality: quality, setQuality: setQuality, pad: pad, playingSince: playingSince)
@@ -1572,7 +1627,7 @@ private struct HUD: View {
                     #else
                     .frame(height: 40)
                     #endif
-                    .glassEffect(.regular, in: .capsule)
+                    .glass(.regular, in: .capsule)
                     .help(pad.charging ? "\(pad.name) is charging" : "\(pad.name) battery")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Controller battery")
@@ -1586,10 +1641,9 @@ private struct HUD: View {
                             .frame(width: 18, height: 18)
                             .contentTransition(.symbolEffect(.replace))
                             .foregroundStyle(micMuted ? .secondary : .primary)
+                            .glassCircleLabel()
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
+                    .glassCircle()
                     .help(micMuted ? "Your party can’t hear you. Click to talk (⇧⌘M)." : "Your party can hear you. Click to mute (⇧⌘M).")
                     .accessibilityLabel(micMuted ? "Unmute microphone" : "Mute microphone")
                 }
@@ -1611,24 +1665,28 @@ private struct HUD: View {
                         .frame(width: 18, height: 18)
                         .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(soundMuted ? .secondary : .primary)
+                        .glassCircleLabel()
                 } primaryAction: {
                     toggleSound()
                 }
                 .menuIndicator(.hidden)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
+                .glassCircle(menu: true)
                 .help(soundMuted ? "Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume."
                                  : "Click to mute game sound (⌃⌘M). Click and hold for volume.")
-                GlassIconButton(title: "PS Button", symbol: "playstation.logo",
-                                help: "Press the PS button on the console", action: pressPS)
-                GlassIconButton(title: "Quick Menu", symbol: "square.grid.2x2.fill",
-                                help: "Quick menu (⌘K)", action: openMenu)
+                GlassIconButton(title: String(localized: "PS Button"), symbol: "playstation.logo",
+                                help: String(localized: "Press the PS button on the console"), action: pressPS)
+                GlassIconButton(title: String(localized: "Quick Menu"), symbol: "square.grid.2x2.fill",
+                                help: String(localized: "Quick menu (⌘K)"), action: openMenu)
                 if let pictureInPicture {
-                    GlassIconButton(title: "Picture in Picture", symbol: "pip.enter",
-                                    help: "Keep playing in a small window over your other apps (⌥⌘P)",
+                    GlassIconButton(title: String(localized: "Picture in Picture"), symbol: "pip.enter",
+                                    help: String(localized: "Keep playing in a small window over your other apps (⌥⌘P)"),
                                     action: pictureInPicture)
                 }
+                GlassIconButton(title: pinned ? String(localized: "Unpin Toolbar") : String(localized: "Pin Toolbar"),
+                                symbol: pinned ? "pin.fill" : "pin",
+                                help: pinned ? String(localized: "The toolbar stays on screen. Click to let it hide.")
+                                             : String(localized: "Keep the toolbar on screen"),
+                                action: togglePin)
                 Menu {
                     Button("Stop Playing", action: end)
                     Button("Stop and Turn Off \(consoleName)", action: endAndRest)
@@ -1637,16 +1695,16 @@ private struct HUD: View {
                         .labelStyle(.iconOnly)
                         .font(.body.weight(.semibold))
                         .frame(width: 18, height: 18)
+                        .glassCircleLabel()
                 } primaryAction: {
                     end()
                 }
                 .menuIndicator(.hidden)
                 .disabled(turningOff)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
+                .glassCircle(menu: true)
                 .help("Stop playing. Click and hold for more.")
             }
+            .barBackdrop()
         }
     }
 }
@@ -1692,60 +1750,31 @@ private struct StreamDetails: View {
     @State private var height: CGFloat = 420
     #endif
 
+    /// Until the first report lands every figure is zero; show a dash, not a fake reading.
+    private var measured: Bool { stats.fps > 0 && stats.rttMs.isFinite }
+
     var body: some View {
-        // Until the first report lands every figure is zero; show a dash, not a fake reading.
-        let measured = stats.fps > 0 && stats.rttMs.isFinite
+        #if os(macOS)
+        if SystemCorner.hasGlass { form } else { cards }
+        #else
+        form
+        #endif
+    }
+
+    private var form: some View {
         Form {
             Section {
-                Picker("Picture", selection: Binding(get: { quality }, set: setQuality)) {
-                    ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                LabeledContent("Resolution", value: picture)
+                pictureRows
             } footer: {
-                Text("Changing the picture pauses it for a few seconds. Your game keeps running.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                pictureNote
             }
             Section {
-                if let route {
-                    LabeledContent("Connection") { Label(route.title, systemImage: route.symbol) }
-                }
-                LabeledContent("Delay") {
-                    if measured {
-                        let delay = Text("\(stats.rttMs.formatted(.number.precision(.fractionLength(0)))) ms").monospacedDigit()
-                        let grade = Text(LinkInfo.Quality(rttMs: stats.rttMs).label).foregroundStyle(.tertiary)
-                        Text("\(delay)  \(grade)")
-                    } else {
-                        Text("–")
-                    }
-                }
-                LabeledContent("Frame rate", value: !measured ? "–"
-                    : stats.fpsGenerated > 0 ? "\(stats.fps) fps · \(stats.fpsGenerated) made smoother"
-                    : "\(stats.fps) fps")
-                LabeledContent("Data", value: measured ? "\(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps" : "–")
+                linkRows
             } footer: {
-                if let netCheck {
-                    Text(netCheck.advice).font(.footnote).foregroundStyle(.secondary)
-                }
+                linkNote
             }
             if pad != nil || playingSince != nil {
-                Section {
-                    if let pad {
-                        LabeledContent("Controller", value: pad.displayName)
-                        if let level = pad.battery {
-                            LabeledContent("Battery") {
-                                let percent = Text(level, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                                let charging = Text(pad.charging ? "  Charging" : "").foregroundStyle(.tertiary)
-                                Text("\(percent)\(charging)")
-                            }
-                        }
-                    }
-                    if let playingSince {
-                        LabeledContent("Playing for") {
-                            Text(playingSince, style: .timer).monospacedDigit()
-                        }
-                    }
-                }
+                Section { sessionRows }
             }
         }
         .formStyle(.grouped)
@@ -1765,16 +1794,114 @@ private struct StreamDetails: View {
         .fixedSize(horizontal: false, vertical: true)
         #endif
     }
+
+    #if os(macOS)
+    /// Before glass the system outlines each group of a grouped form; here the same rows sit on
+    /// plain cards, with no outline.
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            card { pictureRows }
+            pictureNote.padding(.horizontal, 12).padding(.bottom, 6)
+            card { linkRows }
+            linkNote.padding(.horizontal, 12).padding(.bottom, 6)
+            if pad != nil || playingSince != nil { card { sessionRows } }
+        }
+        .labeledContentStyle(CardRowStyle())
+        .padding(16)
+        .frame(width: 320)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func card(@ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(spacing: 10) { rows() }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .cardSurface()
+    }
+    #endif
+
+    @ViewBuilder private var pictureRows: some View {
+        LabeledContent("Picture") {
+            Picker("Picture", selection: Binding(get: { quality }, set: { setQuality($0) })) {
+                ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        LabeledContent("Resolution", value: picture)
+    }
+
+    private var pictureNote: some View {
+        Text("Changing the picture pauses it for a few seconds. Your game keeps running.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var linkRows: some View {
+        if let route {
+            LabeledContent("Connection") { Label(route.title, systemImage: route.symbol) }
+        }
+        LabeledContent("Delay") {
+            if measured {
+                let delay = Text("\(stats.rttMs.formatted(.number.precision(.fractionLength(0)))) ms").monospacedDigit()
+                let grade = Text(LinkInfo.Quality(rttMs: stats.rttMs).label).foregroundStyle(.tertiary)
+                Text("\(delay)  \(grade)")
+            } else {
+                Text("–")
+            }
+        }
+        LabeledContent("Frame rate", value: !measured ? "–"
+            : stats.fpsGenerated > 0 ? "\(stats.fps) fps · \(stats.fpsGenerated) made smoother"
+            : "\(stats.fps) fps")
+        LabeledContent("Data", value: measured ? "\(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps" : "–")
+    }
+
+    @ViewBuilder private var linkNote: some View {
+        if let netCheck {
+            Text(netCheck.advice).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var sessionRows: some View {
+        if let pad {
+            LabeledContent("Controller", value: pad.displayName)
+            if let level = pad.battery {
+                LabeledContent("Battery") {
+                    let percent = Text(level, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    let charging = Text(pad.charging ? "  Charging" : "").foregroundStyle(.tertiary)
+                    Text("\(percent)\(charging)")
+                }
+            }
+        }
+        if let playingSince {
+            LabeledContent("Playing for") {
+                Text(playingSince, style: .timer).monospacedDigit()
+            }
+        }
+    }
 }
+
+#if os(macOS)
+/// A row on a card: the name on the left, quieter, and the value on the right.
+private struct CardRowStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label.foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            configuration.content.multilineTextAlignment(.trailing)
+        }
+    }
+}
+#endif
 
 extension StreamQuality {
     /// Same words as Settings.
     var title: String {
         switch self {
-        case .auto: "Automatic"
-        case .sharp: "Sharpest"
-        case .balanced: "Balanced"
-        case .light: "Smoothest on slow Wi-Fi"
+        case .auto: String(localized: "Automatic")
+        case .sharp: String(localized: "Sharpest")
+        case .balanced: String(localized: "Balanced")
+        case .light: String(localized: "Smoothest on slow Wi-Fi")
         }
     }
 }
@@ -1806,7 +1933,7 @@ private struct SwitchingPicture: View {
         .accessibilityAddTraits(.isModal)
         .onAppear {
             withAnimation(.smooth(duration: 0.35).delay(0.1)) { shown = true }
-            AccessibilityNotification.Announcement("Switching to \(to). Back in a few seconds.").post()
+            AccessibilityNotification.Announcement(String(localized: "Switching to \(to). Back in a few seconds.")).post()
         }
     }
 }

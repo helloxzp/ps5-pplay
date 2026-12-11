@@ -32,7 +32,7 @@ struct PSNSignInSheet: View {
 
             ZStack {
                 SonySignInView(onRedirect: finish, onLoaded: { hasLoaded = true }) {
-                    error = "Sony’s sign-in page didn’t load. Check your internet connection and try again."
+                    error = String(localized: "Sony’s sign-in page didn’t load. Check your internet connection and try again.")
                 }
                     .id(attempt)
                     .opacity(isFinishing || error != nil || notKept ? 0 : 1)

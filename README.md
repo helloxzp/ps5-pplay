@@ -139,7 +139,7 @@ account with us, and anyone can read the code.
 
 | Device | Status |
 |---|---|
-| Mac (macOS 26+) | Ready to try |
+| Mac (macOS 15+; Smoother motion and the glass look need macOS 26) | Ready to try |
 | iPad | Preview, build from source |
 | Android phones | Preview, build from source |
 | Android TV and Google TV | Preview, build from source |

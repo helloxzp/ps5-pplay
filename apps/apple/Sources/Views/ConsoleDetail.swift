@@ -37,7 +37,7 @@ struct ConsoleDetail: View {
                 .padding(.bottom, Layout.gutter)
             }
         }
-        .scrollEdgeEffectHidden(true, for: .top)
+        .scrollEdgeEffectHiddenIfAvailable(true, for: .top)
         #if os(macOS)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         #endif
@@ -79,7 +79,7 @@ private struct Hero: View {
             }
             .padding(.top, 2)
 
-            GlassEffectContainer(spacing: 12) {
+            GlassGroup(spacing: 12) {
                 HStack(spacing: 12) {
                     if console.remotePlayIsOff {
                         // Nothing to press until it is turned on at the console.
@@ -112,7 +112,7 @@ private struct Hero: View {
                         if !reduceMotion { presses += 1 }
                         library.requestPlay(console.id)
                     }
-                    .buttonStyle(.glassProminent)
+                    .playCapsule()
                     .tint(.white)
                     .controlSize(.extraLarge)
                     .keyboardShortcut(.defaultAction)
@@ -124,12 +124,11 @@ private struct Hero: View {
                         Image(systemName: "ellipsis")
                             .font(.title3.weight(.semibold))
                             .frame(width: 22, height: 22)
+                            .glassCircleLabel(.extraLarge)
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.extraLarge)
+                    .glassCircle(.extraLarge, menu: true)
                     .padTarget("more-\(console.id)", shape: .round) { library.actionsTarget = console }
                     .help("More")
                     .accessibilityLabel("More actions")
@@ -181,19 +180,19 @@ private struct Hero: View {
         let status = library.statusLine(console)
         guard live == nil, let played = library.lastFrames.frame(for: console.id)?.playedAt else { return status }
         let ago = Date.now.timeIntervalSince(played) < 60
-            ? "just now"
+            ? String(localized: "just now")
             : played.formatted(.relative(presentation: .named, unitsStyle: .wide))
-        return "\(status) · Played \(ago)"
+        return String(localized: "\(status) · Played \(ago)")
     }
 
     private var primaryTitle: String {
-        if let live { return live.isPlaying ? "Return to Game" : "Show Window" }
-        if console.playsOverInternet { return "Play" }
-        if !console.isPaired { return "Set Up" }
+        if let live { return live.isPlaying ? String(localized: "Return to Game") : String(localized: "Show Window") }
+        if console.playsOverInternet { return String(localized: "Play") }
+        if !console.isPaired { return String(localized: "Set Up") }
         switch console.state {
-        case .resting: return "Wake and Play"
-        case .unreachable: return "Try to Connect"
-        case .ready: return "Play"
+        case .resting: return String(localized: "Wake and Play")
+        case .unreachable: return String(localized: "Try to Connect")
+        case .ready: return String(localized: "Play")
         }
     }
 
@@ -205,7 +204,7 @@ private struct Hero: View {
         if live != nil { return "" }
         if console.remotePlayIsOff {
             let steps = EngineError.remotePlayOff(console.name, console.model).errorDescription ?? ""
-            return "\(steps) Then search again."
+            return String(localized: "\(steps) Then search again.")
         }
         // Over the internet needs no setup, and the status and the connection row already say so.
         if console.playsOverInternet { return "" }
@@ -213,18 +212,18 @@ private struct Hero: View {
         if console.isPaired { return "" }
         // What setup takes, before it starts: the code is on the TV, so the console has to be on.
         return Pairing.accountID == nil
-            ? "One-time setup: sign in to PlayStation Network, then type a code from your TV. After that, \(Self.oneStep)."
-            : "A one-time step: you’ll type a code from your TV. After that, \(Self.oneStep)."
+            ? String(localized: "One-time setup: sign in to PlayStation Network, then type a code from your TV. After that, \(Self.oneStep).")
+            : String(localized: "A one-time step: you’ll type a code from your TV. After that, \(Self.oneStep).")
     }
 
     #if os(iOS)
-    private static let oneStep = "you’re one press from playing"
+    private static let oneStep = String(localized: "you’re one press from playing")
     #else
-    private static let oneStep = "it’s one click"
+    private static let oneStep = String(localized: "it’s one click")
     #endif
 
-    /// The hint ends with "search again" for a console that has Remote Play off, or a VPN hiding it.
-    private var hintSaysSearchAgain: Bool { hint.localizedCaseInsensitiveContains("search again") }
+    /// The hint ends with "search again" (in the app's language) for a console that has Remote Play off, or a VPN hiding it.
+    private var hintSaysSearchAgain: Bool { hint.localizedCaseInsensitiveContains(String(localized: "search again")) }
 }
 
 /// Under a set-up console that doesn't answer, when no PlayStation Network sign-in is kept: the
@@ -267,16 +266,16 @@ private struct ActionsSheet: View {
                 .lineLimit(2)
             VStack(spacing: 10) {
                 if library.canPlayOverInternet(console) {
-                    choice("Play Over the Internet", id: "internet") { library.requestPlayOverInternet(console.id) }
+                    choice(String(localized: "Play Over the Internet"), id: "internet") { library.requestPlayOverInternet(console.id) }
                 }
                 if console.isPaired {
-                    choice("Set Up Again…", id: "setUp", isDefault: true) { library.pairingTarget = console }
+                    choice(String(localized: "Set Up Again…"), id: "setUp", isDefault: true) { library.pairingTarget = console }
                 }
-                choice("Add PlayStation…", id: "add", isDefault: !console.isPaired) { library.isAddingConsole = true }
-                choice("Remove from List", id: "remove", role: .destructive) { library.remove(console.id) }
+                choice(String(localized: "Add PlayStation…"), id: "add", isDefault: !console.isPaired) { library.isAddingConsole = true }
+                choice(String(localized: "Remove from List"), id: "remove", role: .destructive) { library.remove(console.id) }
                     .disabled(!library.canRemove(console.id))
                 // Set apart, as in a system action sheet: leaving isn't one of the actions.
-                choice("Cancel", id: "cancel", role: .cancel) {}
+                choice(String(localized: "Cancel"), id: "cancel", role: .cancel) {}
                     .padding(.top, 8)
             }
             #if os(iOS)
@@ -383,18 +382,18 @@ private struct ConnectionSection: View {
 
     private var headline: String {
         if let verdict { return verdict.quality.headline }
-        if console.remotePlayIsOff { return "Remote Play is off" }
-        if console.playsOverInternet { return "Over the internet" }
-        if console.state == .unreachable { return "Can’t reach it right now" }
-        if !console.isPaired { return "Set up to check the connection" }
+        if console.remotePlayIsOff { return String(localized: "Remote Play is off") }
+        if console.playsOverInternet { return String(localized: "Over the internet") }
+        if console.state == .unreachable { return String(localized: "Can’t reach it right now") }
+        if !console.isPaired { return String(localized: "Set up to check the connection") }
         if !library.testing.contains(console.id), let link = console.link { return link.headline }
-        return "Checking connection…"
+        return String(localized: "Checking connection…")
     }
 
     private func explanation(fix: String?) -> String? {
-        if verdict != nil { return fix ?? "Checked the last time you played." }
+        if verdict != nil { return fix ?? String(localized: "Checked the last time you played.") }
         if console.remotePlayIsOff { return nil }
-        if console.playsOverInternet { return "Through PlayStation Network. Expect a little more delay than at home." }
+        if console.playsOverInternet { return String(localized: "Through PlayStation Network. Expect a little more delay than at home.") }
         return console.state == .unreachable ? nil : console.link?.explanation
     }
 
@@ -444,7 +443,7 @@ private struct ControllerSection: View {
     }
 
     private func headline(_ pad: Controllers.Pad?) -> String {
-        guard let pad else { return "No controller" }
+        guard let pad else { return String(localized: "No controller") }
         return pad.name.hasSuffix(" Wireless Controller") ? String(pad.name.dropLast(" Wireless Controller".count)) : pad.name
     }
 
@@ -468,7 +467,7 @@ private struct ControllerSection: View {
     private func battery(_ level: Float, charging: Bool) -> some View {
         let percent = "\(Int((level * 100).rounded()))%"
         let low = BatteryGlyph.isLow(level: level, charging: charging)
-        let state = charging ? "Charging" : low ? "Low battery" : nil
+        let state = charging ? String(localized: "Charging") : low ? String(localized: "Low battery") : nil
         return HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: BatteryGlyph.name(level: level, charging: charging))
                 .foregroundStyle(low ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))

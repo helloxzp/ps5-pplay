@@ -320,8 +320,9 @@ enum InputRoute {
             try? await Task.sleep(for: .milliseconds(120))
             deliver(state(0))
             try? await Task.sleep(for: .seconds(3))
-            for (bit, name) in [(UInt32(1 << 5), "right"), (1 << 5, "right"), (1 << 5, "right"),
-                                (1 << 4, "left"), (1 << 4, "left"), (1 << 4, "left")] {
+            let presses: [(UInt32, String)] = [(1 << 5, "right"), (1 << 5, "right"), (1 << 5, "right"),
+                                               (1 << 4, "left"), (1 << 4, "left"), (1 << 4, "left")]
+            for (bit, name) in presses {
                 await press(bit, name)
                 try? await Task.sleep(for: .milliseconds(880))
             }
@@ -458,7 +459,32 @@ private final class EventRelay: EngineEvents, Sendable {
         case .useCable: .useCable
         case .turnOffVpn: .turnOffVpn
         }
-        return NetCheck(grade: grade, fix: fix, advice: engine.advice)
+        return NetCheck(grade: grade, fix: fix, advice: advice(engine, fix: fix))
+    }
+
+    /// The engine's sentence (rp-core netcheck.rs) in the app's language. The engine writes it in
+    /// English; only the great verdict carries more than the fix, the link (in its wording) and
+    /// the round trip.
+    private static func advice(_ engine: EngineNetCheck, fix: NetCheck.Fix) -> String {
+        switch fix {
+        case .nothing where engine.grade == .great:
+            let ms = engine.rttMs.map { Int(max(1, $0.rounded())) }
+            if engine.advice.hasPrefix("Great: wired") {
+                return ms.map { String(localized: "Great: wired, \($0) ms") } ?? String(localized: "Great: wired")
+            }
+            if engine.advice.hasPrefix("Great: Wi-Fi") {
+                return ms.map { String(localized: "Great: Wi-Fi, \($0) ms") } ?? String(localized: "Great: Wi-Fi")
+            }
+            return ms.map { String(localized: "Great connection, \($0) ms") } ?? String(localized: "Great connection")
+        case .nothing: return String(localized: "Good connection.")
+        case .wifiBusy: return String(localized: "Wi-Fi is busy: move closer to the router or use 5 GHz.")
+        case .droppingData: return String(localized: "The network is dropping data: check the cable and the router.")
+        case .uneven: return String(localized: "The connection is uneven: pause downloads on this network.")
+        case .slowOnWifi: return String(localized: "The console is slow to answer: use a cable for the console or this device.")
+        case .slowNetwork: return String(localized: "The console is slow to answer: check that it's on the same home network.")
+        case .useCable: return String(localized: "Good. A cable would make it steadier.")
+        case .turnOffVpn: return String(localized: "A VPN is carrying the stream: turn it off for less lag.")
+        }
     }
 
     static func effect(_ t: EngineTrigger) -> TriggerEffect {

@@ -122,7 +122,8 @@ struct GeneratedFramesReach: Equatable {
         // The simulator SDK leaves the frame processors out.
         return Self()
         #else
-        guard VTLowLatencyFrameInterpolationConfiguration.isSupported else { return Self() }
+        guard #available(macOS 26.0, iOS 26.0, *),
+              VTLowLatencyFrameInterpolationConfiguration.isSupported else { return Self() }
         #if os(macOS)
         let screens = NSScreen.screens
         let fast = screens.filter { $0.maximumFramesPerSecond >= minRefresh }
@@ -183,7 +184,7 @@ extension Image {
 enum ThisDevice {
     #if os(macOS)
     static let name = "Mac"
-    static let privacySettings = "System Settings ›\u{00A0}Privacy & Security"
+    static let privacySettings = String(localized: "System Settings ›\u{00A0}Privacy & Security")
     #else
     static let name = isPhone ? "iPhone" : "iPad"
     /// From the model identifier ("iPhone17,3"), which any thread can read; `UIDevice` is main-actor only.
@@ -198,7 +199,7 @@ enum ThisDevice {
         sysctlbyname("hw.machine", &machine, &size, nil, 0)
         return String(cString: machine).hasPrefix("iPhone")
     }()
-    static let privacySettings = "Settings ›\u{00A0}Privacy & Security"
+    static let privacySettings = String(localized: "Settings ›\u{00A0}Privacy & Security")
     #endif
 }
 

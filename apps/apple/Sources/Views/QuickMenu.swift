@@ -99,14 +99,14 @@ struct QuickMenu: View {
 
     /// PS, Create and Options as on the pad, for a player with only a mouse.
     private static let consoleButtons: [(title: String, symbol: String, bit: UInt32, help: String)] = [
-        ("PS", "playstation.logo", Controllers.psBit, "Press the PS button on the console"),
-        ("Create", "camera.viewfinder", Controllers.createBit, "Press Create to capture"),
-        ("Options", "line.3.horizontal", Controllers.optionsBit, "Press Options"),
+        ("PS", "playstation.logo", Controllers.psBit, String(localized: "Press the PS button on the console")),
+        (String(localized: "Create"), "camera.viewfinder", Controllers.createBit, String(localized: "Press Create to capture")),
+        (String(localized: "Options"), "line.3.horizontal", Controllers.optionsBit, String(localized: "Press Options")),
     ]
 
     private func readout(_ detail: StreamReadout.Detail) -> some View {
         StreamReadout(consoleName: consoleName, playingSince: playingSince, stats: stats, picture: picture,
-                      status: notice ?? (turningOff ? "Turning off…" : status), failed: notice != nil, pad: pad,
+                      status: notice ?? (turningOff ? String(localized: "Turning off…") : status), failed: notice != nil, pad: pad,
                       detail: detail)
             // Clicks on the panel stay in the menu.
             .contentShape(.rect)
@@ -116,36 +116,36 @@ struct QuickMenu: View {
     /// Back to the game, what gets flipped mid-game, then one menu each for the picture, the
     /// pad's buttons and leaving. Settings that restart the stream sit a click deeper on purpose.
     private var controls: some View {
-        GlassEffectContainer(spacing: 8) {
+        GlassGroup(spacing: 8) {
             HStack(spacing: 24) {
                 Button(action: resume) {
                     // White with black ink, like Play on the console's page.
-                    pill("Resume", symbol: "play.fill", ink: .black)
+                    pill(String(localized: "Resume"), symbol: "play.fill", ink: .black)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.white).interactive(), in: .capsule)
+                .glass(.regular.tint(.white).interactive(), in: .capsule)
                 .keyboardShortcut(.cancelAction)
                 .help("Back to the game")
                 HStack(spacing: 8) {
                     if let micMuted {
                         Button(action: toggleMic) {
-                            pill(micMuted ? "Mic Off" : "Mic On",
-                                 symbol: micMuted ? "mic.slash.fill" : "mic.fill", widest: "Mic Off")
+                            pill(micMuted ? String(localized: "Mic Off") : String(localized: "Mic On"),
+                                 symbol: micMuted ? "mic.slash.fill" : "mic.fill", widest: String(localized: "Mic Off"))
                         }
                         .glassPill()
                         .help(micMuted ? "Your party can’t hear you" : "Your party can hear you")
                     }
                     Button(action: toggleSound) {
-                        pill(soundMuted ? "Sound Off" : "Sound On",
+                        pill(soundMuted ? String(localized: "Sound Off") : String(localized: "Sound On"),
                              symbol: soundMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                             widest: "Sound Off")
+                             widest: String(localized: "Sound Off"))
                     }
                     .glassPill()
                     .help(soundMuted ? "Game sound is muted" : "Game sound is playing")
                     #if os(macOS)
                     Button { keyboardMouse.toggle() } label: {
-                        pill(keyboardMouse ? "Keyboard On" : "Keyboard Off", symbol: "keyboard",
-                             widest: "Keyboard Off")
+                        pill(keyboardMouse ? String(localized: "Keyboard On") : String(localized: "Keyboard Off"), symbol: "keyboard",
+                             widest: String(localized: "Keyboard Off"))
                     }
                     .glassPill()
                     .accessibilityLabel("Play with keyboard and mouse")
@@ -154,8 +154,8 @@ struct QuickMenu: View {
                           ? "Keys and the mouse play the game. Option-Command gives the pointer back."
                           : "Turn on to play with keys and the mouse")
                     #endif
-                    glassMenu("Picture", symbol: "sparkles.tv") {
-                        Picker("Quality", selection: Binding(get: { quality }, set: setQuality)) {
+                    glassMenu(String(localized: "Picture"), symbol: "sparkles.tv") {
+                        Picker("Quality", selection: Binding(get: { quality }, set: { setQuality($0) })) {
                             ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.inline)
@@ -186,7 +186,7 @@ struct QuickMenu: View {
                     .help("Changing quality or HDR pauses the picture for a few seconds. Your game keeps running.")
                     // The pad already has these; they're for a player with only a mouse.
                     if pad == nil {
-                        glassMenu("Buttons", symbol: "gamecontroller.fill") {
+                        glassMenu(String(localized: "Buttons"), symbol: "gamecontroller.fill") {
                             ForEach(Self.consoleButtons, id: \.title) { b in
                                 Button(b.title, systemImage: b.symbol) { press(b.bit) }
                                     .help(b.help)
@@ -196,7 +196,7 @@ struct QuickMenu: View {
                         .help("Press PS, Create or Options on the console")
                     }
                 }
-                glassMenu("Stop", symbol: "stop.fill") {
+                glassMenu(String(localized: "Stop"), symbol: "stop.fill") {
                     Button("Stop Playing", systemImage: "xmark", action: end)
                     Button("Stop and Turn Off \(consoleName)", systemImage: "power", action: endAndRest)
                         .disabled(turningOff)
@@ -245,7 +245,7 @@ struct QuickMenu: View {
 
 private extension View {
     func glassPill() -> some View {
-        buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+        buttonStyle(.plain).glass(.regular.interactive(), in: .capsule)
     }
 }
 
@@ -273,10 +273,8 @@ private struct StreamReadout: View {
     private var labelInk: Color { contrast == .increased ? .white : .white.opacity(0.72) }
     /// The cards sit `inset` inside the panel and round concentrically with it; all text,
     /// carded or not, starts on the same line.
-    private static let radius: CGFloat = 28
     private static let inset: CGFloat = 14
-    private static let cardShape = RoundedRectangle(cornerRadius: radius - inset, style: .continuous)
-    private static let panelShape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    private static let panelShape = RoundedRectangle(cornerRadius: SystemCorner.panel, style: .continuous)
 
     private var measured: Bool { stats.fps > 0 && stats.rttMs.isFinite }
 
@@ -288,10 +286,10 @@ private struct StreamReadout: View {
 
             // The three figures worth reading from the couch.
             HStack(alignment: .top, spacing: 8) {
-                headline("Frame rate", "\(stats.fps)", "fps")
+                headline(String(localized: "Frame rate"), "\(stats.fps)", "fps")
                 // The engine reports an unknown round trip as 0.
-                headline("Delay", stats.rttMs > 0 ? number(stats.rttMs, 0) : "–", "ms")
-                headline("Data", number(stats.mbps, 1), "Mbps")
+                headline(String(localized: "Delay"), stats.rttMs > 0 ? number(stats.rttMs, 0) : "–", "ms")
+                headline(String(localized: "Data"), number(stats.mbps, 1), String(localized: "Mbps"))
             }
             .padding(.horizontal, Self.inset)
             .padding(.vertical, 16)
@@ -317,7 +315,7 @@ private struct StreamReadout: View {
             // flattening the glass into a dark slab; the game still bends through the rim.
             // Dark set outside the glass, or only the text sees it and the glass stays light.
             content
-                .glassEffect(.regular.tint(.black.opacity(0.18)), in: Self.panelShape)
+                .glass(.regular.tint(.black.opacity(0.18)), in: Self.panelShape)
                 .environment(\.colorScheme, .dark)
         }
     }
@@ -346,9 +344,9 @@ private struct StreamReadout: View {
     private var timing: some View {
         // One hue in three strengths: the order says which is which, left to right.
         let stages: [(name: String, ms: Double, ink: Color)] = [
-            ("Receive", stats.receiveMs, .white),
-            ("Prepare", stats.decodeMs, .white.opacity(contrast == .increased ? 0.85 : 0.6)),
-            ("Display", stats.displayMs, .white.opacity(contrast == .increased ? 0.6 : 0.32)),
+            (String(localized: "Receive"), stats.receiveMs, .white),
+            (String(localized: "Prepare"), stats.decodeMs, .white.opacity(contrast == .increased ? 0.85 : 0.6)),
+            (String(localized: "Display"), stats.displayMs, .white.opacity(contrast == .increased ? 0.6 : 0.32)),
         ]
         let total = stages.reduce(0) { $0 + $1.ms }
         return VStack(alignment: .leading, spacing: 10) {
@@ -387,18 +385,18 @@ private struct StreamReadout: View {
 
     private var table: some View {
         VStack(spacing: 9) {
-            row("Picture", picture ?? "–")
-            row("Sent by console", measured ? "\(stats.fpsNet) fps" : "–")
+            row(String(localized: "Picture"), picture ?? "–")
+            row(String(localized: "Sent by console"), measured ? "\(stats.fpsNet) fps" : "–")
             if measured, stats.fpsGenerated > 0 {
-                row("Made smoother", "\(stats.fpsGenerated) fps")
+                row(String(localized: "Made smoother"), "\(stats.fpsGenerated) fps")
             }
-            row("Data lost", measured ? "\(number(stats.lossPct, 1))%" : "–")
-            row("Frames not shown", measured ? stats.framesDropped.formatted() : "–")
-            row("Lost on network", measured ? stats.framesLostNetwork.formatted() : "–")
-            row("Arrived late", measured ? stats.framesLate.formatted() : "–")
-            row("Dropped at display", measured ? stats.framesDroppedDisplay.formatted() : "–")
+            row(String(localized: "Data lost"), measured ? "\(number(stats.lossPct, 1))%" : "–")
+            row(String(localized: "Frames not shown"), measured ? stats.framesDropped.formatted() : "–")
+            row(String(localized: "Lost on network"), measured ? stats.framesLostNetwork.formatted() : "–")
+            row(String(localized: "Arrived late"), measured ? stats.framesLate.formatted() : "–")
+            row(String(localized: "Dropped at display"), measured ? stats.framesDroppedDisplay.formatted() : "–")
             if let pad, let level = pad.battery {
-                LabeledRow("Controller") {
+                LabeledRow(String(localized: "Controller")) {
                     HStack(spacing: 6) {
                         Image(systemName: BatteryGlyph.name(level: level, charging: pad.charging))
                             .foregroundStyle(BatteryGlyph.isLow(level: level, charging: pad.charging) ? .red : .white)
@@ -409,7 +407,7 @@ private struct StreamReadout: View {
                 }
             }
             if let playingSince {
-                LabeledRow("Playing for") {
+                LabeledRow(String(localized: "Playing for")) {
                     // A timer takes all the width offered, so it has to be told which side to sit on.
                     Text(playingSince, style: .timer).multilineTextAlignment(.trailing)
                 }
@@ -421,16 +419,7 @@ private struct StreamReadout: View {
         content()
             .font(.callout)
             .padding(Self.inset)
-            .background(.white.opacity(0.06), in: Self.cardShape)
-            // Light catches the card's top lip and fades down its sides, so the edge reads
-            // as a pressed-in surface of the glass rather than a drawn outline.
-            .overlay {
-                Self.cardShape.strokeBorder(
-                    LinearGradient(
-                        colors: [.white.opacity(0.22), .white.opacity(0.04), .white.opacity(0.08)],
-                        startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.75)
-            }
+            .cardSurface()
     }
 
     private func headline(_ label: String, _ value: String, _ unit: String) -> some View {
@@ -498,7 +487,7 @@ private struct KeyGuide: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var labelInk: Color { contrast == .increased ? .white : .white.opacity(0.72) }
-    private static let panelShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+    private static let panelShape = RoundedRectangle(cornerRadius: SystemCorner.panel, style: .continuous)
 
     struct Row: Hashable {
         let button: String
@@ -514,8 +503,8 @@ private struct KeyGuide: View {
         }
         var rows: [Row] = []
         let move = [PSButton.stickUp, .stickLeft, .stickDown, .stickRight].flatMap(inputs)
-        if !move.isEmpty { rows.append(Row(button: "Move", symbol: nil, inputs: move.joined(separator: " "))) }
-        rows.append(Row(button: "Look", symbol: nil, inputs: "Mouse"))
+        if !move.isEmpty { rows.append(Row(button: String(localized: "Move"), symbol: nil, inputs: move.joined(separator: " "))) }
+        rows.append(Row(button: String(localized: "Look"), symbol: nil, inputs: String(localized: "Mouse")))
         for target in PSButton.allCases {
             switch target {
             case .off, .stickUp, .stickDown, .stickLeft, .stickRight: continue
@@ -583,7 +572,7 @@ private struct KeyGuide: View {
                 content.background(Color(white: 0.11), in: Self.panelShape)
             } else {
                 content
-                    .glassEffect(.regular.tint(.black.opacity(0.18)), in: Self.panelShape)
+                    .glass(.regular.tint(.black.opacity(0.18)), in: Self.panelShape)
                     .environment(\.colorScheme, .dark)
             }
         }

@@ -9,7 +9,7 @@ enum TouchGlyphs: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .playStation: "PlayStation"
-        case .xbox: "Xbox"
+        case .xbox: String(localized: "Xbox")
         }
     }
 
@@ -33,19 +33,19 @@ enum TouchGlyphs: String, CaseIterable, Identifiable {
     func name(_ control: TouchControl) -> String {
         let xbox = self == .xbox
         return switch control {
-        case .cross: xbox ? "A" : "Cross"
-        case .circle: xbox ? "B" : "Circle"
-        case .square: xbox ? "X" : "Square"
-        case .triangle: xbox ? "Y" : "Triangle"
+        case .cross: xbox ? "A" : String(localized: "Cross")
+        case .circle: xbox ? "B" : String(localized: "Circle")
+        case .square: xbox ? "X" : String(localized: "Square")
+        case .triangle: xbox ? "Y" : String(localized: "Triangle")
         case .l1: xbox ? "LB" : "L1"
         case .r1: xbox ? "RB" : "R1"
         case .l2: xbox ? "LT" : "L2"
         case .r2: xbox ? "RT" : "R2"
-        case .options: xbox ? "Menu" : "Options"
-        case .create: xbox ? "View" : "Create"
-        case .ps: xbox ? "Xbox button" : "PS button"
-        case .touchpad: "Touchpad"
-        case .dpad: "Directional buttons"
+        case .options: xbox ? String(localized: "Menu") : String(localized: "Options")
+        case .create: xbox ? String(localized: "View") : String(localized: "Create")
+        case .ps: xbox ? String(localized: "Xbox button") : "PS button"
+        case .touchpad: String(localized: "Touchpad")
+        case .dpad: String(localized: "Directional buttons")
         }
     }
 
@@ -507,9 +507,9 @@ private struct TouchSurface: UIViewRepresentable {
 
 /// Clear glass with a little smoke in it, so white symbols read over a bright sky as well as a
 /// night scene.
-private let smokedGlass = Glass.clear.tint(.black.opacity(0.34))
+private let smokedGlass = GlassLook.clear.tint(.black.opacity(0.34))
 /// A pressed control fills with light, which shows around the thumb that covers it.
-private let litGlass = Glass.clear.tint(.white.opacity(0.85))
+private let litGlass = GlassLook.clear.tint(.white.opacity(0.85))
 private let ink = Color.white.opacity(0.94)
 private let inkPressed = Color.black.opacity(0.85)
 
@@ -535,7 +535,7 @@ struct TouchDrawing: View {
             // Outside the container: knob and base stay two pieces of glass, not one blob.
             StickView(pad: pad, right: false, layout: layout, label: glyphs.stickClick(right: false))
             StickView(pad: pad, right: true, layout: layout, label: glyphs.stickClick(right: true))
-            GlassEffectContainer(spacing: 8 * layout.k) {
+            GlassGroup(spacing: 8 * layout.k) {
                 ZStack(alignment: .topLeading) {
                     ForEach(Self.order, id: \.self) { control in
                         if let frame = layout.frames[control] {
@@ -573,9 +573,9 @@ struct EndButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(smokedGlass.interactive(), in: Circle())
+        .glass(smokedGlass.interactive(), in: Circle())
         .accessibilityLabel("End")
-        .accessibilityHint("Stops playing and goes back to your consoles")
+        .accessibilityHint(String(localized: "Stops playing and goes back to your consoles"))
         .opacity(idle ? 0.55 : 1)
         .animation(.easeInOut(duration: idle ? 1.2 : 0.15), value: idle)
         .position(layout.endCenter)
@@ -605,7 +605,7 @@ private struct ButtonView: View {
             // Pressed, the frame shrinks rather than taking a scaleEffect: the glass container
             // draws the glass itself, so a scale left it off-centre from the symbol on it.
             .frame(width: size.width, height: size.height)
-            .glassEffect(pressed ? litGlass : smokedGlass, in: shape)
+            .glass(pressed ? litGlass : smokedGlass, in: shape)
             .animation(.spring(duration: pressed ? 0.1 : 0.16, bounce: 0), value: pressed)
             .position(x: frame.midX, y: frame.midY)
             .accessibilityLabel(glyphs.name(control))
@@ -673,7 +673,7 @@ private struct DPadView: View {
         }
         .frame(width: frame.width, height: frame.height)
         .clipShape(PlusShape())
-        .glassEffect(smokedGlass, in: PlusShape())
+        .glass(smokedGlass, in: PlusShape())
         .animation(.spring(duration: 0.12, bounce: 0), value: mask)
         .position(x: frame.midX, y: frame.midY)
         .accessibilityLabel(name)
@@ -744,13 +744,13 @@ private struct StickView: View {
             if let stick {
                 Color.clear
                     .frame(width: r * 2, height: r * 2)
-                    .glassEffect(smokedGlass, in: Circle())
+                    .glass(smokedGlass, in: Circle())
                     .position(stick.base)
                 Text(stick.click ? label : "")
                     .font(.system(size: 15 * layout.k, weight: .semibold))
                     .foregroundStyle(inkPressed)
                     .frame(width: knob * 2, height: knob * 2)
-                    .glassEffect(.clear.tint(.white.opacity(stick.click ? 0.9 : 0.5)), in: Circle())
+                    .glass(.clear.tint(.white.opacity(stick.click ? 0.9 : 0.5)), in: Circle())
                     .position(x: stick.base.x + stick.knob.dx, y: stick.base.y + stick.knob.dy)
             } else {
                 // A dark ring under the light one, so the resting place shows over a bright sky too.

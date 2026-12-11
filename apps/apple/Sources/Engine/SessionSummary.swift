@@ -60,14 +60,14 @@ struct SessionSummary: Sendable, Equatable {
     /// "42 min · 31 ms average delay · 12 frames dropped"
     var line: String {
         var parts = [Self.duration(seconds)]
-        if let averageDelayMs { parts.append("\(Int(averageDelayMs.rounded())) ms average delay") }
+        if let averageDelayMs { parts.append(String(localized: "\(Int(averageDelayMs.rounded())) ms average delay")) }
         let dropped = switch framesDropped {
-        case 0: "no frames dropped"
-        case 1: "1 frame dropped"
-        default: "\(framesDropped.formatted()) frames dropped"
+        case 0: String(localized: "no frames dropped")
+        case 1: String(localized: "1 frame dropped")
+        default: String(localized: "\(framesDropped.formatted()) frames dropped")
         }
         parts.append(dropped)
-        if reconnects > 0 { parts.append(reconnects == 1 ? "1 reconnect" : "\(reconnects) reconnects") }
+        if reconnects > 0 { parts.append(reconnects == 1 ? String(localized: "1 reconnect") : String(localized: "\(reconnects) reconnects")) }
         return parts.joined(separator: " · ")
     }
 
@@ -78,11 +78,11 @@ struct SessionSummary: Sendable, Equatable {
         let dropping = framesDropped > UInt64(seconds / 60)
         guard dropping || lossy || reconnects > 0 else { return nil }
         if let netCheck, netCheck.fix != .nothing, netCheck.fix != .useCable { return netCheck.advice }
-        if lossy { return "Data was lost on the way, so the network is the likely cause." }
-        if reconnects > 0 { return "The connection dropped, so the network is the likely cause." }
+        if lossy { return String(localized: "Data was lost on the way, so the network is the likely cause.") }
+        if reconnects > 0 { return String(localized: "The connection dropped, so the network is the likely cause.") }
         // Low loss can still cost whole frames: FEC could not rebuild them, or they never came.
-        if framesLostNetwork > 0 { return "Frames were lost on the way, so the network is the likely cause." }
-        return "The network kept up, so the frames were dropped on this device."
+        if framesLostNetwork > 0 { return String(localized: "Frames were lost on the way, so the network is the likely cause.") }
+        return String(localized: "The network kept up, so the frames were dropped on this device.")
     }
 
     private static func rank(_ grade: NetCheck.Grade) -> Int {
@@ -94,9 +94,9 @@ struct SessionSummary: Sendable, Equatable {
     }
 
     private static func duration(_ seconds: Int) -> String {
-        if seconds < 60 { return "\(seconds) s" }
+        if seconds < 60 { return String(localized: "\(seconds) s") }
         let minutes = seconds / 60
-        if minutes < 60 { return "\(minutes) min" }
-        return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+        if minutes < 60 { return String(localized: "\(minutes) min") }
+        return minutes % 60 == 0 ? String(localized: "\(minutes / 60) h") : String(localized: "\(minutes / 60) h \(minutes % 60) min")
     }
 }

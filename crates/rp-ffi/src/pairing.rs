@@ -261,6 +261,37 @@ fn save_new(file: &RegistFile, dir: &Path) -> Result<(), PsnPairingError> {
     Err(if clash { PsnPairingError::AlreadyPaired } else { PsnPairingError::NotSaved })
 }
 
+/// Saves keys made elsewhere (a settings file exported by this app or another Remote Play app)
+/// as the pairing for the console whose discovery host-id is `mac`. Without `replace`, a pairing
+/// already saved for that MAC or nickname stays and nothing is written: `AlreadyPaired`. With
+/// it (the person typed new keys for this console), the old files are moved to a backup, never
+/// deleted, as [`RegistFile::save`] does.
+#[uniffi::export]
+pub fn import_pairing(
+    keys_dir: String,
+    mac: String,
+    nickname: String,
+    target: String,
+    regist_key: Vec<u8>,
+    rp_key: Vec<u8>,
+    replace: bool,
+) -> Result<(), PsnPairingError> {
+    let key = |k: Vec<u8>| <[u8; 16]>::try_from(k).map_err(|_| PsnPairingError::NotSaved);
+    let file = RegistFile {
+        target: Some(target),
+        nickname: Some(nickname),
+        mac: Some(mac.to_ascii_lowercase()),
+        regist_key: key(regist_key)?,
+        rp_key: key(rp_key)?,
+    };
+    let dir = Path::new(&keys_dir);
+    // A folder that cannot be read counts as a clash: nothing in it is put at risk.
+    if !replace && RegistFile::existing(dir, file.mac.as_deref(), file.nickname.as_deref()).map_or(true, |f| !f.is_empty()) {
+        return Err(PsnPairingError::AlreadyPaired);
+    }
+    file.save(dir).map(drop).map_err(|_| PsnPairingError::NotSaved)
+}
+
 /// A paired console's keys, for `EngineConfig`. `Debug` never shows them.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ConsoleKeys {
@@ -306,6 +337,30 @@ mod tests {
     #[test]
     fn redirect_url_matches_rp_psn() {
         assert_eq!(psn_redirect_url(), rp_psn::REDIRECT_URL);
+    }
+
+    #[test]
+    fn import_pairing_saves_once_and_never_replaces() {
+        let dir = temp_dir("import");
+        let d = dir.to_string_lossy().into_owned();
+        let import = |name: &str, key: u8| {
+            import_pairing(d.clone(), "AABBCCDDEEFF".into(), name.into(), "Ps5_1".into(), vec![key; 16], vec![key; 16], false)
+        };
+        import("Den", 1).unwrap();
+        let keys = console_keys(d.clone(), Some("aabbccddeeff".into()), "Den".into()).unwrap();
+        assert_eq!(keys.regist_key, vec![1; 16]);
+        assert!(matches!(import("Den", 2), Err(PsnPairingError::AlreadyPaired)));
+        assert_eq!(console_keys(d.clone(), Some("aabbccddeeff".into()), "Den".into()).unwrap().rp_key, vec![1; 16]);
+        assert_eq!(files(&dir), vec!["aabbccddeeff.regist"]);
+        assert!(matches!(
+            import_pairing(d.clone(), "001122334455".into(), "Other".into(), "Ps5_1".into(), vec![1; 15], vec![1; 16], false),
+            Err(PsnPairingError::NotSaved)
+        ));
+        // Replacing keeps the old keys as a backup.
+        import_pairing(d.clone(), "aabbccddeeff".into(), "Den".into(), "Ps5_1".into(), vec![3; 16], vec![3; 16], true).unwrap();
+        assert_eq!(console_keys(d, Some("aabbccddeeff".into()), "Den".into()).unwrap().rp_key, vec![3; 16]);
+        assert_eq!(files(&dir).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

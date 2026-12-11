@@ -31,18 +31,18 @@ struct PairingSheet: View {
         Group {
             if needsSignIn {
                 FormSheet(
-                    title: "Set Up \(console.name)",
-                    instructions: "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this \(ThisDevice.name) is yours. Your password goes to Sony, not to Couchjet. Then you’ll type a code from your TV, so stay near the console.",
+                    title: String(localized: "Set Up \(console.name)"),
+                    instructions: String(localized: "Step 1 of 2. Sign in to PlayStation Network so your PlayStation knows this \(ThisDevice.name) is yours. Your password goes to Sony, not to Couchjet. Then you’ll type a code from your TV, so stay near the console."),
                     message: nil,
-                    primaryTitle: "Sign In", isBusy: false, canSubmit: true,
+                    primaryTitle: String(localized: "Sign In"), isBusy: false, canSubmit: true,
                     submit: { isSigningIn = true }
                 ) { EmptyView() }
             } else if usesAccount {
                 FormSheet(
-                    title: "Set Up \(console.name)",
-                    instructions: "\(console.name) is linked to your PlayStation Network account, so this \(ThisDevice.name) can set it up without a code from your TV. Keep it on or in rest mode. It can take up to two minutes.",
-                    message: error ?? (isPairing ? "Setting up through your account…" : nil), isError: error != nil,
-                    primaryTitle: "Pair with your PlayStation account", isBusy: isPairing, canSubmit: true,
+                    title: String(localized: "Set Up \(console.name)"),
+                    instructions: String(localized: "\(console.name) is linked to your PlayStation Network account, so this \(ThisDevice.name) can set it up without a code from your TV. Keep it on or in rest mode. It can take up to two minutes."),
+                    message: error ?? (isPairing ? String(localized: "Setting up through your account…") : nil), isError: error != nil,
+                    primaryTitle: String(localized: "Pair with your PlayStation account"), isBusy: isPairing, canSubmit: true,
                     submit: { Task { await pairThroughAccount() } }
                 ) {
                     Button("Use a code from your TV instead", action: useCode)
@@ -57,9 +57,9 @@ struct PairingSheet: View {
                 }
             } else {
                 FormSheet(
-                    title: "Set Up \(console.name)", instructions: instructions,
+                    title: String(localized: "Set Up \(console.name)"), instructions: instructions,
                     message: error, isError: true,
-                    primaryTitle: "Set Up", isBusy: isPairing, canSubmit: code.count == 8,
+                    primaryTitle: String(localized: "Set Up"), isBusy: isPairing, canSubmit: code.count == 8,
                     submit: { Task { await pair() } }
                 ) {
                     VStack(spacing: 10) {
@@ -116,10 +116,10 @@ struct PairingSheet: View {
 
     private var instructions: String {
         // The code screen is in the console's own menus: a console at rest has to be woken first.
-        let wake = console.state == .resting ? "Turn on \(console.name) first. " : ""
+        let wake = console.state == .resting ? String(localized: "Turn on \(console.name) first. ") : ""
         return switch console.model {
-        case .ps5: wake + "On your PlayStation 5, go to Settings ›\u{00A0}System ›\u{00A0}Remote Play ›\u{00A0}Pair Device (Link Device on older system software). Type the 8-digit code you see on your TV."
-        case .ps4: wake + "On your PlayStation 4, go to Settings ›\u{00A0}Remote Play Connection Settings ›\u{00A0}Add Device. Type the 8-digit code you see on your TV."
+        case .ps5: wake + String(localized: "On your PlayStation 5, go to Settings ›\u{00A0}System ›\u{00A0}Remote Play ›\u{00A0}Pair Device (Link Device on older system software). Type the 8-digit code you see on your TV.")
+        case .ps4: wake + String(localized: "On your PlayStation 4, go to Settings ›\u{00A0}Remote Play Connection Settings ›\u{00A0}Add Device. Type the 8-digit code you see on your TV.")
         }
     }
 
@@ -178,10 +178,10 @@ struct PasscodeSheet: View {
 
     var body: some View {
         FormSheet(
-            title: "Enter Passcode",
-            instructions: "Type the 4-digit passcode you use to log in on \(consoleName).",
+            title: String(localized: "Enter Passcode"),
+            instructions: String(localized: "Type the 4-digit passcode you use to log in on \(consoleName)."),
             message: message, isError: prompt == .asking(wrong: true),
-            primaryTitle: "Continue", isBusy: isChecking, canSubmit: code.count == 4,
+            primaryTitle: String(localized: "Continue"), isBusy: isChecking, canSubmit: code.count == 4,
             submit: send, cancel: cancel
         ) {
             PasscodeField(code: $code, isDisabled: isChecking)
@@ -196,8 +196,8 @@ struct PasscodeSheet: View {
 
     private var message: String? {
         switch prompt {
-        case .checking: "Checking…"
-        case .asking(wrong: true): "That passcode didn’t work."
+        case .checking: String(localized: "Checking…")
+        case .asking(wrong: true): String(localized: "That passcode didn’t work.")
         case .asking(wrong: false): nil
         }
     }
@@ -246,10 +246,10 @@ struct AddConsoleSheet: View {
 
     var body: some View {
         FormSheet(
-            title: "Add PlayStation",
-            instructions: "Type its IP address. On the PlayStation, it’s under Settings ›\u{00A0}Network ›\u{00A0}Connection Status.",
+            title: String(localized: "Add PlayStation"),
+            instructions: String(localized: "Type its IP address. On the PlayStation, it’s under Settings ›\u{00A0}Network ›\u{00A0}Connection Status."),
             message: message, isError: error != nil,
-            primaryTitle: "Add", isBusy: isSearching, canSubmit: isValid,
+            primaryTitle: String(localized: "Add"), isBusy: isSearching, canSubmit: isValid,
             submit: submit
         ) {
             TextField("IP Address", text: Binding(
@@ -291,8 +291,8 @@ struct AddConsoleSheet: View {
 
     private var message: String? {
         if let error { return error }
-        if isSearching { return "Looking for it…" }
-        if !canBecomeValid { return "Each number goes up to 255, as in 192.168.1.30." }
+        if isSearching { return String(localized: "Looking for it…") }
+        if !canBecomeValid { return String(localized: "Each number goes up to 255, as in 192.168.1.30.") }
         return nil
     }
 
@@ -331,10 +331,10 @@ struct FeedbackSheet: View {
 
     var body: some View {
         FormSheet(
-            title: "Send Feedback",
-            instructions: "Bugs, ideas, anything. It’s anonymous, so add your email if you’d like a reply.",
-            message: error ?? (phase == .sent ? "Sent. Thank you." : nil), isError: error != nil,
-            primaryTitle: "Send", isBusy: phase == .sending, canSubmit: hasText && phase == .editing,
+            title: String(localized: "Send Feedback"),
+            instructions: String(localized: "Bugs, ideas, anything. It’s anonymous, so add your email if you’d like a reply."),
+            message: error ?? (phase == .sent ? String(localized: "Sent. Thank you.") : nil), isError: error != nil,
+            primaryTitle: String(localized: "Send"), isBusy: phase == .sending, canSubmit: hasText && phase == .editing,
             submit: send
         ) {
             VStack(alignment: .leading, spacing: 12) {
@@ -384,7 +384,7 @@ struct FeedbackSheet: View {
         guard hasText, phase == .editing else { return }
         // Checked before the report is built, so a build that can't send doesn't build it.
         guard let config = PostHog.config() else {
-            error = "This build can’t send feedback."
+            error = String(localized: "This build can’t send feedback.")
             return
         }
         let request = Feedback.request(
@@ -395,7 +395,7 @@ struct FeedbackSheet: View {
         sending = Task {
             guard await PostHog.post(request) else {
                 phase = .editing
-                error = "Couldn’t send. Check your connection and try again."
+                error = String(localized: "Couldn’t send. Check your connection and try again.")
                 return
             }
             phase = .sent

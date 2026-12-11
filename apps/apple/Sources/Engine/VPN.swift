@@ -56,9 +56,9 @@ final class VPN {
         guard vpnOn, let situation else { return nil }
         switch situation {
         case .searchFoundNothing, .consoleSilent:
-            return "A VPN is on. It can hide your PlayStation on this network. Turn it off and search again."
+            return String(localized: "A VPN is on. It can hide your PlayStation on this network. Turn it off and search again.")
         case .connectFailed:
-            return "A VPN is on. It can block the connection to your PlayStation. Turn it off and try again."
+            return String(localized: "A VPN is on. It can block the connection to your PlayStation. Turn it off and try again.")
         }
     }
 

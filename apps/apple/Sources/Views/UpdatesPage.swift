@@ -84,7 +84,7 @@ private struct PadUpdates: View {
                     Button("Get Couchjet \(newer.version)") { openURL(newer.page) }
                         .padTarget("updates.get", shape: .button) { openURL(newer.page) }
                 }
-                Button(notice.isChecking ? "Checking…" : "Check Now", action: check)
+                Button(notice.isChecking ? "Checking…" : String(localized: "Check Now"), action: check)
                     .disabled(notice.isChecking)
                     .padTarget("updates.now", shape: .button, action: check)
             } footer: {

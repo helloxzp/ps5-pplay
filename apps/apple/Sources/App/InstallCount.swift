@@ -64,15 +64,17 @@ enum InstallCount {
             lastActiveDay: defaults.string(forKey: lastActiveKey))
         let owed = events(for: state, today: today)
         guard !owed.isEmpty else { return }
-        nonisolated(unsafe) let defaults = defaults
+        // UserDefaults is thread-safe, but Sendable only from the macOS 26 SDK's view of macOS 26.
+        struct Defaults: @unchecked Sendable { let value: UserDefaults }
+        let shared = Defaults(value: defaults)
         Task.detached(priority: .background) {
             for event in owed {
                 let request = PostHog.request(
                     body(event, key: config.key, platform: PostHog.platform, version: config.version))
                 guard await send(request) else { continue }
                 switch event {
-                case .install: defaults.set(true, forKey: installSentKey)
-                case .active: defaults.set(today, forKey: lastActiveKey)
+                case .install: shared.value.set(true, forKey: installSentKey)
+                case .active: shared.value.set(today, forKey: lastActiveKey)
                 }
             }
         }
