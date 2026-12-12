@@ -661,11 +661,9 @@ const PACED_POLL: Duration = Duration::from_millis(50);
 /// A frame due sooner than this is waited for with a plain sleep, which a newer frame cannot cut
 /// short; it would be queued behind this one anyway.
 const PACED_SLEEP_UNDER: Duration = Duration::from_millis(2);
-/// The overlay changed and no frame has been shown for this long: the picture is drawn again to
-/// carry it. While frames flow, the change rides the next one.
-const OVERLAY_STALL: Duration = Duration::from_millis(50);
-/// The fastest the overlay alone is drawn, while it animates over a still picture.
-const OVERLAY_REDRAW: Duration = Duration::from_millis(16);
+/// How often the pace thread looks up while the overlay waits to be drawn: a fraction of a
+/// 120 Hz refresh, so a redraw between frames lands near its slot.
+const OVERLAY_POLL: Duration = Duration::from_millis(2);
 
 /// Decoded frames on their way to the screen, in order, with the time each is due
 /// (`present::Flight::pace`: the playback buffer, a fast screen's refreshes, or 0 for now); the
@@ -711,10 +709,16 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         if presented != shown.0 {
             shown = (presented, Instant::now());
         }
-        if due.is_empty()
-            && overlay.is_dirty()
-            && shown.1.elapsed() >= OVERLAY_STALL
-            && redrawn.elapsed() >= OVERLAY_REDRAW
+        // While the overlay animates, the newest picture is drawn again between frames, a
+        // refresh after the last one and not just before the next is due: on a 120 Hz screen
+        // the bar slides at 120 steps a second rather than at the stream's uneven 60.
+        let refresh = || Duration::from_secs_f64(1.0 / strong.flight.as_ref().and_then(|f| f.refresh_hz()).unwrap_or(60.0));
+        let clear_of_next = |gap: Duration| {
+            let now = objc2_quartz_core::CACurrentMediaTime();
+            due.front().is_none_or(|(at, _)| at - now > gap.as_secs_f64() / 2.0)
+        };
+        if overlay.is_dirty()
+            && { let gap = refresh(); shown.1.elapsed() >= gap && redrawn.elapsed() >= gap && clear_of_next(gap) }
         {
             // ponytail: nothing to draw over before the first frame; a black picture when the
             // connecting screen moves into the overlay.
@@ -736,7 +740,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         }
         let now = objc2_quartz_core::CACurrentMediaTime();
         // While the overlay waits to be drawn, often enough to animate it.
-        let poll = if overlay.is_dirty() { OVERLAY_REDRAW } else { PACED_POLL };
+        let poll = if overlay.is_dirty() { OVERLAY_POLL } else { PACED_POLL };
         let wait = due.front().map_or(poll.as_secs_f64(), |(at, _)| at - now);
         if wait <= 0.0 {
             if let Some((_, frame)) = due.pop_front() {

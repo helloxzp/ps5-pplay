@@ -323,8 +323,11 @@ struct StreamView: View {
         VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
                        fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json,
                        onClick: {
-                           // A click on the game (not the bar over it) takes the pointer again.
-                           if pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld { clickedGame() }
+                           // A click on the game (not the bar over it) takes the pointer again
+                           // when keys and mouse play; otherwise it shows or hides the bar.
+                           guard pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld else { return }
+                           clickedGame()
+                           if !keyboardMouse { toggleChrome() }
                        })
             .onAppear {
                 overlayActions.handler = { id, _ in overlayAction(id) }
@@ -642,7 +645,13 @@ struct StreamView: View {
         .navigationTitle(console?.name ?? String(localized: "Game"))
         .onContinuousHover { phase in
             // A held pointer still reports hovering as the mouse looks around; the bar stays down.
-            if case .active(let at) = phase, !pointerHeld, pointerMoved(at) { revealChrome() }
+            guard case .active(let at) = phase, !pointerHeld, pointerMoved(at) else { return }
+            #if os(macOS)
+            // A click brings the bar (`videoLayerView`); the pointer on it keeps it up.
+            if chromeVisible, overlayWantsPointer() { revealChrome() }
+            #else
+            revealChrome()
+            #endif
         }
         #if os(iOS)
         // No pointer to move: a tap brings the bar back. Home bar and status bar stay out of the game.
@@ -1325,11 +1334,34 @@ struct StreamView: View {
     }
     #endif
 
+    /// How long the bar stays after the last reason to show it. Shorter on the Mac, where a
+    /// click brings it back and the pointer on it keeps it.
+    private var chromeLinger: Double {
+        #if os(macOS)
+        1.5
+        #else
+        2.5
+        #endif
+    }
+
+    /// A click on the picture: the bar comes up, or goes if it was up (and not pinned).
+    private func toggleChrome() {
+        guard chromeVisible else { return revealChrome() }
+        hideTask?.cancel()
+        if !chromePinned, !detailsOpen { chromeVisible = false }
+    }
+
     private func revealChrome() {
         chromeVisible = true
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(chromeLinger))
+            #if os(macOS)
+            // Not from under a pointer resting on it.
+            while !Task.isCancelled, !quickMenuOpen, overlayWantsPointer() {
+                try? await Task.sleep(for: .seconds(0.5))
+            }
+            #endif
             // The bar goes even under the quick menu, which may close without the person
             // (Picture in Picture, a Picture change). The menu keeps the pointer, and closing it
             // from the menu brings the bar back.
