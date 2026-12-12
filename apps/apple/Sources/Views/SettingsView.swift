@@ -633,7 +633,6 @@ private struct ConsoleLine: View {
 
 private struct PicturePage: View {
     @AppStorage(SettingKey.quality) private var quality = StreamQuality.auto
-    @AppStorage(SettingKey.sharpen) private var sharpen = false
     @AppStorage(SettingKey.generatedFrames) private var generatedFrames = false
     @AppStorage(SettingKey.frameRate) private var frameRate = 60
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
@@ -798,12 +797,9 @@ private struct PicturePage: View {
         .onReceive(PlatformScreen.changes) { smoothMotion = GeneratedFramesReach.now }
     }
 
+    /// Crisper edges and text, on this device's own screen only.
     private var sharpenToggle: some View {
-        Toggle(isOn: $sharpen) {
-            Text("Sharper picture on the built-in display")
-            Text("Crisper edges and text on this \(ThisDevice.name)’s own screen.")
-        }
-        .padToggle("sharpen", $sharpen)
+        PictureOptionPickers(group: .sharpen)
     }
 }
 

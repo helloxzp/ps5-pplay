@@ -111,6 +111,24 @@ enum SuperSampling: Int, SettingOption {
     }
 }
 
+/// How much rp-media sharpens an enlarged SDR picture on the built-in display (`rpSharpen` on the
+/// layer, rp-media's `SHARPEN_LEVELS`: ConsoleRemote's four kernels). Stored where the old on/off
+/// switch was, so on reads as Low.
+enum SharpenLevel: Int, SettingOption {
+    case off, low, medium, high, veryHigh
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .off: String(localized: "Disabled")
+        case .low: String(localized: "Low")
+        case .medium: String(localized: "Medium")
+        case .high: String(localized: "High")
+        case .veryHigh: String(localized: "Very High")
+        }
+    }
+}
+
 /// How a decoded frame is put on screen, read by rp-media when a game starts (`rpPresent` on the
 /// layer, rp-media's `PresentChoice`). Measured on an M4 Max, built-in display at 120 Hz, 1080p60
 /// (2026-12-12), frames shown a second and drawable to glass: Direct 60.4 and 22 ms; with Vertical
@@ -181,7 +199,7 @@ enum PictureOptions {
 /// setting directly; the video layer follows the settings.
 struct PictureOptionPickers: View {
     /// `shape`: Picture fit. `enhance`: the filters and MetalFX. `color` and `present` alone.
-    enum Group { case shape, enhance, color, present, monitor }
+    enum Group { case shape, enhance, sharpen, color, present, monitor }
     let group: Group
     var asMenu = false
     /// No HDR switch: the console or the screen can't show HDR.
@@ -193,6 +211,7 @@ struct PictureOptionPickers: View {
     @AppStorage(SettingKey.chroma) private var chroma = false
     @AppStorage(SettingKey.superResolution) private var superResolution = SuperResolution.off
     @AppStorage(SettingKey.superSampling) private var superSampling = SuperSampling.off
+    @AppStorage(SettingKey.sharpen) private var sharpen = SharpenLevel.off
     @AppStorage(SettingKey.colorRange) private var range = ColorRange.auto
     @AppStorage(SettingKey.colorGamut) private var gamut = ColorGamut.standard
     @AppStorage(SettingKey.hdrColorRange) private var hdrRange = ColorRange.auto
@@ -213,6 +232,8 @@ struct PictureOptionPickers: View {
             }
             rows.choice(String(localized: "Super Resolution"), "superResolution", $superResolution)
             rows.choice(String(localized: "Super Sampling"), "superSampling", $superSampling)
+        case .sharpen:
+            rows.choice(String(localized: "Sharpening"), "sharpen", $sharpen)
         case .color:
             if asMenu {
                 Menu("SDR") { sdr }

@@ -26,3 +26,6 @@ docs/sony-baseline.md
 # stream recordings (rp play --record): the user's decrypted game video and audio, never committed
 *.rprec
 /recordings/
+
+# scratch: one-off probes, test stills and their results
+/tmp/

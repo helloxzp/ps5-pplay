@@ -105,10 +105,22 @@ const LOCK_PAUSE: Duration = Duration::from_micros(100);
 const HDR_MIN_NITS: f32 = 0.005;
 const HDR_MAX_NITS: f32 = 1000.0;
 
-/// Strength of the luma unsharp mask: best PSNR, and near the best VMAF NEG, of 0.25...1.5 on
-/// 1080p SDR stills upscaled to 3024x1701 (2026-11-26). Never applied to HDR: it was not
-/// measured there, and on PQ-encoded luma the same step would not mean the same contrast.
-const SHARPEN: f32 = 0.75;
+/// The drawable's format for HDR. PQ values lie in 0...1 and the console sends 10 bits of them, so
+/// a 10-bit target holds them all at half the memory of half floats (4K: 33 MB a drawable, not
+/// 66), for the compositor to read too; drawing costs the same (`shader_cost`). iOS keeps half
+/// floats: its layers' 10-bit PQ support is not known here.
+#[cfg(target_os = "macos")]
+const HDR_TARGET: MTLPixelFormat = MTLPixelFormat::BGR10A2Unorm;
+#[cfg(not(target_os = "macos"))]
+const HDR_TARGET: MTLPixelFormat = MTLPixelFormat::RGBA16Float;
+
+/// Strengths of the luma unsharp mask for `rpSharpen` 1 to 4 (Low to Very High): ConsoleRemote's
+/// four 3x3 kernels, centre 1 + 4k and -k on each side, k = 0.125, 0.2, 0.275 and 0.35, read from
+/// its data segment (2026-12-12). The mask below is the same kernel with strength 4k. The 0.75 used
+/// before, best PSNR and near the best VMAF NEG of 0.25...1.5 on 1080p SDR stills upscaled to
+/// 3024x1701 (2026-11-26), lies between Low and Medium. Never applied to HDR: it was not measured
+/// there, and on PQ-encoded luma the same step would not mean the same contrast.
+const SHARPEN_LEVELS: [f32; 4] = [0.5, 0.8, 1.1, 1.4];
 
 /// Debanding smooths the stepped gradients a low-bitrate encode leaves in skies and dark scenes,
 /// then dithers so the target's own rounding does not draw them again. On when the layer's
@@ -128,8 +140,13 @@ const CHROMA_ENV: &str = "RP_MEDIA_CHROMA";
 /// MetalFX's spatial scaler enlarges an SDR picture instead of the bilinear sampler when the
 /// layer's owner sets the boolean `rpUpscale` on the layer (read per frame, like `rpSharpen`),
 /// or when `RP_MEDIA_UPSCALE=metalfx` forces it (read once per sink). Probed on an M5 at about
-/// 1 ms of GPU time for 1080p to 4K (tools/metalfx-probe, 2026-11-27). HDR keeps the plain
-/// path: the scaler's `hdr` mode is undocumented for PQ-encoded values.
+/// 1 ms of GPU time for 1080p to 4K (tools/metalfx-probe, 2026-11-27). HDR enlarges only the Y
+/// plane, as ConsoleRemote's `HDRSpatialScaler` does (R16Unorm in and out, Perceptual mode, read
+/// from its binary 2026-12-12): PQ values are perceptually even, so the scaler's `hdr` mode, which
+/// wants linear light, is not needed; the half-size colour planes stay bilinear.
+/// Perceptual mode for SDR as well, not the Linear ConsoleRemote uses: on 1080p stills enlarged to
+/// 4K Linear scored 0.4 dB lower PSNR for 0.2 more VMAF NEG, and took the same GPU time to within
+/// 2% on an M4 Max (tmp/cj-eval, tmp/metalfx-probe, 2026-12-12).
 const UPSCALE_ENV: &str = "RP_MEDIA_UPSCALE";
 
 /// One full-screen triangle; the fragment stage samples the Y and CbCr planes and applies the
@@ -181,11 +198,12 @@ static float grain_noise(float2 p) {
 // siting, which is what the console sends), a quarter of a chroma texel left of where a
 // centre-sited texture puts them, hence the shift. `cubic` swaps the bilinear tap for
 // Catmull-Rom through nine of them, clamped to the four texels around the point so the
-// filter's negative lobes cannot ring past them.
-static float2 chroma_at(texture2d<float> chroma, float2 uv, bool cubic) {
+// filter's negative lobes cannot ring past them. A plane `rp_chroma_up` already enlarged to the
+// Y plane's size is centre-sited: no shift.
+static float2 chroma_at(texture2d<float> chroma, float2 uv, bool cubic, bool half_size) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float2 size = float2(chroma.get_width(), chroma.get_height());
-    float2 p = uv * size + float2(0.25, 0.0);
+    float2 p = uv * size + float2(half_size ? 0.25 : 0.0, 0.0);
     if (!cubic) {
         return chroma.sample(s, p / size).rg;
     }
@@ -223,9 +241,10 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
                             constant Filters &filters [[buffer(1)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float raw = luma.sample(s, in.uv).r;
+    bool half_size = chroma.get_width() < luma.get_width();
     if (filters.sharpen + filters.deband + filters.cubic <= 0.0) {
         // Nothing asked for: two taps and the matrix, as cheap as the picture gets.
-        float3 yuv = float3(raw, chroma_at(chroma, in.uv, false)) - u.offset.xyz;
+        float3 yuv = float3(raw, chroma_at(chroma, in.uv, false, half_size)) - u.offset.xyz;
         return float4(saturate(u.y.xyz * yuv.x + u.cb.xyz * yuv.y + u.cr.xyz * yuv.z), 1.0);
     }
     float2 t = 1.0 / float2(luma.get_width(), luma.get_height());
@@ -257,12 +276,19 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
                      + luma.sample(s, in.uv - float2(0.0, t.y)).r;
         y += filters.sharpen * (raw - 0.25 * around);
     }
-    float3 yuv = float3(y, chroma_at(chroma, in.uv, filters.cubic > 0.0)) - u.offset.xyz;
+    float3 yuv = float3(y, chroma_at(chroma, in.uv, filters.cubic > 0.0, half_size)) - u.offset.xyz;
     float3 rgb = u.y.xyz * yuv.x + u.cb.xyz * yuv.y + u.cr.xyz * yuv.z;
     // Dither: the smoothed gradient has steps finer than the target's, and plain rounding
     // would draw the bands again.
     rgb += (grain_noise(pixel) - 0.5) * filters.grain;
     return float4(saturate(rgb), 1.0);
+}
+
+// The CbCr plane enlarged to the Y plane's size through Catmull-Rom, into a target of that size:
+// the filter's nine taps once a Y texel, and `rp_fragment` then samples the result plainly,
+// however large the picture is shown.
+fragment float4 rp_chroma_up(VertexOut in [[stage_in]], texture2d<float> chroma [[texture(1)]]) {
+    return float4(chroma_at(chroma, in.uv, true, true), 0.0, 1.0);
 }
 
 // Draws an RGB texture as is: the last step of the MetalFX path.
@@ -277,11 +303,12 @@ type PresentedBlock = RcBlock<dyn Fn(NonNull<ProtocolObject<dyn MTLDrawable>>)>;
 /// What a MetalFX scaler is built for: source size, output size and pixel format.
 type UpscaleKey = ((usize, usize), (usize, usize), MTLPixelFormat);
 
-/// A MetalFX spatial scaler with the two textures it works between.
+/// A MetalFX spatial scaler with the textures it works between.
 struct Upscaler {
     scaler: Retained<ProtocolObject<dyn MTLFXSpatialScaler>>,
-    /// The picture at stream size, after YUV to RGB.
-    source: Retained<ProtocolObject<dyn MTLTexture>>,
+    /// The picture at stream size, after YUV to RGB. None for the Y plane, which the scaler reads
+    /// as the decoder left it.
+    source: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     /// The picture at the size it is shown.
     scaled: Retained<ProtocolObject<dyn MTLTexture>>,
 }
@@ -321,6 +348,11 @@ pub(super) struct Presenter {
     upscale_forced: bool,
     /// Draws the scaler's output into the drawable; built by `configure` when `upscale` is set.
     copy_pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    /// `rp_chroma_up` for the CbCr plane's format: the cubic chroma filter, once a frame at the Y
+    /// plane's size instead of once a shown pixel.
+    chroma_up: Option<(MTLPixelFormat, Retained<ProtocolObject<dyn MTLRenderPipelineState>>)>,
+    /// Its output, kept from frame to frame while the sizes and format stay.
+    chroma_enlarged: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     /// The scaler for the sizes last drawn, or `None` under its key when MetalFX refused them.
     upscaler: Option<(UpscaleKey, Option<Upscaler>)>,
     /// True when a `CAMetalDisplayLink` hands out the drawables (see [`run_display_link`]).
@@ -646,6 +678,8 @@ impl Presenter {
             upscale_forced: std::env::var(UPSCALE_ENV).as_deref() == Ok("metalfx"),
             copy_pipeline: None,
             upscaler: None,
+            chroma_up: None,
+            chroma_enlarged: None,
             display_link,
             flight,
             on_presented: None,
@@ -668,7 +702,7 @@ impl Presenter {
     /// Points the layer and the pipeline at a (new) stream format.
     pub(super) fn configure(&mut self, format: &VideoFormat, full_range: bool) -> Result<()> {
         let hdr = format.color == ColorSpace::HdrPq2020;
-        let target = if hdr { MTLPixelFormat::RGBA16Float } else { MTLPixelFormat::BGRA8Unorm };
+        let target = if hdr { HDR_TARGET } else { MTLPixelFormat::BGRA8Unorm };
         self.color_code = layer_int(&self.layer, color_key(hdr));
         let choice = ColorChoice::from_code(self.color_code);
         let colorspace = CGColorSpace::with_name(Some(colorspace_name(hdr, choice.gamut)));
@@ -803,26 +837,31 @@ impl Presenter {
         {
             commands.encodeWaitForEvent_value(ProtocolObject::from_ref(&**ready), times.ready);
         }
+        // Cubic chroma: the plane enlarged once, then read plainly (see `rp_chroma_up`).
+        let chroma_up = if extras.1 { self.enlarge_chroma(&commands, &luma_tex, &chroma_tex) } else { None };
+        let extras = (extras.0, extras.1 && chroma_up.is_none());
+        let chroma_tex = chroma_up.unwrap_or(chroma_tex);
         let viewport = letterbox(
             (luma_tex.width() as f64, luma_tex.height() as f64),
             (target.width() as f64, target.height() as f64),
         );
-        // The half-float target is the HDR pipeline (see `configure`).
-        let hdr = format == MTLPixelFormat::RGBA16Float;
+        let hdr = format == HDR_TARGET;
         let enlarged = viewport.width > luma_tex.width() as f64;
         let wanted = self.upscale
-            && !hdr
             && enlarged
             && (self.upscale_forced || layer_flag(&self.layer, ns_string!("rpUpscale")));
-        let scaled = if wanted {
-            let shown = (
-                viewport.width.round() as usize,
-                viewport.height.round() as usize,
-            );
-            let planes = (&*luma_tex, &*chroma_tex);
-            self.upscaled(&commands, &pipeline, format, planes, shown, extras)
-        } else {
-            None
+        let shown = (
+            viewport.width.round() as usize,
+            viewport.height.round() as usize,
+        );
+        // SDR: the whole picture, as RGB. HDR: the Y plane alone (see [`UPSCALE_ENV`]).
+        let (scaled, scaled_luma) = match (wanted, hdr) {
+            (true, false) => {
+                let planes = (&*luma_tex, &*chroma_tex);
+                (self.upscaled(&commands, &pipeline, format, planes, shown, extras), None)
+            }
+            (true, true) => (None, self.upscaled_luma(&commands, &luma_tex, shown)),
+            (false, _) => (None, None),
         };
 
         // SAFETY: index 0 is always a valid colour attachment slot.
@@ -853,7 +892,8 @@ impl Presenter {
                     luma_tex.width() as f64,
                     viewport.width,
                 );
-                self.draw_yuv(&encoder, &luma_tex, &chroma_tex, sharpen, extras);
+                let luma = scaled_luma.as_deref().unwrap_or(&luma_tex);
+                self.draw_yuv(&encoder, luma, &chroma_tex, sharpen, extras);
             }
         }
         encoder.endEncoding();
@@ -919,8 +959,8 @@ impl Presenter {
         sharpen: f32,
         (deband, cubic): (bool, bool),
     ) {
-        // The half-float target is the HDR pipeline (see `configure`), shown on a 10-bit panel.
-        let hdr = self.pipeline.as_ref().map(|(f, _)| *f) == Some(MTLPixelFormat::RGBA16Float);
+        // Shown on a 10-bit panel, and on macOS drawn into a 10-bit target too: the dither's step.
+        let hdr = self.pipeline.as_ref().map(|(f, _)| *f) == Some(HDR_TARGET);
         let tick = self.tick.get();
         self.tick.set(tick.wrapping_add(1));
         let filters = Filters::new(sharpen, deband, cubic, hdr, tick);
@@ -939,25 +979,15 @@ impl Presenter {
         shown: (usize, usize),
         extras: (bool, bool),
     ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
-        let key: UpscaleKey = ((luma.width(), luma.height()), shown, format);
-        if self.upscaler.as_ref().map(|(k, _)| *k) != Some(key) {
-            let built = Upscaler::new(&self.device, key);
-            if self.upscaler.is_none() {
-                let verdict = if built.is_some() { "on" } else { "refused" };
-                eprintln!(
-                    "rp-media: MetalFX upscale {verdict}, {}x{} to {}x{}",
-                    key.0.0, key.0.1, key.1.0, key.1.1
-                );
-            }
-            self.upscaler = Some((key, built));
-        }
+        self.upscaler_for(((luma.width(), luma.height()), shown, format), true)?;
         let (_, Some(upscaler)) = self.upscaler.as_ref()? else {
             return None;
         };
+        let source = upscaler.source.as_ref()?;
 
         // SAFETY: index 0 is always a valid colour attachment slot.
         let attachment = unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) };
-        attachment.setTexture(Some(&upscaler.source));
+        attachment.setTexture(Some(source));
         let encoder = commands.renderCommandEncoderWithDescriptor(&self.pass)?;
         encoder.setRenderPipelineState(pipeline);
         // No sharpening here: the scaler does its own.
@@ -966,11 +996,98 @@ impl Presenter {
 
         // SAFETY: both textures were made for this scaler's sizes, format and usages.
         unsafe {
-            upscaler.scaler.setColorTexture(Some(&upscaler.source));
+            upscaler.scaler.setColorTexture(Some(source));
             upscaler.scaler.setOutputTexture(Some(&upscaler.scaled));
             upscaler.scaler.encodeToCommandBuffer(commands);
         }
         Some(upscaler.scaled.clone())
+    }
+
+    /// The cubic chroma filter's first half: the CbCr plane through `rp_chroma_up` into a texture
+    /// of the Y plane's size. On 1080p shown at 4K it costs half what filtering each shown pixel
+    /// did (see `shader_cost`). `None` when that can't be built; the caller then filters per pixel.
+    fn enlarge_chroma(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        luma: &ProtocolObject<dyn MTLTexture>,
+        chroma: &ProtocolObject<dyn MTLTexture>,
+    ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        let format = chroma.pixelFormat();
+        if self.chroma_up.as_ref().map(|(f, _)| *f) != Some(format) {
+            let descriptor = MTLRenderPipelineDescriptor::new();
+            descriptor.setVertexFunction(self.library.newFunctionWithName(ns_string!("rp_vertex")).as_deref());
+            descriptor.setFragmentFunction(self.library.newFunctionWithName(ns_string!("rp_chroma_up")).as_deref());
+            // SAFETY: index 0 is always a valid colour attachment slot.
+            unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(format);
+            let state = self.device.newRenderPipelineStateWithDescriptor_error(&descriptor).ok()?;
+            self.chroma_up = Some((format, state));
+        }
+        let size = (luma.width(), luma.height());
+        let fits = self
+            .chroma_enlarged
+            .as_ref()
+            .is_some_and(|t| (t.width(), t.height()) == size && t.pixelFormat() == format);
+        if !fits {
+            // SAFETY: a 2D descriptor with a non-zero size and a renderable format.
+            let descriptor = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    format, size.0, size.1, false,
+                )
+            };
+            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+            descriptor.setStorageMode(MTLStorageMode::Private);
+            self.chroma_enlarged = Some(self.device.newTextureWithDescriptor(&descriptor)?);
+        }
+        let (_, pipeline) = self.chroma_up.as_ref()?;
+        let target = self.chroma_enlarged.clone()?;
+        // SAFETY: index 0 is always a valid colour attachment slot.
+        unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(Some(&target));
+        let encoder = commands.renderCommandEncoderWithDescriptor(&self.pass)?;
+        encoder.setRenderPipelineState(pipeline);
+        // SAFETY: texture slot 1 is the one `rp_chroma_up` reads; it takes nothing else.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(chroma), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+        Some(target)
+    }
+
+    /// The HDR path: has the scaler enlarge the Y plane, PQ values as they are, to `shown`, and
+    /// returns it for `rp_fragment` to read in place of the plane. `None` when MetalFX refuses.
+    fn upscaled_luma(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        luma: &ProtocolObject<dyn MTLTexture>,
+        shown: (usize, usize),
+    ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        let key = ((luma.width(), luma.height()), shown, luma.pixelFormat());
+        let upscaler = self.upscaler_for(key, false)?;
+        // SAFETY: the plane has this scaler's input size and format; the output was made for it.
+        unsafe {
+            upscaler.scaler.setColorTexture(Some(luma));
+            upscaler.scaler.setOutputTexture(Some(&upscaler.scaled));
+            upscaler.scaler.encodeToCommandBuffer(commands);
+        }
+        Some(upscaler.scaled.clone())
+    }
+
+    /// The scaler for `key`, built when the one kept is for other sizes or formats; `None` when
+    /// MetalFX refuses them. `source`: with a texture to draw the RGB picture into.
+    fn upscaler_for(&mut self, key: UpscaleKey, source: bool) -> Option<&Upscaler> {
+        if self.upscaler.as_ref().map(|(k, _)| *k) != Some(key) {
+            let built = Upscaler::new(&self.device, key, source);
+            // Once per format: a window being resized builds one a frame.
+            if self.upscaler.as_ref().map(|(k, _)| k.2) != Some(key.2) {
+                let verdict = if built.is_some() { "on" } else { "refused" };
+                eprintln!(
+                    "rp-media: MetalFX upscale {verdict}, {}x{} to {}x{}, {:?}",
+                    key.0.0, key.0.1, key.1.0, key.1.1, key.2
+                );
+            }
+            self.upscaler = Some((key, built));
+        }
+        self.upscaler.as_ref()?.1.as_ref()
     }
 
     fn plane_texture(
@@ -1369,9 +1486,12 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
 }
 
 impl Upscaler {
+    /// `with_source`: a texture at stream size for the RGB picture; without, the caller hands the
+    /// scaler a texture of its own (the Y plane).
     fn new(
         device: &ProtocolObject<dyn MTLDevice>,
         (source, shown, format): UpscaleKey,
+        with_source: bool,
     ) -> Option<Self> {
         // SAFETY: plain property setters on a new descriptor, then a constructor that answers
         // nil for sizes or formats it does not support.
@@ -1383,7 +1503,7 @@ impl Upscaler {
             descriptor.setOutputHeight(shown.1);
             descriptor.setColorTextureFormat(format);
             descriptor.setOutputTextureFormat(format);
-            // The picture is gamma-encoded BT.709, as the decoder produced it.
+            // Gamma-encoded BT.709, or PQ for the HDR Y plane: both perceptually even.
             descriptor.setColorProcessingMode(MTLFXSpatialScalerColorProcessingMode::Perceptual);
             descriptor.newSpatialScalerWithDevice(device)?
         };
@@ -1402,7 +1522,7 @@ impl Upscaler {
         let (source_usage, scaled_usage) =
             unsafe { (scaler.colorTextureUsage(), scaler.outputTextureUsage()) };
         Some(Self {
-            source: texture(source, source_usage)?,
+            source: if with_source { Some(texture(source, source_usage)?) } else { None },
             scaled: texture(shown, scaled_usage)?,
             scaler,
         })
@@ -1540,9 +1660,10 @@ fn draw_planes(
     }
 }
 
-/// The layer's owner asks for the sharpen filter by setting the boolean `rpSharpen` on the layer.
-fn sharpen_asked(layer: &CAMetalLayer) -> bool {
-    layer_flag(layer, ns_string!("rpSharpen"))
+/// The layer's owner asks for the sharpen filter by setting `rpSharpen` on the layer: 0 off, 1 to
+/// 4 for Low to Very High ([`SHARPEN_LEVELS`]). A boolean `true`, as older apps set it, is Low.
+fn sharpen_asked(layer: &CAMetalLayer) -> i64 {
+    layer_int(layer, ns_string!("rpSharpen"))
 }
 
 /// The layer's owner asks for generated frames by setting the boolean `rpFrameGen` on the
@@ -1620,13 +1741,12 @@ fn colorspace_name(hdr: bool, gamut: Gamut) -> &'static CFString {
 }
 
 /// Sharpening is for an SDR picture that is being enlarged; at 1:1 or smaller it only adds
-/// halos, and HDR is left alone (see [`SHARPEN`]).
-fn sharpen_amount(asked: bool, hdr: bool, source_width: f64, shown_width: f64) -> f32 {
-    if asked && !hdr && shown_width > source_width {
-        SHARPEN
-    } else {
-        0.0
+/// halos, and HDR is left alone (see [`SHARPEN_LEVELS`]). Levels past the last are the last.
+fn sharpen_amount(level: i64, hdr: bool, source_width: f64, shown_width: f64) -> f32 {
+    if level <= 0 || hdr || shown_width <= source_width {
+        return 0.0;
     }
+    SHARPEN_LEVELS[(level as usize).min(SHARPEN_LEVELS.len()) - 1]
 }
 
 /// Largest viewport with the video's aspect ratio that fits the drawable, centred.
@@ -1793,19 +1913,42 @@ mod tests {
     }
 
     #[test]
+    fn metalfx_takes_the_hdr_luma_plane_and_the_sdr_picture() {
+        let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+        // SAFETY: a class method that takes a valid device.
+        if !unsafe { MTLFXSpatialScalerDescriptor::supportsDevice(&device) } {
+            return;
+        }
+        let sizes = ((1920, 1080), (3840, 2160));
+        let luma = Upscaler::new(&device, (sizes.0, sizes.1, MTLPixelFormat::R16Unorm), false)
+            .expect("a scaler for a P010 Y plane");
+        assert!(luma.source.is_none(), "reads the plane itself");
+        assert_eq!(luma.scaled.pixelFormat(), MTLPixelFormat::R16Unorm);
+        let rgb = Upscaler::new(&device, (sizes.0, sizes.1, MTLPixelFormat::BGRA8Unorm), true)
+            .expect("a scaler for SDR");
+        assert!(rgb.source.is_some());
+    }
+
+    #[test]
     fn sharpens_only_an_enlarged_picture_when_the_layer_asks() {
         let layer = CAMetalLayer::new();
-        assert!(!sharpen_asked(&layer), "unset");
-        for on in [true, false] {
-            let value = NSNumber::new_bool(on);
-            // SAFETY: CALayer accepts a value for any key.
-            let () = unsafe { msg_send![&*layer, setValue: &*value, forKey: ns_string!("rpSharpen")] };
-            assert_eq!(sharpen_asked(&layer), on);
+        assert_eq!(sharpen_asked(&layer), 0, "unset");
+        // SAFETY: CALayer accepts a value for any key.
+        let set = |value: &NSNumber| {
+            let () = unsafe { msg_send![&*layer, setValue: value, forKey: ns_string!("rpSharpen")] };
+        };
+        set(&NSNumber::new_bool(true));
+        assert_eq!(sharpen_asked(&layer), 1, "an older app's switch is Low");
+        set(&NSNumber::new_isize(3));
+        assert_eq!(sharpen_asked(&layer), 3);
+        // ConsoleRemote's k times four, level by level.
+        for (level, k) in [(1, 0.125), (2, 0.2), (3, 0.275), (4, 0.35)] {
+            assert!((sharpen_amount(level, false, 1920.0, 3024.0) - 4.0 * k).abs() < 1e-6, "level {level}");
         }
-        assert_eq!(sharpen_amount(true, false, 1920.0, 3024.0), SHARPEN);
-        assert_eq!(sharpen_amount(true, false, 1920.0, 1920.0), 0.0);
-        assert_eq!(sharpen_amount(false, false, 1920.0, 3024.0), 0.0);
-        assert_eq!(sharpen_amount(true, true, 1920.0, 3024.0), 0.0, "HDR");
+        assert_eq!(sharpen_amount(9, false, 1920.0, 3024.0), 1.4, "past the last");
+        assert_eq!(sharpen_amount(2, false, 1920.0, 1920.0), 0.0);
+        assert_eq!(sharpen_amount(0, false, 1920.0, 3024.0), 0.0);
+        assert_eq!(sharpen_amount(2, true, 1920.0, 3024.0), 0.0, "HDR");
     }
 
     #[test]
@@ -1967,6 +2110,8 @@ mod tests {
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+        /// What it draws into.
+        format: MTLPixelFormat,
     }
 
     const FILTERS_OFF: Filters = Filters {
@@ -1984,6 +2129,11 @@ mod tests {
     impl Rig {
         /// `fragment` is an entry point of `source`, which also holds `rp_vertex`.
         fn new(source: &str, fragment: &str) -> Self {
+            Self::with_format(source, fragment, MTLPixelFormat::BGRA8Unorm)
+        }
+
+        /// As `new`, drawing into `format`.
+        fn with_format(source: &str, fragment: &str, format: MTLPixelFormat) -> Self {
             let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
             let queue = device.newCommandQueue().expect("a command queue");
             let library = device
@@ -1995,7 +2145,7 @@ mod tests {
             descriptor.setFragmentFunction(function(fragment).as_deref());
             // SAFETY: index 0 is always a valid colour attachment slot.
             unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }
-                .setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+                .setPixelFormat(format);
             let pipeline = device
                 .newRenderPipelineStateWithDescriptor_error(&descriptor)
                 .expect("a render pipeline");
@@ -2003,6 +2153,7 @@ mod tests {
                 device,
                 queue,
                 pipeline,
+                format,
             }
         }
 
@@ -2056,7 +2207,32 @@ mod tests {
             size: (usize, usize),
             filters: &Filters,
         ) -> (Vec<u8>, f64) {
-            let target = self.texture(MTLPixelFormat::BGRA8Unorm, size);
+            let (target, time) = self.render(luma, chroma, size, filters);
+            if self.format != MTLPixelFormat::BGRA8Unorm {
+                return (Vec::new(), time); // timed only
+            }
+            let mut out = vec![0u8; size.0 * size.1 * 4];
+            // SAFETY: `out` holds `size.1` rows of `size.0 * 4` bytes, the region's size.
+            unsafe {
+                target.getBytes_bytesPerRow_fromRegion_mipmapLevel(
+                    NonNull::from(&mut out[0]).cast(),
+                    size.0 * 4,
+                    region(size),
+                    0,
+                );
+            }
+            (out, time)
+        }
+
+        /// Draws into a new texture of `size` in the rig's format; that texture and the GPU time.
+        fn render(
+            &self,
+            luma: &ProtocolObject<dyn MTLTexture>,
+            chroma: &ProtocolObject<dyn MTLTexture>,
+            size: (usize, usize),
+            filters: &Filters,
+        ) -> (Retained<ProtocolObject<dyn MTLTexture>>, f64) {
+            let target = self.texture(self.format, size);
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             // SAFETY: index 0 is always a valid colour attachment slot.
             let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
@@ -2073,17 +2249,7 @@ mod tests {
             encoder.endEncoding();
             commands.commit();
             commands.waitUntilCompleted();
-            let mut out = vec![0u8; size.0 * size.1 * 4];
-            // SAFETY: `out` holds `size.1` rows of `size.0 * 4` bytes, the region's size.
-            unsafe {
-                target.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-                    NonNull::from(&mut out[0]).cast(),
-                    size.0 * 4,
-                    region(size),
-                    0,
-                );
-            }
-            (out, commands.GPUEndTime() - commands.GPUStartTime())
+            (target, commands.GPUEndTime() - commands.GPUStartTime())
         }
     }
 
@@ -2175,6 +2341,31 @@ mod tests {
                         (got - want).abs() <= 1.5,
                         "pixel {px},{py} channel {c}: {got} for {want}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chroma_enlarged_once_draws_the_ramp_as_the_per_pixel_filter_does() {
+        // The same ramp as above through `rp_chroma_up` into an RG8 plane of the Y plane's size,
+        // then the plain path: one more rounding to 8 bits, nothing else.
+        let up = Rig::with_format(SHADER, "rp_chroma_up", MTLPixelFormat::RG8Unorm);
+        let rig = Rig::new(SHADER, "rp_fragment");
+        let (source, shown) = ((64, 64), (192, 192));
+        let luma = rig.plane(MTLPixelFormat::R8Unorm, source, |_, _| [128]);
+        let chroma = rig.plane(MTLPixelFormat::RG8Unorm, (32, 32), |x, y| {
+            [(60 + 3 * x) as u8, (200 - 3 * y) as u8]
+        });
+        let (enlarged, _) = up.render(&luma, &chroma, source, &FILTERS_OFF);
+        let (once, _) = rig.draw(&luma, &enlarged, shown, &FILTERS_OFF);
+        let (each, _) = rig.draw(&luma, &chroma, shown, &CUBIC);
+        for py in 18..174 {
+            for px in 18..174 {
+                for c in 0..3 {
+                    let i = (py * shown.0 + px) * 4 + c;
+                    let (a, b) = (f32::from(once[i]), f32::from(each[i]));
+                    assert!((a - b).abs() <= 2.0, "pixel {px},{py} channel {c}: {a} against {b}");
                 }
             }
         }
@@ -2360,6 +2551,11 @@ fragment float4 rp_plain(VertexOut in [[stage_in]],
             ("default", Rig::new(SHADER, "rp_fragment"), FILTERS_OFF),
             ("cubic chroma", Rig::new(SHADER, "rp_fragment"), CUBIC),
             (
+                "sharpen medium",
+                Rig::new(SHADER, "rp_fragment"),
+                Filters::new(SHARPEN_LEVELS[1], false, false, false, 0),
+            ),
+            (
                 "deband",
                 Rig::new(SHADER, "rp_fragment"),
                 Filters::new(0.0, true, false, false, 0),
@@ -2387,6 +2583,48 @@ fragment float4 rp_plain(VertexOut in [[stage_in]],
                     shown.0, shown.1, times[60], times[114]
                 );
             }
+            // The cubic chroma filter as the presenter runs it: the plane enlarged once to the Y
+            // plane's size, then the plain path. And the plain path into each HDR target format.
+            let up = Rig::with_format(SHADER, "rp_chroma_up", MTLPixelFormat::RG8Unorm);
+            let plain = Rig::new(SHADER, "rp_fragment");
+            let f16 = Rig::with_format(SHADER, "rp_fragment", MTLPixelFormat::RGBA16Float);
+            let ten = Rig::with_format(SHADER, "rp_fragment", MTLPixelFormat::BGR10A2Unorm);
+            let luma = plain.plane(MTLPixelFormat::R8Unorm, (1920, 1080), |x, y| [((x * 7 + y * 13) % 200 + 20) as u8]);
+            let chroma = plain.plane(MTLPixelFormat::RG8Unorm, (960, 540), |x, y| {
+                [((x * 7 + y * 13) % 200 + 20) as u8, ((y * 7 + x * 13) % 200 + 20) as u8]
+            });
+            // Each pair alternated frame by frame, so the GPU's clock treats both alike.
+            let pair = |a: (&str, &dyn Fn() -> f64), b: (&str, &dyn Fn() -> f64)| {
+                let (mut ta, mut tb) = (Vec::new(), Vec::new());
+                for i in 0..260 {
+                    let (x, y) = if i % 2 == 0 {
+                        (a.1(), b.1())
+                    } else {
+                        let y = b.1();
+                        (a.1(), y)
+                    };
+                    if i >= 20 {
+                        ta.push(x * 1e3);
+                        tb.push(y * 1e3);
+                    }
+                }
+                for (name, mut t) in [(a.0, ta), (b.0, tb)] {
+                    t.sort_by(f64::total_cmp);
+                    let (m, p) = (t[t.len() / 2], t[t.len() * 95 / 100]);
+                    println!("{}x{} {name}: median {m:.2} ms, p95 {p:.2} ms", shown.0, shown.1);
+                }
+            };
+            pair(
+                ("cubic chroma each pixel", &|| plain.render(&luma, &chroma, shown, &CUBIC).1),
+                ("cubic chroma enlarged once", &|| {
+                    let (enlarged, a) = up.render(&luma, &chroma, (1920, 1080), &FILTERS_OFF);
+                    a + plain.render(&luma, &enlarged, shown, &FILTERS_OFF).1
+                }),
+            );
+            pair(
+                ("HDR target RGBA16Float", &|| f16.render(&luma, &chroma, shown, &FILTERS_OFF).1),
+                ("HDR target BGR10A2Unorm", &|| ten.render(&luma, &chroma, shown, &FILTERS_OFF).1),
+            );
         }
     }
 }

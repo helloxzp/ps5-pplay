@@ -18,14 +18,12 @@ struct QuickMenu: View {
     let quality: StreamQuality
     /// Whether this stream asked for HDR; nil when the console or this screen can't show it.
     let hdr: Bool?
-    /// The sharper-picture setting; nil away from the built-in display and on HDR, where it does
-    /// nothing.
-    let sharpen: Bool?
+    /// Sharpening does something here: on the built-in display, not on HDR.
+    let sharpens: Bool
     let turningOff: Bool
     /// Why the console didn't turn off, shown in place of the connection line.
     let notice: String?
     let setQuality: @MainActor (StreamQuality) -> Void
-    let toggleSharpen: () -> Void
     /// A short press of a console button (rp-proto BUTTON_* bit) for a player without a pad.
     let press: (UInt32) -> Void
     let toggleMic: () -> Void
@@ -97,7 +95,7 @@ struct QuickMenu: View {
     /// and Settings › Picture, from the settings as it opens.
     private var pictureMenu: [PopMenu.Section] {
         typealias Item = PopMenu.Item
-        let quality = quality, setQuality = setQuality, sharpen = sharpen, toggleSharpen = toggleSharpen
+        let quality = quality, setQuality = setQuality, sharpens = sharpens
         // The stream follows the HDR setting wherever it changes; no switch where HDR can't show.
         let hidesHDRSwitch = hdr == nil
         return [
@@ -121,8 +119,10 @@ struct QuickMenu: View {
                     ])]
                 },
                 .submenu(String(localized: "Enhancement"), symbol: "wand.and.stars") {
-                    // Sharper Picture only where it does something: the built-in display, SDR.
-                    let sharper = sharpen.map { [Item(title: String(localized: "Sharper Picture"), checked: $0, run: toggleSharpen)] } ?? []
+                    // Sharpening only where it does something: the built-in display, SDR.
+                    let sharper: [Item] = sharpens ? [.submenu(String(localized: "Sharpening")) {
+                        PopMenu.choices(SettingKey.sharpen, SharpenLevel.off)
+                    }] : []
                     return [PopMenu.Section(items: sharper + [
                         .submenu(String(localized: "Picture Filters")) {
                             [PopMenu.Section(items: [
@@ -234,9 +234,8 @@ struct QuickMenu: View {
                             }
                             Menu(String(localized: "Enhancement")) {
                                 // Only where it does something: the built-in display, SDR.
-                                if let sharpen {
-                                    Toggle(String(localized: "Sharper Picture"),
-                                           isOn: Binding(get: { sharpen }, set: { _ in toggleSharpen() }))
+                                if sharpens {
+                                    PictureOptionPickers(group: .sharpen, asMenu: true)
                                 }
                                 PictureOptionPickers(group: .enhance, asMenu: true)
                             }

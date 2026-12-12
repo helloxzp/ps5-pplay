@@ -4587,12 +4587,22 @@
         }
       }
     },
-    "Sharper Picture": {
+    "Sharpening": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更清晰的画面"
+            "value": "锐化"
+          }
+        }
+      }
+    },
+    "Very High": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "很高"
           }
         }
       }

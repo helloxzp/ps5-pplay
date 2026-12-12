@@ -13,7 +13,7 @@ struct StreamView: View {
     @AppStorage(SettingKey.frameRate) private var frameRate = 60
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
-    @AppStorage(SettingKey.sharpen) private var sharpen = false
+    @AppStorage(SettingKey.sharpen) private var sharpen = SharpenLevel.off
     @AppStorage(SettingKey.generatedFrames) private var generatedFrames = false
     @AppStorage(SettingKey.pictureFit) private var pictureFit = PictureFit.fit
     @AppStorage(SettingKey.microphone) private var microphone = false
@@ -300,11 +300,10 @@ struct StreamView: View {
                           soundMuted: soundMuted, quality: runningQuality,
                           hdr: console.model == .ps5 && screenShowsHDR ? askedHDR : nil,
                           // The presenter never sharpens HDR, so the switch would claim nothing.
-                          sharpen: window?.onBuiltInDisplay == true && !streamIsHDR ? sharpen : nil,
+                          sharpens: window?.onBuiltInDisplay == true && !streamIsHDR,
                           turningOff: session.isTurningOff,
                           notice: session.turnOffError,
                           setQuality: { quickMenuOpen = false; switchPicture(to: $0) },
-                          toggleSharpen: { sharpen.toggle() },
                           press: { controllers.tap($0) },
                           toggleMic: toggleMic, toggleSound: { soundMuted.toggle() },
                           resume: toggleQuickMenu, end: { dismiss() }, endAndRest: endAndRest)

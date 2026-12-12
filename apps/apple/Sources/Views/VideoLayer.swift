@@ -35,8 +35,8 @@ func engineAddress(of object: AnyObject) -> UInt64 {
 /// has a real size before the first frame arrives.
 struct VideoLayerView: PlatformViewWrapper {
     let video: VideoLayer
-    /// The "Sharper picture" setting. Applied only while the window is on a built-in display.
-    var sharpen = false
+    /// The Sharpening setting. Applied only while the window is on a built-in display.
+    var sharpen = SharpenLevel.off
     /// The "Smoother motion" setting.
     var generatedFrames = false
     /// The "Picture fit" setting. Picture in Picture asks for `.fit`.
@@ -59,7 +59,7 @@ struct VideoLayerView: PlatformViewWrapper {
         /// before it can take it into the small window.
         let pip: CALayer
         #endif
-        var sharpen = false { didSet { applySharpen() } }
+        var sharpen = SharpenLevel.off { didSet { applySharpen() } }
         var upscale = false { didSet { metal.setValue(upscale, forKey: "rpUpscale") } }
         var generatedFrames = false { didSet { applyGeneratedFrames() } }
         var deband = false { didSet { metal.setValue(deband, forKey: "rpDeband") } }
@@ -133,7 +133,7 @@ struct VideoLayerView: PlatformViewWrapper {
         /// The engine reads these keys from the layer on every frame (rp-media `present.rs` and
         /// `framegen.rs`): `rpSharpen` here, `rpUpscale`, `rpFrameGen`, `rpDeband` and `rpChroma` above.
         @objc private func applySharpen() {
-            metal.setValue(sharpen && window?.onBuiltInDisplay == true, forKey: "rpSharpen")
+            metal.setValue(window?.onBuiltInDisplay == true ? sharpen.rawValue : 0, forKey: "rpSharpen")
         }
 
         #if os(macOS)
