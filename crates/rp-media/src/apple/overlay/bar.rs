@@ -1,0 +1,294 @@
+//! The stream bar (`HUD` in StreamView.swift) as macOS 15 draws it, before Liquid Glass: one
+//! dark capsule across the top (`barBackdrop`), the connection and battery in material pills on
+//! it, and round buttons in a faint white (`glassCircle`). Sizes are the SwiftUI view's points.
+
+use egui::epaint::RectShape;
+use egui::epaint::text::{TextWrapping, VariationCoords};
+use egui::text::LayoutJob;
+use egui::{
+    Area, Color32, Context, CornerRadius, FontFamily, FontId, Galley, Id, LayerId, Order, Painter, Pos2, Rect,
+    Sense, Stroke, StrokeKind, TextFormat, Vec2, pos2, vec2,
+};
+use std::sync::Arc;
+
+use super::paint::BACKDROP;
+use super::ui::{Bar, Icons, SECONDARY, SEMIBOLD};
+
+/// The capsule's top: the bar's 14 from the top, less the plate's 8 above it.
+const PLATE_TOP: f32 = 6.0;
+/// The plate's margin around the row.
+const PAD: f32 = 6.0;
+/// The pills' height, the row's.
+const ROW: f32 = 40.0;
+const GAP: f32 = 10.0;
+const CIRCLE: f32 = 32.0;
+/// The status text's one width (`barStatusWidth`), so the bar doesn't move as it changes.
+const STATUS_WIDTH: f32 = 200.0;
+const STATUS_PAD: f32 = 16.0;
+const BATTERY_PAD: f32 = 14.0;
+/// Between a label's icon and its title.
+const LABEL_SPACING: f32 = 6.0;
+/// `.body` on the Mac.
+const BODY: f32 = 13.0;
+/// `.black.opacity(0.72)`.
+const PLATE: Color32 = Color32::from_black_alpha(184);
+/// `.regularMaterial` in the dark, over its blurred backdrop.
+// ponytail: matched by eye; to be set against a screenshot of the SwiftUI bar.
+const MATERIAL: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 110);
+/// `.white.opacity(0.14)`, and 0.3 pressed.
+const CIRCLE_FILL: f32 = 0.14;
+const CIRCLE_PRESSED: f32 = 0.30;
+/// `.red` in the dark.
+const RED: Color32 = Color32::from_rgb(255, 69, 58);
+/// A press this long opens the button's menu (`LongPressGesture(minimumDuration: 0.4)`).
+const HOLD: f64 = 0.4;
+/// The pointer rests this long before a tooltip.
+const TOOLTIP_DELAY: f64 = 1.0;
+
+/// One thing in the row, and its width.
+enum Item<'a> {
+    Status,
+    Battery(&'a super::ui::Battery),
+    Button(&'a super::ui::Button),
+}
+
+/// Draws `bar` sliding in from the top of a view `size` points large; buttons pressed go into
+/// `actions`.
+pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions: &mut Vec<(String, Rect)>) {
+    // `.move(edge: .top).combined(with: .opacity)` over `.smooth(duration: 0.3)`.
+    let t = ctx.animate_bool_with_time_and_easing(Id::unique("bar.shown"), bar.shown, 0.3, egui::emath::easing::cubic_out);
+    if t <= 0.0 {
+        return;
+    }
+    let painter = ctx.layer_painter(LayerId::background());
+    let font = FontId::new(BODY, FontFamily::Proportional);
+    let icon = |name: &str| icons.get(name).copied();
+    let battery = bar.battery.as_ref().map(|b| {
+        let title = line(&painter, &b.text, &font, Color32::WHITE, f32::INFINITY);
+        (b, title)
+    });
+    let mut items: Vec<(Item, f32)> = vec![(Item::Status, STATUS_WIDTH + STATUS_PAD * 2.0)];
+    if let Some((b, title)) = &battery {
+        let w = icon(&b.icon).map_or(0.0, |(_, s)| s.x + LABEL_SPACING);
+        items.push((Item::Battery(b), BATTERY_PAD * 2.0 + w + title.size().x));
+    }
+    items.extend(bar.buttons.iter().map(|b| (Item::Button(b), CIRCLE)));
+    let row_width = items.iter().map(|(_, w)| w).sum::<f32>() + GAP * (items.len() - 1) as f32;
+    let drop = -(PLATE_TOP + ROW + PAD * 2.0) * (1.0 - t);
+    let plate = Rect::from_min_size(
+        pos2((size.x - row_width) / 2.0 - PAD, PLATE_TOP + drop),
+        vec2(row_width + PAD * 2.0, ROW + PAD * 2.0),
+    );
+    let fade = |c: Color32| c.gamma_multiply(t);
+
+    Area::new(Id::unique("bar")).fixed_pos(plate.min).order(Order::Foreground).show(ctx, |ui| {
+        // Where egui put it: on whole pixels.
+        let plate = Rect::from_min_size(ui.max_rect().min, plate.size());
+        ui.allocate_exact_size(plate.size(), Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(plate, radius(plate), fade(PLATE));
+        let mut x = plate.left() + PAD;
+        let top = plate.top() + PAD;
+        for (item, width) in &items {
+            let rect = Rect::from_min_size(pos2(x, top), vec2(*width, ROW));
+            x += width + GAP;
+            match item {
+                Item::Status => {
+                    glass(painter, rect, t);
+                    let s = &bar.status;
+                    let inner = rect.shrink2(vec2(STATUS_PAD, 0.0));
+                    let detail = s.detail.as_ref().map(|d| line(painter, d, &font, SECONDARY, f32::INFINITY));
+                    let glyph = icon(&s.icon);
+                    let taken = glyph.map_or(0.0, |(_, g)| g.x + LABEL_SPACING) + detail.as_ref().map_or(0.0, |d| d.size().x + GAP);
+                    let title = line(painter, &s.text, &font, Color32::WHITE, (STATUS_WIDTH - taken).max(0.0));
+                    let mut at = inner.left();
+                    if let Some((tex, g)) = glyph {
+                        draw_icon(painter, tex, g, pos2(at + g.x / 2.0, inner.center().y), fade(Color32::WHITE));
+                        at += g.x + LABEL_SPACING;
+                    }
+                    let text_top = inner.center().y - title.size().y / 2.0;
+                    let title_width = title.size().x;
+                    painter.galley(pos2(at, text_top), title, fade(Color32::WHITE));
+                    if let Some(d) = detail {
+                        painter.galley(pos2(at + title_width + GAP, text_top), d, fade(SECONDARY));
+                    }
+                    let response = ui.interact(rect, Id::unique("bar.status"), Sense::click());
+                    if response.clicked() {
+                        actions.push(("details".into(), rect));
+                    }
+                    tooltip(ctx, &response, &s.help, size);
+                }
+                Item::Battery(b) => {
+                    glass(painter, rect, t);
+                    let Some((_, title)) = battery.as_ref() else { continue };
+                    let mut at = rect.left() + BATTERY_PAD;
+                    if let Some((tex, g)) = icon(&b.icon) {
+                        let tint = if b.low { RED } else { Color32::WHITE };
+                        draw_icon(painter, tex, g, pos2(at + g.x / 2.0, rect.center().y), fade(tint));
+                        at += g.x + LABEL_SPACING;
+                    }
+                    painter.galley(pos2(at, rect.center().y - title.size().y / 2.0), title.clone(), fade(Color32::WHITE));
+                    let response = ui.interact(rect, Id::unique("bar.battery"), Sense::hover());
+                    tooltip(ctx, &response, &b.help, size);
+                }
+                Item::Button(b) => {
+                    let circle = Rect::from_center_size(rect.center(), Vec2::splat(CIRCLE));
+                    let response = ui.interact(circle, Id::unique(("bar.button", &b.id)), Sense::click());
+                    let pressed = !b.menu && !b.disabled && response.is_pointer_button_down_on();
+                    // `PressableStyle`: brighter and 0.92 the size while pressed.
+                    let p = ctx.animate_bool_with_time(response.id.with("pressed"), pressed, 0.12);
+                    let fill = CIRCLE_FILL + (CIRCLE_PRESSED - CIRCLE_FILL) * p;
+                    let scale = 1.0 - 0.08 * p;
+                    let enabled = if b.disabled { 0.5 } else { 1.0 };
+                    painter.circle_filled(circle.center(), CIRCLE / 2.0 * scale, Color32::from_white_alpha((fill * 255.0) as u8).gamma_multiply(t * enabled));
+                    if let Some((tex, g)) = icon(&b.icon) {
+                        let tint = if b.dim { SECONDARY } else { Color32::WHITE };
+                        draw_icon(painter, tex, g * scale, circle.center(), tint.gamma_multiply(t * enabled));
+                    }
+                    if !b.disabled {
+                        press(ctx, &response, b, circle, actions);
+                    }
+                    tooltip(ctx, &response, &b.help, size);
+                }
+            }
+        }
+    });
+}
+
+/// A click sends the button's id; with `hold`, a press held `HOLD` sends `"<id>.hold"` instead.
+fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, frame: Rect, actions: &mut Vec<(String, Rect)>) {
+    let held = response.id.with("held");
+    let fired = ctx.data(|d| d.get_temp::<bool>(held)).unwrap_or(false);
+    if response.is_pointer_button_down_on() {
+        let (now, start) = ctx.input(|i| (i.time, i.pointer.press_start_time()));
+        if button.hold && !fired && start.is_some_and(|s| now - s >= HOLD) {
+            actions.push((format!("{}.hold", button.id), frame));
+            ctx.data_mut(|d| d.insert_temp(held, true));
+        }
+        // To see the hold through while the picture stands still.
+        ctx.request_repaint();
+    } else {
+        if response.clicked() && !fired {
+            actions.push((button.id.clone(), frame));
+        }
+        if fired {
+            ctx.data_mut(|d| d.insert_temp(held, false));
+        }
+    }
+}
+
+/// The system's tooltip, after the pointer rests on `response` for a second: below the pointer,
+/// kept inside the view.
+fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
+    let since = response.id.with("hover");
+    if !response.hovered() || text.is_empty() || ctx.input(|i| i.pointer.any_down()) {
+        ctx.data_mut(|d| d.remove_temp::<f64>(since));
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    let start = ctx.data_mut(|d| *d.get_temp_mut_or(since, now));
+    if now - start < TOOLTIP_DELAY {
+        ctx.request_repaint();
+        return;
+    }
+    let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("bar.tooltip")));
+    let galley = painter.layout(text.to_owned(), FontId::proportional(11.0), Color32::from_white_alpha(230), 300.0);
+    let pad = vec2(7.0, 4.0);
+    let mut rect = Rect::from_min_size(at + vec2(0.0, 22.0), galley.size() + pad * 2.0);
+    rect = rect.translate(vec2((size.x - 4.0 - rect.right()).min(0.0), (size.y - 4.0 - rect.bottom()).min(0.0)));
+    painter.rect(rect, 5.0, Color32::from_rgb(40, 40, 40), Stroke::new(0.5, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    painter.galley(rect.min + pad, galley, Color32::WHITE);
+}
+
+/// A material pill: the blurred picture behind it, darkened as the plate darkens it, then the
+/// material's tint.
+fn glass(painter: &Painter, rect: Rect, alpha: f32) {
+    let r = radius(rect);
+    painter.add(RectShape::filled(rect, r, Color32::WHITE.gamma_multiply(alpha)).with_texture(BACKDROP, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
+    painter.rect_filled(rect, r, PLATE.gamma_multiply(alpha));
+    painter.rect_filled(rect, r, MATERIAL.gamma_multiply(alpha));
+}
+
+fn radius(rect: Rect) -> CornerRadius {
+    CornerRadius::same((rect.height() / 2.0).round() as u8)
+}
+
+fn draw_icon(painter: &Painter, texture: egui::TextureId, size: Vec2, center: Pos2, tint: Color32) {
+    painter.image(texture, Rect::from_center_size(center, size), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
+}
+
+/// `s` in semibold on one line, cut with an ellipsis past `width`.
+fn line(painter: &Painter, s: &str, font: &FontId, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.append(s, 0.0, TextFormat { font_id: font.clone(), color, coords: VariationCoords::new([("wght", SEMIBOLD)]), ..Default::default() });
+    job.wrap = TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    painter.layout_job(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ui::{Battery, Button, State, Status, draw as draw_state};
+    use super::*;
+
+    fn bar(shown: bool) -> Bar {
+        let button = |id: &str| Button { id: id.into(), icon: String::new(), dim: false, disabled: false, hold: id == "sound", menu: false, help: String::new() };
+        Bar {
+            shown,
+            status: Status { icon: String::new(), text: "极佳".into(), detail: Some("12 ms · 60 fps".into()), help: String::new() },
+            battery: Some(Battery { icon: String::new(), text: "85%".into(), low: false, help: String::new() }),
+            buttons: ["mic", "sound", "ps", "menu", "pin", "end"].map(button).to_vec(),
+        }
+    }
+
+    /// One pass at `time` with `events`; the actions and the area under (500, 30).
+    fn pass(ctx: &Context, state: &State, time: f64, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        let size = vec2(1000.0, 600.0);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), events, ..Default::default() };
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| actions = draw_state(ui, size, state, &Icons::new()));
+        out.textures_delta.clear();
+        actions
+    }
+
+    fn click(at: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn the_bar_sits_centred_at_the_top_and_its_buttons_answer() {
+        let ctx = egui::Context::default();
+        let state = State { monitor: None, bar: Some(bar(true)) };
+        // Fully in once its slide has run.
+        pass(&ctx, &state, 0.0, vec![]);
+        pass(&ctx, &state, 1.0, vec![]);
+        let plate = ctx.memory(|m| m.area_rect(Id::unique("bar"))).expect("the bar's area");
+        // egui puts an area on whole pixels (one a point here).
+        assert!((plate.center().x - 500.0).abs() <= 1.0 && (plate.top() - PLATE_TOP).abs() < 0.01, "{plate:?}");
+        assert!((plate.height() - 52.0).abs() < 0.01 && (plate.center().y - 32.0).abs() < 0.01, "{plate:?}");
+        // The pointer over the plate is the overlay's.
+        pass(&ctx, &state, 1.1, vec![egui::Event::PointerMoved(plate.center())]);
+        assert!(ctx.is_pointer_over_egui());
+
+        // The last button, End, clicked.
+        let end = pos2(plate.right() - PAD - CIRCLE / 2.0, plate.center().y);
+        pass(&ctx, &state, 1.2, vec![egui::Event::PointerMoved(end), click(end, true)]);
+        let got = pass(&ctx, &state, 1.25, vec![click(end, false)]);
+        assert_eq!(got.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["end"]);
+        assert!((got[0].1.center() - end).length() < 0.01);
+
+        // Sound, held: its menu, and no mute on letting go.
+        let sound = end - vec2((CIRCLE + GAP) * 4.0, 0.0);
+        pass(&ctx, &state, 2.0, vec![egui::Event::PointerMoved(sound), click(sound, true)]);
+        let held = pass(&ctx, &state, 2.5, vec![]);
+        assert_eq!(held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["sound.hold"]);
+        assert!(pass(&ctx, &state, 2.6, vec![click(sound, false)]).is_empty());
+
+        // Away above the view once hidden; the pointer then goes to the game.
+        let hidden = State { monitor: None, bar: Some(bar(false)) };
+        pass(&ctx, &hidden, 3.0, vec![]);
+        pass(&ctx, &hidden, 4.0, vec![egui::Event::PointerMoved(plate.center())]);
+        pass(&ctx, &hidden, 4.1, vec![]);
+        assert!(!ctx.is_pointer_over_egui());
+    }
+}

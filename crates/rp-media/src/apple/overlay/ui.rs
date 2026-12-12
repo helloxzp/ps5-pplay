@@ -13,7 +13,68 @@ use serde::Deserialize;
 pub(super) struct State {
     #[serde(default)]
     pub monitor: Option<Monitor>,
+    #[serde(default)]
+    pub bar: Option<Bar>,
 }
+
+/// The stream bar at the top (`HUD` in StreamView.swift): kept while it slides away, `shown`
+/// false.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Bar {
+    pub shown: bool,
+    pub status: Status,
+    #[serde(default)]
+    pub battery: Option<Battery>,
+    /// Round buttons, left to right.
+    pub buttons: Vec<Button>,
+}
+
+/// The connection's word and figures; a click opens the details (`"details"`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Status {
+    pub icon: String,
+    pub text: String,
+    /// "12 ms · 60 fps", in the secondary colour after the text.
+    #[serde(default)]
+    pub detail: Option<String>,
+    pub help: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Battery {
+    pub icon: String,
+    /// "85%".
+    pub text: String,
+    /// Drawn red.
+    pub low: bool,
+    pub help: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Button {
+    /// Sent when clicked; `"<id>.hold"` when held, if `hold`.
+    pub id: String,
+    pub icon: String,
+    /// The icon in the secondary colour (muted).
+    #[serde(default)]
+    pub dim: bool,
+    #[serde(default)]
+    pub disabled: bool,
+    /// Holding it opens a menu.
+    #[serde(default)]
+    pub hold: bool,
+    /// A menu's button: no pressed look, as SwiftUI draws a menu before glass.
+    #[serde(default)]
+    pub menu: bool,
+    pub help: String,
+}
+
+/// The app's pictures by name: the texture and its size in points.
+pub(super) type Icons = std::collections::HashMap<String, (egui::TextureId, egui::Vec2)>;
 
 /// The performance monitor, in one of the app's styles.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -34,18 +95,22 @@ pub(super) enum Monitor {
 }
 
 /// SwiftUI's `.secondary` on white in a dark panel.
-const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
+pub(super) const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
 /// SF's semibold on its weight axis.
-const SEMIBOLD: f32 = 590.0;
+pub(super) const SEMIBOLD: f32 = 590.0;
 /// From the view's trailing edge, in points.
 const TRAILING: f32 = 12.0;
 
-/// Draws `state` into a view `size` points large; returns the ids of the buttons pressed.
-pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State) -> Vec<String> {
+/// Draws `state` into a view `size` points large; returns the buttons pressed, by id and frame.
+pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &Icons) -> Vec<(String, Rect)> {
+    let mut actions = Vec::new();
     if let Some(Monitor::Metal { top, fps, frame, graph, rows }) = &state.monitor {
         metal_hud(ui.painter(), size, *top, *fps, frame, graph, rows);
     }
-    Vec::new()
+    if let Some(bar) = &state.bar {
+        super::bar::draw(ui.ctx(), size, bar, icons, &mut actions);
+    }
+    actions
 }
 
 /// `MetalStyleHUD`: 230 points wide, 10 of padding, rows 3 apart in 11-point SF Mono.
@@ -105,7 +170,7 @@ fn frame_graph(painter: &Painter, rect: Rect, history: &[u32]) {
 }
 
 /// `s` in `font` at `weight` on SF's weight axis.
-fn text(painter: &Painter, s: &str, font: FontId, color: Color32, weight: f32) -> std::sync::Arc<egui::Galley> {
+pub(super) fn text(painter: &Painter, s: &str, font: FontId, color: Color32, weight: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob::default();
     job.append(s, 0.0, TextFormat { font_id: font, color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
     painter.layout_job(job)
@@ -129,10 +194,11 @@ mod tests {
         let ctx = egui::Context::default();
         let state = State {
             monitor: Some(Monitor::Metal { top: 30.0, fps: 60, frame: "16.67 ms".into(), graph: vec![60; 60], rows: vec![["a".into(), "b".into()]; 8] }),
+            bar: None,
         };
         let size = vec2(1000.0, 600.0);
         let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| {
-            draw(ui, size, &state);
+            draw(ui, size, &state, &Icons::new());
         });
         let mut out = out;
         out.textures_delta.clear();

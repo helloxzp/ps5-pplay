@@ -24,7 +24,9 @@ rp-media apple/overlay/link.rs  进程级的收件箱；有变化时唤醒节奏
 rp-media apple/overlay
   ui.rs     按 State 用 egui 画，手工排版，1:1 对齐原 SwiftUI
   paint.rs  egui 网格 → Metal，画进同一个 drawable；HDR 时换算到 PQ、203 尼特
-  blur      玻璃材质：视频按 1/4 分辨率画到离屏纹理，再做模糊，玻璃面板从中取样
+  bar.rs    串流栏，按 macOS 15 的样子：72% 黑的胶囊底板，磨砂的状态和电量胶囊，14% 白的圆形按钮
+  玻璃      drawable 是 framebufferOnly，不能回读：有玻璃时 present.rs 把视频按 1/4 分辨率再画一次，
+            paint.rs 做两遍横竖高斯模糊（每遍 sigma 4 像素），玻璃面板按屏幕位置从中取样
   fonts.rs  运行时加载系统的 SF Pro、SF Mono、苹方（苹方经 CoreText 按名字查找）
 present.rs 每帧视频画完后画浮层。浮层有变化、而画面已 50 ms 没有新帧时（暂停、卡住），
            节奏线程用最新解码的一帧重画一次，最快 16 ms 一次；这种重画不计入帧数统计。
@@ -44,7 +46,7 @@ present.rs 每帧视频画完后画浮层。浮层有变化、而画面已 50 ms
 |---|---|---|
 | 1 | 渲染器、字体、Metal 风格性能监视器 | 已完成 |
 | 2 | 交互基础：rp-ffi 浮层接口（`overlay_set_state`、`overlay_push`、`overlay_set_actions`、`overlay_wants_pointer`）、鼠标转发、画面停住时单独重绘 | 已完成 |
-| 3 | 毛玻璃材质；串流栏（主机状态、电量、音量菜单、PS 键、快捷菜单、画中画、固定、关闭） | |
+| 3 | 毛玻璃材质；串流栏（主机状态、电量、音量菜单、PS 键、快捷菜单、画中画、固定、关闭） | 已完成，颜色待截图校准 |
 | 4 | 性能监视器另两种样式（紧凑、详细） | |
 | 5 | 快捷菜单：统计面板、按键指南、画面菜单（画质、码率、色彩、增强、适配）、按钮面板 | |
 | 6 | 连接动画、重连提示、画质切换过渡、提示条、详情面板 | |
@@ -53,6 +55,10 @@ present.rs 每帧视频画完后画浮层。浮层有变化、而画面已 50 ms
 每个阶段：单元测试和 GPU 读回测试 → 门禁 → 和原 SwiftUI 截图对比 → 提交。
 
 ## 已知差异
+
+- 串流栏的详情面板、音量菜单、结束菜单暂时仍是系统弹出窗口（对准 egui 画的按钮位置弹出），打开期间不能直出；第 5、6 阶段改为 egui。
+- 串流栏出现的第一帧不显示：egui 的 Area 第一次出现时只量尺寸。
+- 「ms · fps」的数字用 SF Pro 的默认数字，不是等宽数字：egui 不支持 OpenType 特性。
 
 - Liquid Glass 的折射、高光是系统私有效果，只能近似：模糊 + 半透明着色 + 边缘高光。
 - SF Symbols 的替换动画（`contentTransition(.symbolEffect)`）用淡入淡出代替。

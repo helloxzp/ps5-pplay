@@ -1,16 +1,19 @@
-//! The stream screen's overlay (performance monitor, and in time the stream bar and menus),
-//! drawn with egui into each frame's drawable after the picture.
+//! The stream screen's overlay (performance monitor, stream bar, and in time the menus), drawn
+//! with egui into each frame's drawable after the picture.
 //!
-//! The app sends what to show as JSON ([`ui::State`]) and the pointer through [`link`]; every
-//! frame the presenter lays it out and paints it ([`paint`]), and a button pressed goes back to
-//! the app as its id. Points are the layer's, mapped to the drawable through its
-//! `contentsRect`, so a crop or zoom of the picture leaves the overlay where it was.
+//! The app sends what to show as JSON ([`ui::State`]), its pictures and the pointer through
+//! [`link`]; every frame the presenter lays it out and paints it ([`paint`]), and a button
+//! pressed goes back to the app as its id. Points are the layer's, mapped to the drawable
+//! through its `contentsRect`, so a crop or zoom of the picture leaves the overlay where it was.
 
+mod bar;
 mod fonts;
 pub mod link;
 mod paint;
 mod ui;
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use objc2::rc::Retained;
@@ -20,44 +23,82 @@ use objc2_quartz_core::CAMetalLayer;
 
 use link::Input;
 
+/// The picture the presenter draws again, small, for the glass to blur (see `paint`).
+pub(super) type Backdrop<'a> = &'a mut dyn FnMut() -> Option<Retained<ProtocolObject<dyn MTLTexture>>>;
+
 pub(super) struct Overlay {
     ctx: egui::Context,
     painter: paint::Painter,
     state: ui::State,
     started: Instant,
+    /// The app's pictures as textures, and the link's count they are up to.
+    images: HashMap<String, (Arc<link::Image>, egui::TextureHandle)>,
+    icons: ui::Icons,
+    images_seen: u64,
 }
 
 impl Overlay {
     pub(super) fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
-        Some(Self { ctx, painter: paint::Painter::new(device)?, state: ui::State::default(), started: Instant::now() })
+        Some(Self {
+            ctx,
+            painter: paint::Painter::new(device)?,
+            state: ui::State::default(),
+            started: Instant::now(),
+            images: HashMap::new(),
+            icons: ui::Icons::new(),
+            images_seen: 0,
+        })
     }
 
     /// Draws the overlay the app asks for into `target`, the drawable's texture of `layer`,
-    /// after the picture; nothing when it asks for nothing.
+    /// after the picture; nothing when it asks for nothing. `backdrop` is asked for only when
+    /// glass is shown.
     pub(super) fn draw(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,
         target: &ProtocolObject<dyn MTLTexture>,
         layer: &CAMetalLayer,
         hdr: bool,
+        backdrop: Backdrop,
     ) {
         let link = link::link();
         link.take_dirty();
         let (json, inputs) = link.take();
-        let actions = self.draw_with(commands, target, layer, hdr, json, &inputs);
+        if let Some((seen, images)) = link.images_since(self.images_seen) {
+            self.images_seen = seen;
+            self.load(images);
+        }
+        let actions = self.draw_with(commands, target, layer, hdr, json, &inputs, backdrop);
         link.set_wants_pointer(self.ctx.is_pointer_over_egui());
         if self.ctx.has_requested_repaint() {
             link.redraw();
         }
-        for id in actions {
-            link.act(id);
+        for (id, r) in actions {
+            link.act(id, [r.min.x, r.min.y, r.width(), r.height()]);
         }
     }
 
-    /// As `draw`, from `json` (a new state, if any) and `inputs`; returns the ids of the
-    /// buttons pressed.
+    /// Makes textures of the app's pictures it doesn't have yet.
+    fn load(&mut self, images: Vec<(String, Arc<link::Image>)>) {
+        for (name, image) in images {
+            if self.images.get(&name).is_some_and(|(had, _)| Arc::ptr_eq(had, &image)) {
+                continue;
+            }
+            if image.rgba.len() != image.size[0] * image.size[1] * 4 || image.scale <= 0.0 {
+                continue;
+            }
+            let color = egui::ColorImage::from_rgba_premultiplied(image.size, &image.rgba);
+            let texture = self.ctx.load_texture(&name, color, egui::TextureOptions::LINEAR);
+            let points = egui::vec2(image.size[0] as f32, image.size[1] as f32) / image.scale;
+            self.icons.insert(name.clone(), (texture.id(), points));
+            self.images.insert(name, (image, texture));
+        }
+    }
+
+    /// As `draw`, from `json` (a new state, if any) and `inputs`; returns the buttons pressed.
+    #[allow(clippy::too_many_arguments)]
     fn draw_with(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,
@@ -66,7 +107,8 @@ impl Overlay {
         hdr: bool,
         json: Option<String>,
         inputs: &[Input],
-    ) -> Vec<String> {
+        backdrop: Backdrop,
+    ) -> Vec<(String, egui::Rect)> {
         if let Some(json) = json {
             // JSON it cannot read shows nothing.
             self.state = serde_json::from_str(&json).unwrap_or_default();
@@ -92,12 +134,14 @@ impl Overlay {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
-        let state = &self.state;
+        let (state, icons) = (&self.state, &self.icons);
         let mut actions = Vec::new();
-        let mut output = self.ctx.run_ui(input, |ui| actions = ui::draw(ui, size, state));
+        let mut output = self.ctx.run_ui(input, |ui| actions = ui::draw(ui, size, state, icons));
         let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         let place = paint::Place::new(origin, scale, [width, height], hdr);
-        self.painter.paint(commands, target, place, &primitives, &output.textures_delta);
+        let glass = primitives.iter().any(|p| matches!(&p.primitive, egui::epaint::Primitive::Mesh(m) if m.texture_id == paint::BACKDROP));
+        let backdrop = if glass { backdrop() } else { None };
+        self.painter.paint(commands, target, place, &primitives, &output.textures_delta, backdrop.as_deref());
         // Applied above; egui checks that nothing was dropped unseen.
         output.textures_delta.clear();
         actions
@@ -135,29 +179,42 @@ mod tests {
     };
     use std::ptr::NonNull;
 
-    /// The BGRA pixel at (x, y) of a frame `json` was drawn over, a 500 × 300 point layer on
-    /// a 1000 × 600 drawable filled grey first.
-    fn drawn(json: &str, at: &[(usize, usize)]) -> Vec<[u8; 4]> {
-        let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
-        let layer = CAMetalLayer::new();
-        layer.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(500.0, 300.0)));
-        let (w, h) = (1000, 600);
+    /// A shared BGRA texture `w` × `h` filled with `pixel`.
+    fn filled(device: &ProtocolObject<dyn MTLDevice>, (w, h): (usize, usize), pixel: [u8; 4]) -> Retained<ProtocolObject<dyn MTLTexture>> {
         // SAFETY: a 2D descriptor with a non-zero size.
         let descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, w, h, false)
         };
         descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
         descriptor.setStorageMode(MTLStorageMode::Shared);
-        let target = device.newTextureWithDescriptor(&descriptor).expect("a texture");
+        let texture = device.newTextureWithDescriptor(&descriptor).expect("a texture");
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-        let grey = vec![128u8; w * h * 4];
-        // SAFETY: `grey` holds the whole region.
-        unsafe { target.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::from(&grey[0]).cast(), w * 4) };
+        let bytes = pixel.repeat(w * h);
+        // SAFETY: `bytes` holds the whole region.
+        unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::from(&bytes[0]).cast(), w * 4) };
+        texture
+    }
+
+    /// The BGRA pixel at (x, y) of a frame `json` was drawn over, a 500 × 300 point layer on
+    /// a 1000 × 600 drawable filled grey first; glass over a backdrop all `backdrop`, if given.
+    fn drawn(json: &str, at: &[(usize, usize)], backdrop: Option<[u8; 4]>) -> Vec<[u8; 4]> {
+        let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+        let layer = CAMetalLayer::new();
+        layer.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(500.0, 300.0)));
+        let (w, h) = (1000, 600);
+        let target = filled(&device, (w, h), [128; 4]);
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        let backdrop = backdrop.map(|pixel| filled(&device, (w / 4, h / 4), pixel));
         let queue = device.newCommandQueue().expect("a queue");
         let commands = queue.commandBuffer().expect("a command buffer");
+        let scratch = filled(&device, (w, h), [0; 4]);
         let mut overlay = Overlay::new(device).expect("the overlay's shader compiles");
-        // Not through the process-wide link, which tests running at once would share.
-        overlay.draw_with(&commands, &target, &layer, false, Some(json.into()), &[]);
+        // Not through the process-wide link, which tests running at once would share. Twice: egui
+        // only measures an area the first time it shows.
+        overlay.draw_with(&commands, &scratch, &layer, false, Some(json.into()), &[], &mut || backdrop.clone());
+        // A second later, the bar's slide in has run.
+        overlay.started -= std::time::Duration::from_secs(1);
+        overlay.draw_with(&commands, &target, &layer, false, None, &[], &mut || backdrop.clone());
         commands.commit();
         commands.waitUntilCompleted();
         let mut out = vec![0u8; w * h * 4];
@@ -170,14 +227,27 @@ mod tests {
     fn the_monitor_is_drawn_over_the_picture_at_the_top_right() {
         let json = r#"{"monitor":{"metal":{"top":20,"fps":60,"frame":"16.67 ms","graph":[],"rows":[]}}}"#;
         // Inside the panel (points 380, 70: 230 wide ending 12 from the right edge), and far from it.
-        let [inside, outside] = drawn(json, &[(760, 140), (100, 500)])[..] else { unreachable!() };
+        let [inside, outside] = drawn(json, &[(760, 140), (100, 500)], None)[..] else { unreachable!() };
         assert!(inside[0] < 70, "the panel darkens the picture: {inside:?}");
         assert_eq!(outside, [128, 128, 128, 128], "elsewhere the picture is left alone");
     }
 
     #[test]
     fn nothing_asked_draws_nothing() {
-        assert_eq!(drawn("{}", &[(760, 140)]), vec![[128, 128, 128, 128]]);
-        assert_eq!(drawn("not json", &[(760, 140)]), vec![[128, 128, 128, 128]]);
+        assert_eq!(drawn("{}", &[(760, 140)], None), vec![[128, 128, 128, 128]]);
+        assert_eq!(drawn("not json", &[(760, 140)], None), vec![[128, 128, 128, 128]]);
+    }
+
+    #[test]
+    fn the_bars_glass_shows_the_picture_behind_it() {
+        let json = r#"{"bar":{"shown":true,"status":{"icon":"","text":"","help":""},"buttons":[]}}"#;
+        // The status pill's middle (points 250, 32), and the plate above it (250, 8).
+        let at = [(500, 64), (500, 16)];
+        let blue = drawn(json, &at, Some([255, 0, 0, 255]));
+        let red = drawn(json, &at, Some([0, 0, 255, 255]));
+        assert!(blue[0][0] > blue[0][2] + 20 && red[0][2] > red[0][0] + 20, "{blue:?} {red:?}");
+        // The plate is the picture darkened, whatever the backdrop.
+        assert_eq!(blue[1], red[1]);
+        assert!(blue[1][0] < 60 && blue[1][0] == blue[1][2], "{blue:?}");
     }
 }

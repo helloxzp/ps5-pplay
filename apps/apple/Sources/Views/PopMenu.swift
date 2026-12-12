@@ -133,17 +133,21 @@ final class PopMenu {
     private var holdUntil: Date?
     /// What it opened over: gone (the quick menu closed by the pad), the menu goes too.
     private weak var anchor: NSView?
+    /// The part of `anchor` it opened over, when not the whole of it.
+    private var anchorRect: CGRect?
 
     var isOpen: Bool { popover != nil }
 
     /// Opens the menu over `anchor` (`edge` of it: above or below), or closes it when it is open
-    /// there; open over another, it moves here.
-    func toggle(_ sections: [Section], from anchor: NSView, edge: VerticalEdge = .top) {
+    /// there; open over another, it moves here. `rect`: the part of `anchor` to open over, y down
+    /// from its top (a button the stream overlay draws); all of it when nil.
+    func toggle(_ sections: [Section], from anchor: NSView, rect: CGRect? = nil, edge: VerticalEdge = .top) {
         if isOpen {
-            let same = self.anchor === anchor
+            let same = self.anchor === anchor && anchorRect == rect
             close()
             if same { return }
         }
+        anchorRect = rect
         guard let window = anchor.window, window.isVisible else { return }
         let level = Level(sections)
         let host = NSHostingController(rootView: PopMenuLevelView(level: level))
@@ -153,7 +157,10 @@ final class PopMenu {
         popover.contentViewController = host
         popover.contentSize = host.view.fittingSize
         // The anchor is a plain view, its y upward: its top is its maxY.
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: edge == .top ? .maxY : .minY)
+        let within = rect.map { r in
+            anchor.isFlipped ? r : CGRect(x: r.minX, y: anchor.bounds.height - r.maxY, width: r.width, height: r.height)
+        } ?? anchor.bounds
+        popover.show(relativeTo: within, of: anchor, preferredEdge: edge == .top ? .maxY : .minY)
         level.view = host.view
         self.popover = popover
         self.anchor = anchor

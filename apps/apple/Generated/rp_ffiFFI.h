@@ -252,7 +252,7 @@ typedef void (*UniffiCallbackInterfaceEngineEventsMethod0)(uint64_t, RustBuffer,
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_OVERLAY_ACTIONS_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_OVERLAY_ACTIONS_METHOD0
-typedef void (*UniffiCallbackInterfaceOverlayActionsMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceOverlayActionsMethod0)(uint64_t, RustBuffer, float, float, float, float, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -434,7 +434,7 @@ void uniffi_rp_ffi_fn_init_callback_vtable_overlayactions(const UniffiVTableCall
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_OVERLAYACTIONS_ON_ACTION
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_OVERLAYACTIONS_ON_ACTION
-void uniffi_rp_ffi_fn_method_overlayactions_on_action(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+void uniffi_rp_ffi_fn_method_overlayactions_on_action(uint64_t ptr, RustBuffer id, float x, float y, float width, float height, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_CLONE_PSNTOKENSTORE
@@ -475,6 +475,11 @@ void uniffi_rp_ffi_fn_func_overlay_push(RustBuffer input, RustCallStatus *_Nonnu
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_ACTIONS
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_ACTIONS
 void uniffi_rp_ffi_fn_func_overlay_set_actions(uint64_t actions, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_IMAGE
+void uniffi_rp_ffi_fn_func_overlay_set_image(RustBuffer name, uint32_t width, uint32_t height, float scale, RustBuffer rgba, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_STATE
@@ -841,6 +846,12 @@ uint16_t uniffi_rp_ffi_checksum_func_overlay_push(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_ACTIONS
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_ACTIONS
 uint16_t uniffi_rp_ffi_checksum_func_overlay_set_actions(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_IMAGE
+uint16_t uniffi_rp_ffi_checksum_func_overlay_set_image(void
     
 );
 #endif

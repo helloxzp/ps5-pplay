@@ -187,11 +187,88 @@ struct StreamView: View {
     /// Frame rate, a reading a second, for the last minute (the Metal-style monitor's graph).
     @State private var fpsHistory: [Int] = []
 
-    /// What rp-media draws into the picture: on the Mac, the Metal-style monitor, so that it
-    /// sits in the frame rather than over the layer (see `OverlayState`).
+    /// What rp-media draws into the picture on the Mac: the stream bar and the Metal-style
+    /// monitor, so that they sit in the frame rather than over the layer (see `OverlayState`).
     private var overlay: OverlayState {
         #if os(macOS)
-        guard monitor == .metalHUD, session.phase == .streaming else { return OverlayState() }
+        guard session.phase == .streaming else { return OverlayState() }
+        var state = OverlayState()
+        if let console = library.console(consoleID) {
+            let bar = hud(console).overlayBar(shown: hudShown)
+            OverlaySymbols.ensure(bar.symbols)
+            state.bar = bar
+        }
+        state.monitor = metalMonitor
+        return state
+        #else
+        return OverlayState()
+        #endif
+    }
+
+    #if os(macOS)
+    /// The bar's status, clicked: where the details open from (y down from the view's top).
+    @State private var detailsFrame: CGRect?
+    /// Takes the overlay's button presses to `overlayAction`, on the main thread.
+    @State private var overlayActions = OverlayActionRouter()
+
+    /// A button of the bar the overlay draws, clicked or held (`HUD.overlayBar`); `frame` in the
+    /// video view's points.
+    private func overlayAction(_ id: String, frame: CGRect) {
+        guard let console = library.console(consoleID) else { return }
+        let hud = hud(console)
+        switch id {
+        case "details":
+            detailsFrame = frame
+            detailsOpen.toggle()
+        case "mic": toggleMic()
+        case "sound": soundMuted.toggle()
+        case "sound.hold": if let view = video.view { hud.showVolumeMenu(from: view, at: frame) }
+        case "ps": controllers.tap(Controllers.psBit)
+        case "menu": toggleQuickMenu()
+        case "pip": pipAction?()
+        case "pin": togglePin()
+        case "end": dismiss()
+        case "end.hold": if let view = video.view { hud.showEndMenu(from: view, at: frame) }
+        default: break
+        }
+    }
+    #endif
+
+    private var videoLayerView: some View {
+        #if os(macOS)
+        VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
+                       fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json,
+                       onClick: {
+                           // A click on the game (not the bar over it) takes the pointer again.
+                           if pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld { clickedGame() }
+                       })
+            .onAppear {
+                overlayActions.handler = { overlayAction($0, frame: $1) }
+                overlaySetActions(actions: overlayActions)
+            }
+        #else
+        VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
+                       fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json)
+        #endif
+    }
+
+    /// The bar over the game, for `console`.
+    private func hud(_ console: Console) -> HUD {
+        HUD(stats: session.stats, netCheck: session.netCheck, route: session.route, consoleName: console.name, turningOff: session.isTurningOff,
+            notice: session.turnOffError, showDetails: $detailsOpen,
+            picture: session.format?.summary ?? "–",
+            quality: runningQuality, setQuality: switchPicture, pad: controllers.primary, playingSince: playingSince,
+            micMuted: hasMic ? session.micMuted : nil,
+            toggleMic: toggleMic, soundMuted: soundMuted, volume: $soundVolume,
+            toggleSound: { soundMuted.toggle() }, pressPS: { controllers.tap(Controllers.psBit) },
+            openMenu: toggleQuickMenu, pictureInPicture: pipAction,
+            pinned: chromePinned, togglePin: togglePin, end: { dismiss() },
+            endAndRest: endAndRest)
+    }
+
+    /// The Metal-style monitor, when it is the one chosen (macOS draws it into the picture).
+    private var metalMonitor: OverlayState.Monitor? {
+        guard monitor == .metalHUD else { return nil }
         let stats = session.stats
         let rows: [[String]] = [
             [String(localized: "Picture"), session.format?.summary ?? "–"],
@@ -204,11 +281,7 @@ struct StreamView: View {
             [String(localized: "Loss"), String(format: "%.1f%%", stats.lossPct)],
         ]
         let frame = stats.fps > 0 ? String(format: "%.2f ms", 1000 / Double(stats.fps)) : "– ms"
-        return OverlayState(monitor: .metal(top: max(barMidY - 22, 8), fps: stats.fps, frame: frame,
-                                            graph: fpsHistory, rows: rows))
-        #else
-        return OverlayState()
-        #endif
+        return .metal(top: max(barMidY - 22, 8), fps: stats.fps, frame: frame, graph: fpsHistory, rows: rows)
     }
 
     /// Performance Monitor, its middle on the bar's (`barMidY`) whether the bar is up or not.
@@ -260,8 +333,7 @@ struct StreamView: View {
             // Always present, so the engine's layer is sized before the first frame.
             // Picture in Picture shows the whole picture: the Mac's small window is 16:9 anyway,
             // and the iPad's has a layer of its own (`PictureInPicture`).
-            VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
-                           fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json)
+            videoLayerView
                 .ignoresSafeArea()
                 .onChange(of: session.stats, initial: true) { _, s in fpsHistory = Array((fpsHistory + [s.fps]).suffix(60)) }
                 // A new fit starts unzoomed.
@@ -277,15 +349,6 @@ struct StreamView: View {
             #if os(iOS)
             if zoomAllowed {
                 zoomSurface.ignoresSafeArea()
-            }
-            #endif
-            #if os(macOS)
-            // A click on the game (not the bar over it) takes the pointer again.
-            if pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture { clickedGame() }
-                    .ignoresSafeArea()
             }
             #endif
 
@@ -375,23 +438,35 @@ struct StreamView: View {
                               dismiss()
                           })
         }
+        #if os(macOS)
+        // The bar is drawn into the picture (`overlay`); its status opens the details here, under
+        // where it was clicked.
+        .overlay {
+            if let frame = detailsFrame {
+                // In the video view's points, as the overlay reports them.
+                Color.clear
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .allowsHitTesting(false)
+                    .popover(isPresented: $detailsOpen, arrowEdge: .bottom) {
+                        StreamDetails(stats: session.stats, netCheck: session.netCheck, route: session.route,
+                                      picture: session.format?.summary ?? "–", quality: runningQuality,
+                                      setQuality: switchPicture, pad: controllers.primary, playingSince: playingSince)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .ignoresSafeArea()
+            }
+        }
+        #else
         .overlay(alignment: .top) {
             if hudShown, let console {
-                HUD(stats: session.stats, netCheck: session.netCheck, route: session.route, consoleName: console.name, turningOff: session.isTurningOff,
-                    notice: session.turnOffError, showDetails: $detailsOpen,
-                    picture: session.format?.summary ?? "–",
-                    quality: runningQuality, setQuality: switchPicture, pad: controllers.primary, playingSince: playingSince,
-                    micMuted: hasMic ? session.micMuted : nil,
-                    toggleMic: toggleMic, soundMuted: soundMuted, volume: $soundVolume,
-                    toggleSound: { soundMuted.toggle() }, pressPS: { controllers.tap(Controllers.psBit) },
-                    openMenu: toggleQuickMenu, pictureInPicture: pipAction,
-                    pinned: chromePinned, togglePin: togglePin, end: { dismiss() },
-                    endAndRest: endAndRest)
+                hud(console)
                     .padding(.top, 14)
                     .barOverTitleBar()
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
+        #endif
         .pipControls(inPiP: inPiP,
                       showing: inPiP && chromeVisible && session.phase == .streaming && !quickMenuOpen,
                       expand: togglePiP, minimize: minimizePiP, end: { dismiss() })
@@ -1788,6 +1863,64 @@ private struct HUD: View {
         return netCheck?.grade == .poor ? "exclamationmark.triangle" : route?.symbol ?? "wifi"
     }
 
+    #if os(macOS)
+    /// The bar as rp-media draws it into the picture (`OverlayState.Bar`): `body`'s words, icons
+    /// and figures. Its buttons' ids are `StreamView.overlayAction`'s.
+    func overlayBar(shown: Bool) -> OverlayState.Bar {
+        typealias Button = OverlayState.Bar.Button
+        let detail = stats.fps > 0 && stats.rttMs.isFinite && !turningOff && notice == nil && statusText != netCheck?.advice
+            ? "\(Int(stats.rttMs.rounded())) ms · \(stats.fps) fps" : nil
+        let battery = pad.flatMap { pad in
+            pad.battery.map { level in
+                OverlayState.Bar.Battery(
+                    icon: BatteryGlyph.name(level: level, charging: pad.charging),
+                    text: level.formatted(.percent.precision(.fractionLength(0))),
+                    low: BatteryGlyph.isLow(level: level, charging: pad.charging),
+                    help: pad.charging ? String(localized: "\(pad.name) is charging") : String(localized: "\(pad.name) battery"))
+            }
+        }
+        var buttons: [Button] = []
+        if let micMuted {
+            buttons.append(Button(id: "mic", icon: micMuted ? "mic.slash.fill" : "mic.fill", dim: micMuted,
+                                  help: micMuted ? String(localized: "Your party can’t hear you. Click to talk (⇧⌘M).")
+                                                 : String(localized: "Your party can hear you. Click to mute (⇧⌘M).")))
+        }
+        buttons.append(Button(id: "sound", icon: soundIcon, dim: soundMuted, hold: true,
+                              help: soundMuted ? String(localized: "Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume.")
+                                               : String(localized: "Click to mute game sound (⌃⌘M). Click and hold for volume.")))
+        buttons.append(Button(id: "ps", icon: "playstation.logo", help: String(localized: "Press the PS button on the console")))
+        buttons.append(Button(id: "menu", icon: "square.grid.2x2.fill", help: String(localized: "Quick menu (⌘K)")))
+        if pictureInPicture != nil {
+            buttons.append(Button(id: "pip", icon: "pip.enter",
+                                  help: String(localized: "Keep playing in a small window over your other apps (⌥⌘P)")))
+        }
+        buttons.append(Button(id: "pin", icon: pinned ? "pin.fill" : "pin",
+                              help: pinned ? String(localized: "The toolbar stays on screen. Click to let it hide.")
+                                           : String(localized: "Keep the toolbar on screen")))
+        buttons.append(Button(id: "end", icon: "xmark", disabled: turningOff, hold: true, menu: true,
+                              help: String(localized: "Stop playing. Click and hold for more.")))
+        return OverlayState.Bar(
+            shown: shown,
+            status: .init(icon: statusIcon, text: statusText, detail: detail, help: String(localized: "Connection details")),
+            battery: battery, buttons: buttons)
+    }
+
+    /// Mute, then every level, as the bar's volume menu (`volumeMenu`), opened at `frame` of
+    /// `view` (y down from its top).
+    func showVolumeMenu(from view: NSView, at frame: CGRect) {
+        PopMenu.shared.toggle(volumeMenu, from: view, rect: frame, edge: .bottom)
+    }
+
+    /// End's menu, held: stop, or stop and turn the console off.
+    func showEndMenu(from view: NSView, at frame: CGRect) {
+        let menu = NSMenu()
+        menu.addItem(ClosureMenuItem(title: String(localized: "Stop Playing"), run: end))
+        menu.addItem(ClosureMenuItem(title: String(localized: "Stop and Turn Off \(consoleName)"), run: endAndRest))
+        let below = NSPoint(x: frame.minX, y: view.isFlipped ? frame.maxY + 4 : view.bounds.height - frame.maxY - 4)
+        menu.popUp(positioning: nil, at: below, in: view)
+    }
+    #endif
+
     var body: some View {
         GlassGroup(spacing: 10) {
             HStack(spacing: 10) {
@@ -1923,6 +2056,37 @@ private struct HUD: View {
         }
     }
 }
+
+#if os(macOS)
+/// Where rp-media reports the overlay's buttons (`overlay_set_actions`): from the thread that
+/// draws, on to `handler` on the main thread.
+final class OverlayActionRouter: OverlayActions, @unchecked Sendable {
+    @MainActor var handler: ((String, CGRect) -> Void)?
+
+    nonisolated init() {}
+
+    func onAction(id: String, x: Float, y: Float, width: Float, height: Float) {
+        let frame = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+        Task { @MainActor in self.handler?(id, frame) }
+    }
+}
+
+/// A menu item that runs a closure.
+private final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func choose() { run() }
+}
+#endif
 
 enum BatteryGlyph {
     /// Needs charging or new batteries. Judged on the whole percent shown, so "20%" is never low.

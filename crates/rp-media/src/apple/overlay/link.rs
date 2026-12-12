@@ -20,7 +20,22 @@ pub enum Input {
     Left,
 }
 
-type Actions = Box<dyn Fn(String) + Send + Sync>;
+/// A picture the app drew for the overlay (an SF Symbol), by name: premultiplied RGBA rows.
+#[derive(Debug, PartialEq)]
+pub struct Image {
+    /// In pixels.
+    pub size: [usize; 2],
+    /// Pixels a point.
+    pub scale: f32,
+    pub rgba: Vec<u8>,
+}
+
+/// An image and its name.
+pub(super) type Named = (String, std::sync::Arc<Image>);
+
+/// A button's id and its frame (x, y, width, height) in the view's points, for a menu to open
+/// beside it.
+type Actions = Box<dyn Fn(String, [f32; 4]) + Send + Sync>;
 type Waker = Box<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
@@ -33,6 +48,8 @@ struct Pending {
 #[derive(Default)]
 pub(in crate::apple) struct Link {
     pending: Mutex<Pending>,
+    /// Kept for every overlay to come (one a sink), and counted, so each loads what it lacks.
+    images: Mutex<(u64, std::collections::HashMap<String, std::sync::Arc<Image>>)>,
     actions: Mutex<Option<Actions>>,
     waker: Mutex<Option<Waker>>,
     dirty: AtomicBool,
@@ -59,7 +76,18 @@ pub fn push(input: Input) {
     LINK.push(input);
 }
 
-/// Where the overlay's buttons report: their ids, on the thread that draws. `None` stops it.
+/// A picture `name` in the state stands for, drawn by the app.
+pub fn set_image(name: String, image: Image) {
+    {
+        let mut images = lock(&LINK.images);
+        images.0 += 1;
+        images.1.insert(name, std::sync::Arc::new(image));
+    }
+    LINK.touch();
+}
+
+/// Where the overlay's buttons report: their ids and frames, on the thread that draws. `None`
+/// stops it.
 pub fn set_actions(actions: Option<Actions>) {
     *lock(&LINK.actions) = actions;
 }
@@ -113,9 +141,15 @@ impl Link {
         (p.json.take(), std::mem::take(&mut p.events))
     }
 
-    pub(super) fn act(&self, id: String) {
+    /// The images, if their count moved past `seen`, and the new count.
+    pub(super) fn images_since(&self, seen: u64) -> Option<(u64, Vec<Named>)> {
+        let images = lock(&self.images);
+        (images.0 != seen).then(|| (images.0, images.1.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))
+    }
+
+    pub(super) fn act(&self, id: String, frame: [f32; 4]) {
         if let Some(actions) = &*lock(&self.actions) {
-            actions(id);
+            actions(id, frame);
         }
     }
 
@@ -150,8 +184,8 @@ mod tests {
 
         let pressed = Arc::new(Mutex::new(Vec::new()));
         let p = Arc::clone(&pressed);
-        *lock(&link.actions) = Some(Box::new(move |id| lock(&p).push(id)));
-        link.act("end".into());
-        assert_eq!(*lock(&pressed), ["end"]);
+        *lock(&link.actions) = Some(Box::new(move |id, frame| lock(&p).push((id, frame))));
+        link.act("end".into(), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(*lock(&pressed), [("end".to_string(), [1.0, 2.0, 3.0, 4.0])]);
     }
 }

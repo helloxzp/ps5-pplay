@@ -385,6 +385,9 @@ pub(super) struct Presenter {
     /// Drawn over each picture (see [`super::overlay`]); made at the first frame, `Err` if it
     /// could not be (its shader did not compile), and then never tried again.
     overlay: Option<std::result::Result<super::overlay::Overlay, ()>>,
+    /// The picture again at a quarter of the drawable's size, for the overlay's glass to blur;
+    /// drawn only while glass is shown.
+    backdrop: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
 /// The present policy, the frame it holds for a drawable and the one frame kept while the sink
@@ -708,6 +711,7 @@ impl Presenter {
             flight,
             on_presented: None,
             overlay: None,
+            backdrop: None,
         })
     }
 
@@ -925,10 +929,16 @@ impl Presenter {
         // SAFETY: index 0 is always a valid colour attachment slot. The reused descriptor must not
         // keep the drawable's texture alive until the next frame.
         unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
-        let device = &self.device;
-        if let Ok(overlay) = self.overlay.get_or_insert_with(|| super::overlay::Overlay::new(device.clone()).ok_or(())) {
-            overlay.draw(&commands, &target, &self.layer, hdr);
+        let device = self.device.clone();
+        let mut overlay = self.overlay.take().unwrap_or_else(|| super::overlay::Overlay::new(device).ok_or(()));
+        if let Ok(overlay) = &mut overlay {
+            let layer = self.layer.clone();
+            let planes = (&*luma_tex, &*chroma_tex);
+            overlay.draw(&commands, &target, &layer, hdr, &mut || {
+                self.backdrop(&commands, &pipeline, planes, viewport, (target.width(), target.height()))
+            });
         }
+        self.overlay = Some(overlay);
 
         // The decoder may reuse the IOSurface as soon as the pixel buffer is released, so the
         // buffer and its texture wrappers must live until the GPU has sampled them. The block
@@ -1001,6 +1011,50 @@ impl Presenter {
     /// The MetalFX path: converts the planes to RGB at stream size, has the scaler enlarge that
     /// to `shown`, and returns the enlarged texture for the caller to draw. `None` when MetalFX
     /// refuses these sizes, and the caller then draws the plain way.
+    /// The picture drawn again, plainly, at a quarter of `drawable` (its pixels) with its
+    /// letterbox, into `self.backdrop`: what the overlay's glass blurs.
+    fn backdrop(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
+        (luma, chroma): (&ProtocolObject<dyn MTLTexture>, &ProtocolObject<dyn MTLTexture>),
+        viewport: MTLViewport,
+        drawable: (usize, usize),
+    ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+        const SHRINK: usize = 4;
+        let (width, height) = ((drawable.0 / SHRINK).max(1), (drawable.1 / SHRINK).max(1));
+        let format = self.pipeline.as_ref()?.0;
+        if !self.backdrop.as_ref().is_some_and(|t| t.width() == width && t.height() == height && t.pixelFormat() == format) {
+            // SAFETY: a 2D descriptor with a non-zero size.
+            let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false) };
+            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+            descriptor.setStorageMode(MTLStorageMode::Private);
+            self.backdrop = Some(self.device.newTextureWithDescriptor(&descriptor)?);
+        }
+        let texture = self.backdrop.clone()?;
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: index 0 is always a valid colour attachment slot.
+        let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        attachment.setTexture(Some(&texture));
+        // Black where the letterbox is, as on screen.
+        attachment.setLoadAction(MTLLoadAction::Clear);
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+        attachment.setStoreAction(MTLStoreAction::Store);
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
+        let s = SHRINK as f64;
+        encoder.setViewport(MTLViewport {
+            originX: viewport.originX / s,
+            originY: viewport.originY / s,
+            width: viewport.width / s,
+            height: viewport.height / s,
+            ..viewport
+        });
+        encoder.setRenderPipelineState(pipeline);
+        self.draw_yuv(&encoder, luma, chroma, 0.0, (false, false));
+        encoder.endEncoding();
+        Some(texture)
+    }
+
     fn upscaled(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,

@@ -1264,17 +1264,19 @@ public func FfiConverterTypeEngineStream_lift(_ handle: UInt64) throws -> Engine
 
 
 /**
- * Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
- * must return quickly.
+ * Implemented by the app: a button of the overlay was pressed. `x`, `y`, `width`, `height`:
+ * its frame in the video view's points, for a menu to open beside it. Called on the thread
+ * that draws; must return quickly.
  */
 public protocol OverlayActions: AnyObject, Sendable {
     
-    func onAction(id: String) 
+    func onAction(id: String, x: Float, y: Float, width: Float, height: Float) 
     
 }
 /**
- * Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
- * must return quickly.
+ * Implemented by the app: a button of the overlay was pressed. `x`, `y`, `width`, `height`:
+ * its frame in the video view's points, for a menu to open beside it. Called on the thread
+ * that draws; must return quickly.
  */
 open class OverlayActionsImpl: OverlayActions, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1329,11 +1331,15 @@ open class OverlayActionsImpl: OverlayActions, @unchecked Sendable {
     
 
     
-open func onAction(id: String)  {try! rustCall() {
+open func onAction(id: String, x: Float, y: Float, width: Float, height: Float)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_rp_ffi_fn_method_overlayactions_on_action(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(id),uniffiCallStatus
+        FfiConverterString.lower(id),
+        FfiConverterFloat.lower(x),
+        FfiConverterFloat.lower(y),
+        FfiConverterFloat.lower(width),
+        FfiConverterFloat.lower(height),uniffiCallStatus
     )
 }
 }
@@ -1369,6 +1375,10 @@ fileprivate struct UniffiCallbackInterfaceOverlayActions {
         onAction: { (
             uniffiHandle: UInt64,
             id: RustBuffer,
+            x: Float,
+            y: Float,
+            width: Float,
+            height: Float,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
@@ -1380,7 +1390,11 @@ fileprivate struct UniffiCallbackInterfaceOverlayActions {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.onAction(
-                     id: try FfiConverterString.lift(id)
+                     id: try FfiConverterString.lift(id),
+                     x: try FfiConverterFloat.lift(x),
+                     y: try FfiConverterFloat.lift(y),
+                     width: try FfiConverterFloat.lift(width),
+                     height: try FfiConverterFloat.lift(height)
                 )
             }
 
@@ -4646,6 +4660,21 @@ public func overlaySetActions(actions: OverlayActions)  {try! rustCall() {
 }
 }
 /**
+ * A picture the overlay's state names (an SF Symbol the app drew): `rgba` is `height` rows of
+ * `width` premultiplied pixels, `scale` pixels a point. Kept for later streams too.
+ */
+public func overlaySetImage(name: String, width: UInt32, height: UInt32, scale: Float, rgba: Data)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_overlay_set_image(
+        FfiConverterString.lower(name),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterFloat.lower(scale),
+        FfiConverterData.lower(rgba),uniffiCallStatus
+    )
+}
+}
+/**
  * The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
  * `apple/overlay/ui.rs`, `State`); empty for nothing. Process-wide, like Picture in Picture:
  * it outlives a stream's restarts. Does nothing off Apple.
@@ -4910,6 +4939,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_func_overlay_set_actions() != 3103) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rp_ffi_checksum_func_overlay_set_image() != 11601) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rp_ffi_checksum_func_overlay_set_state() != 50620) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5009,7 +5041,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_method_enginestream_submit_passcode() != 65161) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rp_ffi_checksum_method_overlayactions_on_action() != 29254) {
+    if (uniffi_rp_ffi_checksum_method_overlayactions_on_action() != 32331) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_method_psntokenstore_load() != 26820) {

@@ -398,10 +398,50 @@ enum StreamBitrate {
 /// to the display.
 struct OverlayState: Encodable, Equatable {
     var monitor: Monitor?
+    var bar: Bar?
 
     enum Monitor: Encodable, Equatable {
         /// The Metal-style performance monitor; `top` in points from the top of the view.
         case metal(top: Double, fps: Int, frame: String, graph: [Int], rows: [[String]])
+    }
+
+    /// The stream bar; kept, `shown` false, while it slides away. Icons are SF Symbol names
+    /// (`OverlaySymbols`).
+    struct Bar: Encodable, Equatable {
+        var shown: Bool
+        var status: Status
+        var battery: Battery?
+        var buttons: [Button]
+
+        struct Status: Encodable, Equatable {
+            var icon: String
+            var text: String
+            var detail: String?
+            var help: String
+        }
+
+        struct Battery: Encodable, Equatable {
+            var icon: String
+            var text: String
+            var low: Bool
+            var help: String
+        }
+
+        /// Clicked, rp-media sends `id`; held, `"<id>.hold"` when `hold`.
+        struct Button: Encodable, Equatable {
+            var id: String
+            var icon: String
+            var dim = false
+            var disabled = false
+            var hold = false
+            /// A menu's button: no pressed look.
+            var menu = false
+            var help: String
+        }
+
+        var symbols: [String] {
+            [status.icon] + (battery.map { [$0.icon] } ?? []) + buttons.map(\.icon)
+        }
     }
 
     /// The JSON the layer's `rpOverlay` key takes; empty when there is nothing to draw.

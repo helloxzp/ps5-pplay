@@ -601,11 +601,25 @@ pub enum OverlayInput {
     Left,
 }
 
-/// Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
-/// must return quickly.
+/// Implemented by the app: a button of the overlay was pressed. `x`, `y`, `width`, `height`:
+/// its frame in the video view's points, for a menu to open beside it. Called on the thread
+/// that draws; must return quickly.
 #[uniffi::export(foreign)]
 pub trait OverlayActions: Send + Sync {
-    fn on_action(&self, id: String);
+    fn on_action(&self, id: String, x: f32, y: f32, width: f32, height: f32);
+}
+
+/// A picture the overlay's state names (an SF Symbol the app drew): `rgba` is `height` rows of
+/// `width` premultiplied pixels, `scale` pixels a point. Kept for later streams too.
+#[uniffi::export]
+pub fn overlay_set_image(name: String, width: u32, height: u32, scale: f32, rgba: Vec<u8>) {
+    #[cfg(target_vendor = "apple")]
+    rp_media::apple::stream_overlay::set_image(
+        name,
+        rp_media::apple::stream_overlay::Image { size: [width as usize, height as usize], scale, rgba },
+    );
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = (name, width, height, scale, rgba);
 }
 
 /// The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
@@ -640,7 +654,7 @@ pub fn overlay_push(input: OverlayInput) {
 #[uniffi::export]
 pub fn overlay_set_actions(actions: Arc<dyn OverlayActions>) {
     #[cfg(target_vendor = "apple")]
-    rp_media::apple::stream_overlay::set_actions(Some(Box::new(move |id| actions.on_action(id))));
+    rp_media::apple::stream_overlay::set_actions(Some(Box::new(move |id, [x, y, w, h]| actions.on_action(id, x, y, w, h))));
     #[cfg(not(target_vendor = "apple"))]
     let _ = actions;
 }

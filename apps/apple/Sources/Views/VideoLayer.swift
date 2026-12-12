@@ -20,11 +20,54 @@ final class VideoLayer {
     #if os(iOS)
     /// Picture in Picture's copy of the picture, laid out under `layer`.
     let pip = PictureInPicture()
+    #else
+    /// The view hosting the layer: menus of the overlay's buttons open from it.
+    weak var view: NSView?
     #endif
 
     /// For `StreamOptions.videoLayer`.
     var address: UInt64 { engineAddress(of: layer) }
 }
+
+#if os(macOS)
+/// The SF Symbols the overlay draws, drawn here once each in white and handed to rp-media
+/// (`overlay_set_image`), which tints them.
+@MainActor
+enum OverlaySymbols {
+    private static var sent = Set<String>()
+
+    static func ensure(_ names: [String]) {
+        for name in names where !sent.contains(name) {
+            guard let (width, height, rgba) = render(name) else { continue }
+            sent.insert(name)
+            overlaySetImage(name: name, width: UInt32(width), height: UInt32(height), scale: Float(scale), rgba: rgba)
+        }
+    }
+
+    /// Drawn for the sharpest screen: a smaller one gets it scaled down.
+    private static let scale: CGFloat = 2
+
+    /// `name` at `.body` semibold, the stream bar's, as premultiplied RGBA rows from the top.
+    private static func render(_ name: String) -> (Int, Int, Data)? {
+        let config = NSImage.SymbolConfiguration(pointSize: NSFont.systemFontSize, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let width = Int((symbol.size.width * scale).rounded(.up)), height = Int((symbol.size.height * scale).rounded(.up))
+        guard width > 0, height > 0,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        symbol.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let pixels = context.data else { return nil }
+        // A bitmap context keeps its top row first.
+        return (width, height, Data(bytes: pixels, count: width * height * 4))
+    }
+}
+#endif
 
 /// An object's address as the engine takes it (a layer or renderer, passed without a reference).
 func engineAddress(of object: AnyObject) -> UInt64 {
@@ -45,6 +88,10 @@ struct VideoLayerView: PlatformViewWrapper {
     var zoom = PictureZoom.none
     /// Drawn into the picture by rp-media (`OverlayState.json`).
     var overlay = ""
+    #if os(macOS)
+    /// A click on the picture, not on the overlay's buttons.
+    var onClick: (() -> Void)?
+    #endif
     @AppStorage(SettingKey.deband) private var deband = false
     @AppStorage(SettingKey.chroma) private var chroma = false
     @AppStorage(SettingKey.latencyMode) private var latencyMode = LatencyMode.lowest
@@ -172,10 +219,16 @@ struct VideoLayerView: PlatformViewWrapper {
             super.mouseExited(with: event)
         }
 
+        /// A click on the picture, not on the overlay's buttons.
+        var onClick: (() -> Void)?
+
         override func mouseDown(with event: NSEvent) {
             let (x, y) = point(event)
             overlayPush(input: .button(x: x, y: y, pressed: true))
-            if !overlayWantsPointer() { super.mouseDown(with: event) }
+            if !overlayWantsPointer() {
+                onClick?()
+                super.mouseDown(with: event)
+            }
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -274,9 +327,18 @@ struct VideoLayerView: PlatformViewWrapper {
         }
     }
 
-    func make(_ context: Context) -> Host { Host(video: video) }
+    func make(_ context: Context) -> Host {
+        let host = Host(video: video)
+        #if os(macOS)
+        video.view = host
+        #endif
+        return host
+    }
 
     func update(_ view: Host, _ context: Context) {
+        #if os(macOS)
+        view.onClick = onClick
+        #endif
         view.sharpen = sharpen
         // The extra pixels of Super Sampling are only worth it through MetalFX too.
         view.upscale = superResolution != .off || superSampling != .off

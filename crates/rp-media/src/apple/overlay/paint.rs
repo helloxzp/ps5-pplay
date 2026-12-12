@@ -19,8 +19,8 @@ use objc2_metal::{
     MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction,
     MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder,
     MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
-    MTLResourceOptions, MTLScissorRect, MTLSize, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
-    MTLTextureUsage,
+    MTLResourceOptions, MTLScissorRect, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
+    MTLTextureDescriptor, MTLTextureUsage,
 };
 
 /// Nits an overlay white is drawn at in an HDR picture: BT.2408's reference white.
@@ -31,7 +31,7 @@ const SHADER: &str = r#"
 using namespace metal;
 
 struct Vtx { packed_float2 pos; packed_float2 uv; uchar4 color; };
-struct Place { float2 origin; float2 target; float scale; uint hdr; float white; float pad; };
+struct Place { float2 origin; float2 target; float scale; uint hdr; float white; uint backdrop; };
 struct Out { float4 pos [[position]]; float2 uv; float4 color; };
 
 vertex Out ov_vertex(uint id [[vertex_id]], const device Vtx* v [[buffer(0)]],
@@ -40,9 +40,34 @@ vertex Out ov_vertex(uint id [[vertex_id]], const device Vtx* v [[buffer(0)]],
     float2 px = p.origin + float2(x.pos) * p.scale;
     Out o;
     o.pos = float4(px.x / p.target.x * 2.0 - 1.0, 1.0 - px.y / p.target.y * 2.0, 0.0, 1.0);
-    o.uv = float2(x.uv);
+    // The backdrop covers the drawable: read where the pixel is.
+    o.uv = p.backdrop != 0 ? px / p.target : float2(x.uv);
     o.color = float4(x.color) / 255.0;
     return o;
+}
+
+struct Full { float4 pos [[position]]; float2 uv; };
+
+vertex Full ov_full(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    Full o;
+    o.pos = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+// One direction of a Gaussian, sigma 4 texels.
+fragment float4 ov_blur(Full i [[stage_in]], texture2d<float> t [[texture(0)]],
+                        constant float2& step [[buffer(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (int k = -8; k <= 8; k++) {
+        float w = exp(-float(k * k) / 32.0);
+        sum += w * t.sample(s, i.uv + step * float(k));
+        total += w;
+    }
+    return sum / total;
 }
 
 static float3 linear_from_srgb(float3 c) {
@@ -58,7 +83,8 @@ fragment float4 ov_fragment(Out i [[stage_in]], texture2d<float> t [[texture(0)]
                             constant Place& p [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     float4 c = i.color * t.sample(s, i.uv);
-    if (p.hdr == 0 || c.a <= 0.0) { return c; }
+    // The backdrop is the picture, already in the drawable's encoding.
+    if (p.hdr == 0 || p.backdrop != 0 || c.a <= 0.0) { return c; }
     // BT.709 to BT.2020 primaries (ITU-R BT.2087).
     const float3x3 to2020 = float3x3(float3(0.6274, 0.0691, 0.0164),
                                      float3(0.3293, 0.9195, 0.0880),
@@ -67,6 +93,11 @@ fragment float4 ov_fragment(Out i [[stage_in]], texture2d<float> t [[texture(0)]
     return float4(pq_from_linear(rgb * p.white) * c.a, c.a);
 }
 "#;
+
+/// The texture standing for the picture behind the overlay, blurred: glass is drawn with it.
+pub(super) const BACKDROP: TextureId = TextureId::User(1);
+/// Blur passes, each across and then down.
+const BLUR_PASSES: usize = 2;
 
 /// Where the overlay's points land in the drawable: `origin` in pixels, `scale` pixels a point.
 /// Laid out as the shader's struct, whose `float2`s sit on 8 bytes.
@@ -78,12 +109,13 @@ pub(super) struct Place {
     scale: f32,
     hdr: u32,
     white: f32,
-    pad: f32,
+    /// 1 while drawing with the backdrop.
+    backdrop: u32,
 }
 
 impl Place {
     pub(super) fn new(origin: [f32; 2], scale: f32, target: [f32; 2], hdr: bool) -> Self {
-        Self { origin, target, scale, hdr: u32::from(hdr), white: HDR_WHITE_NITS, pad: 0.0 }
+        Self { origin, target, scale, hdr: u32::from(hdr), white: HDR_WHITE_NITS, backdrop: 0 }
     }
 
     /// `rect` (points) as a scissor in the drawable's pixels, clipped to it; `None` when empty.
@@ -106,10 +138,13 @@ type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 pub(super) struct Painter {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
-    /// One per drawable format.
-    pipelines: Vec<(MTLPixelFormat, Pipeline)>,
+    /// One per fragment function and format.
+    pipelines: Vec<((&'static str, MTLPixelFormat), Pipeline)>,
     textures: HashMap<TextureId, Texture>,
     pass: Retained<MTLRenderPassDescriptor>,
+    /// The blur's two textures, at the backdrop's size and format.
+    blur: Option<(Texture, Texture)>,
+    blur_pass: Retained<MTLRenderPassDescriptor>,
 }
 
 impl Painter {
@@ -121,10 +156,17 @@ impl Painter {
         // Over the picture already drawn.
         attachment.setLoadAction(MTLLoadAction::Load);
         attachment.setStoreAction(MTLStoreAction::Store);
-        Some(Self { device, library, pipelines: Vec::new(), textures: HashMap::new(), pass })
+        let blur_pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: as above.
+        let attachment = unsafe { blur_pass.colorAttachments().objectAtIndexedSubscript(0) };
+        // Every pixel is written.
+        attachment.setLoadAction(MTLLoadAction::DontCare);
+        attachment.setStoreAction(MTLStoreAction::Store);
+        Some(Self { device, library, pipelines: Vec::new(), textures: HashMap::new(), pass, blur: None, blur_pass })
     }
 
-    /// Applies egui's texture changes, then draws `primitives` into `target` at `place`.
+    /// Applies egui's texture changes, then draws `primitives` into `target` at `place`; glass
+    /// with `backdrop` blurred, or not at all without it.
     pub(super) fn paint(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,
@@ -132,16 +174,53 @@ impl Painter {
         place: Place,
         primitives: &[ClippedPrimitive],
         delta: &TexturesDelta,
+        backdrop: Option<&ProtocolObject<dyn MTLTexture>>,
     ) {
         for (id, deltas) in &delta.set {
             for d in deltas {
                 self.set_texture(*id, d);
             }
         }
-        self.draw(commands, target, place, primitives);
+        let blurred = backdrop.and_then(|b| self.blurred(commands, b));
+        self.draw(commands, target, place, primitives, blurred);
         for id in &delta.free {
             self.textures.remove(id);
         }
+    }
+
+    /// `source` blurred, in a texture of the painter's.
+    fn blurred(&mut self, commands: &ProtocolObject<dyn MTLCommandBuffer>, source: &ProtocolObject<dyn MTLTexture>) -> Option<Texture> {
+        let (width, height, format) = (source.width(), source.height(), source.pixelFormat());
+        if !self.blur.as_ref().is_some_and(|(a, _)| a.width() == width && a.height() == height && a.pixelFormat() == format) {
+            // SAFETY: a 2D descriptor with the source's non-zero size.
+            let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false) };
+            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+            descriptor.setStorageMode(MTLStorageMode::Private);
+            self.blur = Some((self.device.newTextureWithDescriptor(&descriptor)?, self.device.newTextureWithDescriptor(&descriptor)?));
+        }
+        let (across, down) = self.blur.clone()?;
+        let pipeline = self.pipeline("ov_full", "ov_blur", format, false)?;
+        let mut from: &ProtocolObject<dyn MTLTexture> = source;
+        for _ in 0..BLUR_PASSES {
+            for (to, step) in [(&across, [1.0 / width as f32, 0.0]), (&down, [0.0, 1.0 / height as f32])] {
+                // SAFETY: index 0 is always a valid colour attachment slot.
+                unsafe { self.blur_pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(Some(to));
+                let encoder = commands.renderCommandEncoderWithDescriptor(&self.blur_pass)?;
+                encoder.setRenderPipelineState(&pipeline);
+                // SAFETY: `ov_blur` takes a texture at 0 and a float2 at buffer 0; three
+                // vertices make the full-screen triangle `ov_full` spells out.
+                unsafe {
+                    encoder.setFragmentTexture_atIndex(Some(from), 0);
+                    encoder.setFragmentBytes_length_atIndex(NonNull::from(&step).cast(), 8, 0);
+                    encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+                }
+                encoder.endEncoding();
+                from = to;
+            }
+        }
+        // SAFETY: as above; the descriptor must not keep the texture alive.
+        unsafe { self.blur_pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
+        Some(down)
     }
 
     fn draw(
@@ -150,23 +229,27 @@ impl Painter {
         target: &ProtocolObject<dyn MTLTexture>,
         place: Place,
         primitives: &[ClippedPrimitive],
+        backdrop: Option<Texture>,
     ) {
         // Every mesh's triangles, indices spelled out: a few thousand vertices a frame at most.
         let mut vertices: Vec<Vertex> = Vec::new();
         let mut draws = Vec::new();
         for p in primitives {
             let Primitive::Mesh(mesh) = &p.primitive else { continue };
-            let (Some(scissor), Some(texture)) = (place.scissor(p.clip_rect), self.textures.get(&mesh.texture_id)) else {
+            let is_backdrop = mesh.texture_id == BACKDROP;
+            let texture = if is_backdrop { backdrop.as_ref() } else { self.textures.get(&mesh.texture_id) };
+            let (Some(scissor), Some(texture)) = (place.scissor(p.clip_rect), texture) else {
                 continue;
             };
             let start = vertices.len();
             vertices.extend(mesh.indices.iter().filter_map(|&i| mesh.vertices.get(i as usize).copied()));
-            draws.push((scissor, texture.clone(), start, vertices.len() - start));
+            let place = Place { backdrop: u32::from(is_backdrop), ..place };
+            draws.push((scissor, texture.clone(), place, start, vertices.len() - start));
         }
         if vertices.is_empty() {
             return;
         }
-        let Some(pipeline) = self.pipeline(target.pixelFormat()) else { return };
+        let Some(pipeline) = self.pipeline("ov_vertex", "ov_fragment", target.pixelFormat(), true) else { return };
         // SAFETY: `vertices` is plain data of the given length, copied by Metal.
         let Some(buffer) = (unsafe {
             self.device.newBufferWithBytes_length_options(
@@ -184,15 +267,15 @@ impl Painter {
         unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
         let Some(encoder) = encoder else { return };
         encoder.setRenderPipelineState(&pipeline);
-        let place_ptr = NonNull::from(&place).cast();
         let place_len = std::mem::size_of::<Place>();
         // SAFETY: buffer 0 holds `Vtx`s laid out as `Vertex` (two float2 and four bytes, packed);
         // `Place` matches the shader's struct; texture slot 0 exists in the fragment function.
         unsafe {
             encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
-            encoder.setVertexBytes_length_atIndex(place_ptr, place_len, 1);
-            encoder.setFragmentBytes_length_atIndex(place_ptr, place_len, 0);
-            for (scissor, texture, start, count) in draws {
+            for (scissor, texture, place, start, count) in draws {
+                let place_ptr = NonNull::from(&place).cast();
+                encoder.setVertexBytes_length_atIndex(place_ptr, place_len, 1);
+                encoder.setFragmentBytes_length_atIndex(place_ptr, place_len, 0);
                 encoder.setScissorRect(scissor);
                 encoder.setFragmentTexture_atIndex(Some(&texture), 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, start, count);
@@ -201,25 +284,28 @@ impl Painter {
         encoder.endEncoding();
     }
 
-    /// A pipeline drawing premultiplied colour over `format`.
-    fn pipeline(&mut self, format: MTLPixelFormat) -> Option<Pipeline> {
-        if let Some((_, p)) = self.pipelines.iter().find(|(f, _)| *f == format) {
+    /// A pipeline of `vertex` and `fragment` into `format`, drawing premultiplied colour over
+    /// what is there when `blend`.
+    fn pipeline(&mut self, vertex: &'static str, fragment: &'static str, format: MTLPixelFormat, blend: bool) -> Option<Pipeline> {
+        if let Some((_, p)) = self.pipelines.iter().find(|(k, _)| *k == (fragment, format)) {
             return Some(p.clone());
         }
         let function = |name: &str| self.library.newFunctionWithName(&NSString::from_str(name));
         let descriptor = MTLRenderPipelineDescriptor::new();
-        descriptor.setVertexFunction(function("ov_vertex").as_deref());
-        descriptor.setFragmentFunction(function("ov_fragment").as_deref());
+        descriptor.setVertexFunction(function(vertex).as_deref());
+        descriptor.setFragmentFunction(function(fragment).as_deref());
         // SAFETY: index 0 is always a valid colour attachment slot.
         let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
         attachment.setPixelFormat(format);
-        attachment.setBlendingEnabled(true);
-        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
-        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        if blend {
+            attachment.setBlendingEnabled(true);
+            attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+            attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+            attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        }
         let pipeline = self.device.newRenderPipelineStateWithDescriptor_error(&descriptor).ok()?;
-        self.pipelines.push((format, pipeline.clone()));
+        self.pipelines.push(((fragment, format), pipeline.clone()));
         Some(pipeline)
     }
 
