@@ -193,6 +193,46 @@ fn outline_below(rect: Rect, arrow_x: Option<f32>) -> Vec<Pos2> {
     points
 }
 
+/// A popover's way in: from this scale at its arrow's tip, over this long.
+const APPEAR_SCALE: f32 = 0.85;
+const APPEAR: f64 = 0.2;
+/// A submenu only fades in, faster (PopMenu's 0.1 s).
+const SUBMENU_APPEAR: f64 = 0.1;
+
+/// Brings the popover drawn in `ui` into view: faded in and, when it has an arrow, grown from
+/// the arrow's `tip`. Counted from the first pass it is drawn after one it wasn't, so a
+/// popover opened again comes in again.
+pub(super) fn appear(ui: &mut egui::Ui, tip: Option<Pos2>) {
+    let ctx = ui.ctx().clone();
+    let key = ui.layer_id().id.with("appear");
+    let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|i| i.time));
+    let since = match ctx.data(|d| d.get_temp::<(u64, f64)>(key)) {
+        Some((last, since)) if last + 1 >= pass => since,
+        _ => now,
+    };
+    ctx.data_mut(|d| d.insert_temp(key, (pass, since)));
+    let span = if tip.is_some() { APPEAR } else { SUBMENU_APPEAR };
+    let t = (((now - since) / span) as f32).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    let eased = egui::emath::easing::cubic_out(t);
+    ui.multiply_opacity(eased);
+    if let Some(tip) = tip {
+        // Scaled about the tip: p ↦ s·p + (1 − s)·tip. The pointer is tested through it too.
+        let s = APPEAR_SCALE + (1.0 - APPEAR_SCALE) * eased;
+        ctx.set_transform_layer(ui.layer_id(), egui::emath::TSTransform::new(tip.to_vec2() * (1.0 - s), s));
+    }
+}
+
+/// Where the arrow of a popover at `rect` points: its tip.
+pub(super) fn tip(rect: Rect, arrow_x: f32, edge: Edge) -> Pos2 {
+    match edge {
+        Edge::Below => pos2(arrow_x, rect.top() - ARROW.y),
+        Edge::Above => pos2(arrow_x, rect.bottom() + ARROW.y),
+    }
+}
+
 /// Whether the pointer went down this pass outside every one of `inside` and `anchor`.
 pub(super) fn pressed_outside(ctx: &Context, inside: &[Rect], anchor: Rect) -> bool {
     ctx.input(|i| {
@@ -253,6 +293,7 @@ pub(super) fn panel(ctx: &Context, id: Id, anchor: Rect, blocks: &[Block], icons
     Area::new(id).fixed_pos(rect.min).order(Order::Foreground).show(ctx, |ui| {
         let rect = Rect::from_min_size(ui.max_rect().min, rect.size());
         ui.allocate_exact_size(rect.size(), Sense::hover());
+        appear(ui, Some(tip(rect, arrow_x, Edge::Below)));
         let painter = ui.painter();
         chrome(painter, rect, Some((arrow_x, Edge::Below)));
         let left = rect.left() + PANEL_PAD;

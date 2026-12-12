@@ -278,8 +278,10 @@ fn draw_level(
         let rect = Rect::from_min_size(ui.max_rect().min, laid.size);
         ui.allocate_exact_size(rect.size(), Sense::hover());
         let at = rect.min.to_vec2();
+        let arrow = arrow.map(|(x, edge)| (x + rect.left() - frame.left(), edge));
+        popover::appear(ui, arrow.map(|(x, edge)| popover::tip(rect, x, edge)));
         let painter = ui.painter();
-        popover::chrome(painter, rect, arrow.map(|(x, edge)| (x + rect.left() - frame.left(), edge)));
+        popover::chrome(painter, rect, arrow);
         for y in &laid.dividers {
             painter.hline(rect.left() + PAD..=rect.right() - PAD, rect.top() + y, Stroke::new(1.0, Color32::from_white_alpha(25)));
         }
@@ -467,6 +469,33 @@ mod tests {
         step(vec![egui::Event::PointerMoved(colour_row)]);
         step(vec![]);
         assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![1]));
+    }
+
+    #[test]
+    fn a_menu_grows_in_from_its_arrow_and_does_so_again_when_reopened() {
+        let ctx = Context::default();
+        let sections = vec![rows(vec![item("mute", "静音")])];
+        let anchor = Rect::from_min_size(pos2(484.0, 12.0), vec2(32.0, 32.0));
+        let id = Id::unique("test.appear");
+        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0), Edge::Below, &Icons::new());
+        let scale = || ctx.layer_transform_to_global(egui::LayerId::new(Order::Foreground, id)).map(|t| t.scaling);
+        let frame = 1.0 / 60.0;
+        pass(&ctx, 0.0, vec![], draw);
+        pass(&ctx, frame, vec![], draw);
+        assert!(scale().is_some_and(|s| s < 0.95), "small at first: {:?}", scale());
+        let mut time = frame;
+        while time < 0.3 {
+            time += frame;
+            pass(&ctx, time, vec![], draw);
+        }
+        // Full size: egui keeps no transform for the identity.
+        assert_eq!(scale().unwrap_or(1.0), 1.0);
+
+        // Closed for a pass, then open again: it comes in again.
+        pass(&ctx, time + frame, vec![], |_| Outcome::default());
+        pass(&ctx, time + frame * 2.0, vec![], draw);
+        pass(&ctx, time + frame * 3.0, vec![], draw);
+        assert!(scale().is_some_and(|s| s < 0.95), "small again: {:?}", scale());
     }
 
     #[test]
