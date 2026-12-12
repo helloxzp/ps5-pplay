@@ -48,7 +48,6 @@ struct VideoLayerView: PlatformViewWrapper {
     @AppStorage(SettingKey.colorRange) private var colorRange = ColorRange.auto
     @AppStorage(SettingKey.colorGamut) private var colorGamut = ColorGamut.standard
     @AppStorage(SettingKey.hdrColorRange) private var hdrColorRange = ColorRange.auto
-    @AppStorage(SettingKey.presentMode) private var present = PresentMode.direct
     @AppStorage(SettingKey.superResolution) private var superResolution = SuperResolution.off
     @AppStorage(SettingKey.superSampling) private var superSampling = SuperSampling.off
 
@@ -67,8 +66,6 @@ struct VideoLayerView: PlatformViewWrapper {
         /// `PictureColor.layerCode`s, for SDR and HDR streams; rp-media reads the one that applies.
         var color = 0 { didSet { metal.setValue(color, forKey: "rpColor") } }
         var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
-        /// Read by rp-media when a game starts.
-        var present = PresentMode.direct { didSet { metal.setValue(present.rawValue, forKey: "rpPresent") } }
         var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
         var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
         var fit = PictureFit.fit { didSet { if fit != oldValue { place() } } }
@@ -206,7 +203,6 @@ struct VideoLayerView: PlatformViewWrapper {
         view.chroma = chroma
         view.color = PictureColor.layerCode(colorRange, colorGamut)
         view.hdrColor = PictureColor.layerCode(hdrColorRange)
-        view.present = present
         view.superResolution = superResolution
         view.superSampling = superSampling
         view.fit = fit

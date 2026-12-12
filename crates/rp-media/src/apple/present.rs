@@ -617,32 +617,25 @@ impl Presenter {
         if let (Some(value), None) = (env.as_deref(), forced) {
             eprintln!("rp-media: {PRESENT_ENV}={value} is not a present mode, using the default");
         }
-        // The person's Present Mode; the environment still wins, for measuring.
-        let choice = PresentChoice::from_code(layer_int(&layer, ns_string!("rpPresent")));
-        let mode = forced.unwrap_or_else(|| if choice == PresentChoice::DisplayLink { "link" } else { default_present(&layer) });
+        let mode = forced.unwrap_or_else(|| default_present(&layer));
         let display_link = mode == "link" && AnyClass::get(c"CAMetalDisplayLink").is_some();
 
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         layer.setDevice(Some(&device));
-        let max_drawables =
-            DrawableLedger::depth(
-                env_parse::<usize>(MAX_DRAWABLES_ENV)
-                    .or((choice == PresentChoice::DoubleBuffered && !display_link).then_some(2)),
-                display_link,
-            );
+        let max_drawables = DrawableLedger::depth(env_parse::<usize>(MAX_DRAWABLES_ENV), display_link);
         layer.setMaximumDrawableCount(max_drawables);
         layer.setFramebufferOnly(true);
         layer.setPresentsWithTransaction(false);
         // Belt and braces for the wait in `draw`: never block forever inside nextDrawable.
         layer.setAllowsNextDrawableTimeout(true);
-        // The fallback presents on decode-complete instead of holding the frame for the layer's
-        // own vsync slot; the display link already runs on the display's clock. macOS only: iOS
-        // always syncs.
+        // Synced to the refresh (macOS; iOS always syncs). Measured with rp play on an M4 Max,
+        // 1080p60, drawable to glass (2026-12-12, tmp/lat): full screen 6 ms and no frame
+        // dropped in 30 s, where the drawable covers the screen and the compositor steps aside;
+        // in a window 22 ms, against 28 ms and as many drops unsynced. Unsynced full screen
+        // reports no presented time at all, and may tear.
         #[cfg(target_os = "macos")]
-        layer.setDisplaySyncEnabled(
-            env_parse::<u8>(DISPLAY_SYNC_ENV).map_or(display_link || choice == PresentChoice::DirectVSync, |v| v != 0),
-        );
+        layer.setDisplaySyncEnabled(env_parse::<u8>(DISPLAY_SYNC_ENV) != Some(0));
         CATransaction::commit();
         CATransaction::flush();
 
@@ -1680,33 +1673,6 @@ fn layer_flag(layer: &CAMetalLayer, key: &NSString) -> bool {
     // for a key nobody set.
     let value: Option<Retained<AnyObject>> = unsafe { msg_send![layer, valueForKey: key] };
     value.is_some_and(|v| v.downcast_ref::<NSNumber>().is_some_and(|n| n.boolValue()))
-}
-
-/// How the person chose frames to be put on screen: the app's Present Mode, `rpPresent` on the
-/// layer, read once when the sink is made. Each is one of the configurations measured on an M4
-/// Max (2026-12-12); the env overrides ([`PRESENT_ENV`], [`MAX_DRAWABLES_ENV`],
-/// [`DISPLAY_SYNC_ENV`]) still win.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PresentChoice {
-    /// The default: drawn on decode, three drawables, no wait for the refresh.
-    Direct,
-    /// As `Direct`, waiting for the display's refresh.
-    DirectVSync,
-    /// As `Direct` with two drawables: lowest latency, drops when one is late.
-    DoubleBuffered,
-    /// `CAMetalDisplayLink` paces the frames.
-    DisplayLink,
-}
-
-impl PresentChoice {
-    fn from_code(code: i64) -> Self {
-        match code {
-            1 => Self::DoubleBuffered,
-            2 => Self::DisplayLink,
-            3 => Self::DirectVSync,
-            _ => Self::Direct,
-        }
-    }
 }
 
 /// An integer the layer's owner stored on the layer under `key`; 0 when nobody set it.

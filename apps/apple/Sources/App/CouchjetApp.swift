@@ -206,7 +206,6 @@ private struct StreamMenu: View {
         Menu("Color") { PictureOptionPickers(group: .color, asMenu: true) }
         PictureOptionPickers(group: .shape, asMenu: true)
         Menu("Enhancement") { PictureOptionPickers(group: .enhance, asMenu: true) }
-        PictureOptionPickers(group: .present, asMenu: true)
         PictureOptionPickers(group: .monitor, asMenu: true)
         Divider()
         SoundMenu()

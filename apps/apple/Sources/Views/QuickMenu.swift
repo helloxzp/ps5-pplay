@@ -141,9 +141,6 @@ struct QuickMenu: View {
                 .submenu(String(localized: "Picture Fit"), symbol: "aspectratio") {
                     PopMenu.choices(SettingKey.pictureFit, PictureFit.fit)
                 },
-                .submenu(String(localized: "Present Mode"), symbol: "display") {
-                    PopMenu.choices(SettingKey.presentMode, PresentMode.direct)
-                },
                 .submenu(String(localized: "Performance Monitor"), symbol: "gauge.with.dots.needle.67percent") {
                     PopMenu.choices(SettingKey.performanceMonitor, PerformanceMonitor.off)
                 },
@@ -240,7 +237,6 @@ struct QuickMenu: View {
                                 PictureOptionPickers(group: .enhance, asMenu: true)
                             }
                             PictureOptionPickers(group: .shape, asMenu: true)
-                            PictureOptionPickers(group: .present, asMenu: true)
                             PictureOptionPickers(group: .monitor, asMenu: true)
                         }
                     }

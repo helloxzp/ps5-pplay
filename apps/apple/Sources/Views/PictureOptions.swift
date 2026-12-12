@@ -129,35 +129,6 @@ enum SharpenLevel: Int, SettingOption {
     }
 }
 
-/// How a decoded frame is put on screen, read by rp-media when a game starts (`rpPresent` on the
-/// layer, rp-media's `PresentChoice`). Measured on an M4 Max, built-in display at 120 Hz, 1080p60
-/// (2026-12-12), frames shown a second and drawable to glass: Direct 60.4 and 22 ms; with Vertical
-/// Sync 60.3 and 23 ms; Double Buffered 43.7 and 6 ms; Display Link 59.6 and 42 ms. The display
-/// link pinned to 60 Hz showed nothing, and without vertical sync 21 frames a second: not offered.
-enum PresentMode: Int, SettingOption {
-    // Raw values are what Settings stores and the layer carries; the order here is the menu's.
-    case direct = 0, directVSync = 3, doubleBuffered = 1, displayLink = 2
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .direct: String(localized: "Direct")
-        case .directVSync: String(localized: "Direct with Vertical Sync")
-        case .doubleBuffered: String(localized: "Double Buffered")
-        case .displayLink: String(localized: "Display Link")
-        }
-    }
-
-    var note: String? {
-        switch self {
-        case .direct: String(localized: "Each frame goes up as soon as it is decoded. The best balance: every frame shown, about 22 ms.")
-        case .directVSync: String(localized: "As Direct, but each frame waits for the screen's refresh. No tearing, about 1 ms more.")
-        case .doubleBuffered: String(localized: "Two drawables instead of three: about 6 ms, but frames are dropped when one is late.")
-        case .displayLink: String(localized: "The screen's own clock paces the frames. The steadiest, about 42 ms.")
-        }
-    }
-}
-
 /// What is shown over the game of how the stream is doing.
 enum PerformanceMonitor: Int, SettingOption {
     case off, minimal, detailed, metalHUD
@@ -199,7 +170,7 @@ enum PictureOptions {
 /// setting directly; the video layer follows the settings.
 struct PictureOptionPickers: View {
     /// `shape`: Picture fit. `enhance`: the filters and MetalFX. `color` and `present` alone.
-    enum Group { case shape, enhance, sharpen, color, present, monitor }
+    enum Group { case shape, enhance, sharpen, color, monitor }
     let group: Group
     var asMenu = false
     /// No HDR switch: the console or the screen can't show HDR.
@@ -216,7 +187,6 @@ struct PictureOptionPickers: View {
     @AppStorage(SettingKey.colorGamut) private var gamut = ColorGamut.standard
     @AppStorage(SettingKey.hdrColorRange) private var hdrRange = ColorRange.auto
     @AppStorage(SettingKey.hdr) private var hdrOn = true
-    @AppStorage(SettingKey.presentMode) private var present = PresentMode.direct
     @AppStorage(SettingKey.performanceMonitor) private var monitor = PerformanceMonitor.off
 
     var body: some View {
@@ -242,8 +212,6 @@ struct PictureOptionPickers: View {
                 sdr
                 hdr
             }
-        case .present:
-            rows.choice(String(localized: "Present Mode"), "presentMode", $present)
         case .monitor:
             rows.choice(String(localized: "Performance Monitor"), "performanceMonitor", $monitor)
         }

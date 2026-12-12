@@ -82,8 +82,6 @@ enum SettingKey {
     static let superSampling = "picture.superSampling"
     /// What is shown over the game of how the stream is doing (`PerformanceMonitor`).
     static let performanceMonitor = "picture.performanceMonitor"
-    /// How frames are put on screen (`PresentMode`), from the next game.
-    static let presentMode = "picture.presentMode"
     /// The bar over the game stays up instead of hiding after a moment (its pin button).
     static let barPinned = "stream.barPinned"
     /// Mac: the library window steps aside while a game window is open (on by default).
@@ -716,7 +714,6 @@ private struct PicturePage: View {
                         bitrateMbps = min(max(clampedMbps + $0 * StreamBitrate.stepMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps)
                     }) {}
                 }
-                PictureOptionPickers(group: .present)
                 PictureOptionPickers(group: .monitor)
             }
             Section {

@@ -156,12 +156,19 @@ enum PictureGeometry {
     /// `pixelScale`), and the part of the drawable on screen in unit coordinates (top left
     /// origin), for `contentsRect`. Nil while the view has no size.
     ///
-    /// The drawable always holds the whole 16:9 picture: a fixed shape only narrows the part shown.
-    /// `drawableHeight` fixes its height in pixels instead (Super Resolution).
+    /// Fit, unpinched, takes the view's own shape and the presenter draws the bars: a drawable
+    /// that covers the screen lets a full-screen window skip the compositor (drawable to glass 6
+    /// against 28 ms, rp play on an M4 Max, 2026-12-12, tmp/lat). Otherwise the drawable holds
+    /// the whole 16:9 picture and a fixed shape only narrows the part shown. `drawableHeight`
+    /// fixes its height in pixels instead (Super Resolution).
     static func layer(in size: CGSize, fit: PictureFit, zoom: PictureZoom, pixelScale: CGFloat,
                       drawableHeight: CGFloat? = nil) -> (drawable: CGSize, contentsRect: CGRect)? {
         let base = pictureRect(in: size, fit: fit)
         guard base.width >= 1 else { return nil }
+        if fit == .fit, !zoom.isZoomed, drawableHeight == nil {
+            let drawable = CGSize(width: (size.width * pixelScale).rounded(), height: (size.height * pixelScale).rounded())
+            return (drawable, CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
         let height = drawableHeight ?? (base.height * pixelScale).rounded()
         let drawable = CGSize(width: (height * aspect).rounded(), height: height)
         let picture = zoomedRect(in: size, fit: fit, zoom: zoom)

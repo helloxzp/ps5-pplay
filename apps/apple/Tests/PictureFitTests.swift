@@ -62,9 +62,13 @@ struct PictureFitTests {
     }
 
     @Test func layerShowsTheOnScreenPartOfAFullSizeDrawable() throws {
+        // Fit covers the view, bars and all, so full screen can skip the compositor.
         let fit = try #require(PictureGeometry.layer(in: iPad, fit: .fit, zoom: .none, pixelScale: 2))
-        #expect(fit.drawable == CGSize(width: 2048, height: 1152))
+        #expect(fit.drawable == CGSize(width: 2048, height: 1536))
         #expect(fit.contentsRect == CGRect(x: 0, y: 0, width: 1, height: 1))
+        // Pinched, it holds the picture again and shows the part on screen.
+        let pinched = try #require(PictureGeometry.layer(in: iPad, fit: .fit, zoom: PictureZoom(scale: 1.5), pixelScale: 2))
+        #expect(near(pinched.drawable.width / pinched.drawable.height, 16 / 9, 0.01))
 
         let fill = try #require(PictureGeometry.layer(in: iPad, fit: .fill, zoom: .none, pixelScale: 2))
         // Drawn at the size it is shown, so the crop costs no scaling.

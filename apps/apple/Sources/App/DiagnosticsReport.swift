@@ -165,7 +165,7 @@ enum DiagnosticsReport {
     /// The settings worth a line: what changes the picture, the sound path and the input path.
     static let settingKeys = [
         SettingKey.quality, SettingKey.hdr, SettingKey.frameRate, SettingKey.bitrateManual, SettingKey.bitrateMbps, SettingKey.generatedFrames, SettingKey.sharpen,
-        SettingKey.superResolution, SettingKey.superSampling, SettingKey.presentMode,
+        SettingKey.superResolution, SettingKey.superSampling,
         SettingKey.colorRange, SettingKey.colorGamut, SettingKey.hdrColorRange, SettingKey.deband, SettingKey.chroma, SettingKey.microphone, SettingKey.haptics,
         SettingKey.adaptiveTriggers, SettingKey.triggerStrength, SettingKey.gyroFeedback, SettingKey.touchpadFeedback, SettingKey.stickCorrection, SettingKey.soundVolume, SettingKey.muteInBackground, SettingKey.performanceMonitor, SettingKey.rememberWindowPlace, SettingKey.quickLaunch,SettingKey.keyboardMouse, SettingKey.pictureInPicture,
     ]
