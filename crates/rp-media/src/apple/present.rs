@@ -102,6 +102,8 @@ pub(super) enum Pace {
 /// (`CAMetalDisplayLink.preferredFrameLatency`). Diagnostic override: `RP_MEDIA_LINK_LATENCY`.
 const LINK_FRAME_LATENCY: f32 = 1.0;
 const LINK_LATENCY_ENV: &str = "RP_MEDIA_LINK_LATENCY";
+/// Diagnostic: `0` draws no overlay at all.
+const OVERLAY_ENV: &str = "RP_MEDIA_OVERLAY";
 
 /// Callback rate asked of the display link as (minimum, maximum, preferred) Hz. The minimum
 /// keeps an adaptive-refresh display from settling below a 60 fps stream; preferring the
@@ -930,7 +932,11 @@ impl Presenter {
         // keep the drawable's texture alive until the next frame.
         unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
         let device = self.device.clone();
-        let mut overlay = self.overlay.take().unwrap_or_else(|| super::overlay::Overlay::new(device).ok_or(()));
+        // Diagnostic: `RP_MEDIA_OVERLAY=0` leaves the overlay out, to measure the picture alone.
+        let mut overlay = self.overlay.take().unwrap_or_else(|| {
+            let off = std::env::var(OVERLAY_ENV).is_ok_and(|v| v == "0");
+            if off { Err(()) } else { super::overlay::Overlay::new(device).ok_or(()) }
+        });
         if let Ok(overlay) = &mut overlay {
             let layer = self.layer.clone();
             let planes = (&*luma_tex, &*chroma_tex);
