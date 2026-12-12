@@ -160,6 +160,10 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
         }
     });
 
+    if bar.window_controls {
+        window_controls(ctx, t, swallowing, actions);
+    }
+
     // What a click or a hold opened, until a choice, a press elsewhere or the bar going.
     let Some(open) = popped(ctx) else { return };
     if !bar.shown {
@@ -186,6 +190,52 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
     } else if outcome.dismissed {
         set_popped(ctx, None, actions);
     }
+}
+
+/// The window's three buttons where AppKit puts them: 12 points across, 20 apart, centred 14
+/// from the top left; their marks show while the pointer is over any of them.
+fn window_controls(ctx: &Context, t: f32, swallowing: bool, actions: &mut Vec<(String, Rect)>) {
+    const BUTTONS: [(&str, Color32); 3] = [
+        ("win.close", Color32::from_rgb(255, 95, 87)),
+        ("win.minimize", Color32::from_rgb(254, 188, 46)),
+        ("win.fullscreen", Color32::from_rgb(40, 200, 64)),
+    ];
+    const DIAMETER: f32 = 12.0;
+    let group = Rect::from_min_size(pos2(4.0, 4.0), vec2(60.0, 20.0));
+    Area::new(Id::unique("bar.window")).fixed_pos(group.min).order(Order::Middle).movable(false).show(ctx, |ui| {
+        ui.allocate_exact_size(group.size(), Sense::hover());
+        let over = ui.rect_contains_pointer(group);
+        let painter = ui.painter();
+        let mark = Color32::from_black_alpha(140).gamma_multiply(t);
+        for (i, (id, color)) in BUTTONS.into_iter().enumerate() {
+            let c = pos2(14.0 + 20.0 * i as f32, 14.0);
+            let rect = Rect::from_center_size(c, Vec2::splat(DIAMETER + 4.0));
+            let response = ui.interact(rect, Id::unique(id), Sense::click());
+            let pressed = response.is_pointer_button_down_on();
+            let fill = if pressed { color.linear_multiply(0.75) } else { color };
+            painter.circle(c, DIAMETER / 2.0, fill.gamma_multiply(t), Stroke::new(0.5, Color32::from_black_alpha(40).gamma_multiply(t)));
+            if over {
+                let stroke = Stroke::new(1.1, mark);
+                match i {
+                    0 => {
+                        painter.line_segment([c + vec2(-2.8, -2.8), c + vec2(2.8, 2.8)], stroke);
+                        painter.line_segment([c + vec2(-2.8, 2.8), c + vec2(2.8, -2.8)], stroke);
+                    }
+                    1 => {
+                        painter.line_segment([c + vec2(-3.2, 0.0), c + vec2(3.2, 0.0)], stroke);
+                    }
+                    _ => {
+                        // Two corners pointing apart: full screen.
+                        painter.add(egui::Shape::convex_polygon(vec![c + vec2(-3.2, -3.2), c + vec2(1.4, -3.2), c + vec2(-3.2, 1.4)], mark, Stroke::NONE));
+                        painter.add(egui::Shape::convex_polygon(vec![c + vec2(3.2, 3.2), c + vec2(-1.4, 3.2), c + vec2(3.2, -1.4)], mark, Stroke::NONE));
+                    }
+                }
+            }
+            if response.clicked() && !swallowing && t > 0.5 {
+                actions.push((id.to_string(), rect));
+            }
+        }
+    });
 }
 
 /// A popover of the bar's, and what it opened from.
@@ -359,7 +409,27 @@ mod tests {
             status: Status { icon: String::new(), text: "极佳".into(), detail: Some("12 ms · 60 fps".into()), help: String::new(), details: vec![] },
             battery: Some(Battery { icon: String::new(), text: "85%".into(), low: false, help: String::new() }),
             buttons: ["mic", "sound", "ps", "menu", "pin", "end"].map(button).to_vec(),
+            window_controls: true,
         }
+    }
+
+    #[test]
+    fn the_window_buttons_sit_at_the_top_left_and_answer() {
+        let ctx = Context::default();
+        let state = State { bar: Some(bar(true)), ..Default::default() };
+        for i in 0..40 {
+            pass(&ctx, &state, i as f64 / 60.0, vec![]);
+        }
+        let click = |at: Pos2, time: f64| {
+            pass(&ctx, &state, time, vec![egui::Event::PointerMoved(at)]);
+            pass(&ctx, &state, time + 0.02, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+            pass(&ctx, &state, time + 0.04, vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }])
+        };
+        let ids = |a: Vec<(String, Rect)>| a.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(ids(click(pos2(14.0, 14.0), 1.0)), ["win.close"]);
+        assert_eq!(ids(click(pos2(34.0, 14.0), 2.0)), ["win.minimize"]);
+        assert_eq!(ids(click(pos2(54.0, 14.0), 3.0)), ["win.fullscreen"]);
+        assert!(click(pos2(80.0, 14.0), 4.0).is_empty());
     }
 
     /// One pass at `time` with `events`; the actions and the area under (500, 30).

@@ -279,11 +279,23 @@ struct VideoLayerView: PlatformViewWrapper {
         override func mouseDown(with event: NSEvent) {
             let (x, y) = point(event)
             overlayPush(input: .button(x: x, y: y, pressed: true))
-            if !overlayWantsPointer() {
-                onClick?()
-                super.mouseDown(with: event)
+            guard !overlayWantsPointer() else { return }
+            // The strip a title bar would have drags the window, its own being hidden while
+            // the game plays (StreamView `applyTitleBar`); a press there that doesn't move it
+            // is a click like any other.
+            if y < Self.dragStrip, let window, !window.styleMask.contains(.fullScreen) {
+                let before = window.frame.origin
+                window.performDrag(with: event)
+                // AppKit took the release.
+                overlayPush(input: .button(x: x, y: y, pressed: false))
+                if window.frame.origin != before { return }
             }
+            onClick?()
+            super.mouseDown(with: event)
         }
+
+        /// A title bar's height, from the top.
+        private static let dragStrip: Float = 28
 
         override func mouseUp(with event: NSEvent) {
             let (x, y) = point(event)

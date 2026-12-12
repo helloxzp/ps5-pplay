@@ -142,6 +142,21 @@ struct StreamView: View {
         toast = Toast(symbol: "computermouse", text: String(localized: "Press Option-Command to get the pointer back."))
     }
 
+    /// While the game plays, the window's title bar (its glass strip and its three buttons) is
+    /// hidden: drawn over the picture, it kept a window from going straight to the display. The
+    /// overlay draws the buttons with the bar (`OverlayState.Bar.windowControls`) and the strip
+    /// at the top still drags the window (`VideoLayerView`). The small window has its own way.
+    private func applyTitleBar() {
+        guard let window, !inPiP else { return }
+        let own = session.phase == .streaming
+        let close = window.standardWindowButton(.closeButton)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = own
+        }
+        // NSTitlebarContainerView, which holds the strip's glass.
+        close?.superview?.superview?.isHidden = own
+    }
+
     private func clickedGame() {
         guard let window else { return }
         let game = pointerGame
@@ -203,7 +218,8 @@ struct StreamView: View {
         guard session.phase == .streaming else { return OverlayState() }
         var state = OverlayState()
         if let console = library.console(consoleID) {
-            let bar = hud(console).overlayBar(shown: hudShown)
+            var bar = hud(console).overlayBar(shown: hudShown)
+            bar.windowControls = true
             OverlaySymbols.ensure(bar.symbols)
             state.bar = bar
         }
@@ -297,6 +313,10 @@ struct StreamView: View {
         case "q.mic": toggleMic()
         case "q.sound": soundMuted.toggle()
         case "q.keyboard": keyboardMouse.toggle()
+        // The window's buttons, drawn by the overlay in place of its own (`applyTitleBar`).
+        case "win.close": window?.performClose(nil)
+        case "win.minimize": window?.miniaturize(nil)
+        case "win.fullscreen": window?.toggleFullScreen(nil)
         case _ where overlayRuns.run(id): break
         case "mic": toggleMic()
         case "sound", "mute": soundMuted.toggle()
@@ -333,6 +353,9 @@ struct StreamView: View {
                 overlayActions.handler = { id, _ in overlayAction(id) }
                 overlaySetActions(actions: overlayActions)
             }
+            .onChange(of: session.phase) { applyTitleBar() }
+            // After MiniWindow, which shows the window's buttons again as the small window ends.
+            .onChange(of: inPiP) { DispatchQueue.main.async { applyTitleBar() } }
         #else
         VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
                        fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json)
@@ -676,6 +699,9 @@ struct StreamView: View {
             // The window's first didBecomeKey can come before it is known here.
             if window?.isKeyWindow == true { library.activeStream = controlsOwner }
             if session.phase == .streaming { enterFullScreen() }
+            #if os(macOS)
+            applyTitleBar()
+            #endif
         }
         // Bad Wi-Fi or a VPN in the way gets a small notice at the bottom, and a VPN is named
         // even on a great link. Any other advice waits in the bar's status for the person to

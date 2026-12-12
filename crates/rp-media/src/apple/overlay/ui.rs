@@ -34,6 +34,10 @@ pub(super) struct Bar {
     pub battery: Option<Battery>,
     /// Round buttons, left to right.
     pub buttons: Vec<Button>,
+    /// Close, minimize and full screen at the top left, in place of the window's own, which
+    /// the app hides while the game plays so nothing sits over the picture.
+    #[serde(default)]
+    pub window_controls: bool,
 }
 
 /// The connection's word and figures; a click opens the details (`"details"`).

@@ -493,6 +493,9 @@ struct OverlayState: Encodable, Equatable {
         var status: Status
         var battery: Battery?
         var buttons: [Button]
+        /// The window's close, minimize and full screen buttons, drawn by the overlay while
+        /// the window's own are hidden (`StreamView.applyTitleBar`).
+        var windowControls = false
 
         struct Status: Encodable, Equatable {
             var icon: String
