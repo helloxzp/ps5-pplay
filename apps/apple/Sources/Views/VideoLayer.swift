@@ -147,11 +147,17 @@ struct VideoLayerView: PlatformViewWrapper {
         #if os(macOS)
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+            let center = NotificationCenter.default
+            let presentation: [Notification.Name] = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                                                     NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+            for name in [NSWindow.didChangeScreenNotification] + presentation {
+                center.removeObserver(self, name: name, object: nil)
+            }
             if let window {
-                NotificationCenter.default.addObserver(
-                    self, selector: #selector(applyScreen),
-                    name: NSWindow.didChangeScreenNotification, object: window)
+                center.addObserver(self, selector: #selector(applyScreen), name: NSWindow.didChangeScreenNotification, object: window)
+                for name in presentation {
+                    center.addObserver(self, selector: #selector(applyPresentation), name: name, object: window)
+                }
             }
             applyScreen()
             compositionWatch?.invalidate()
@@ -161,6 +167,22 @@ struct VideoLayerView: PlatformViewWrapper {
                     MainActor.assumeIsolated { self?.reportComposition() }
                 }
             }
+        }
+
+        /// Full screen and in front, the menu bar and the title bar stay away even with the
+        /// pointer at the top edge: they slid down over the picture (and took it off the direct
+        /// path). The overlay's bar has the window's buttons. Elsewhere, the system's way.
+        @objc private func applyPresentation() {
+            guard let window else { return }
+            let want: NSApplication.PresentationOptions
+            if window.styleMask.contains(.fullScreen) {
+                want = window.isKeyWindow ? [.fullScreen, .hideDock, .hideMenuBar] : [.fullScreen, .autoHideDock, .autoHideMenuBar]
+            } else if NSApp.presentationOptions.contains(.hideMenuBar) {
+                want = []
+            } else {
+                return
+            }
+            if NSApp.presentationOptions != want { NSApp.presentationOptions = want }
         }
 
         /// Polls what the window composites over the picture, with `RP_VERBOSE`.
