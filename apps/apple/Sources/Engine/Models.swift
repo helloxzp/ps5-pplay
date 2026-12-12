@@ -400,6 +400,15 @@ struct OverlayState: Encodable, Equatable {
     var monitor: Monitor?
     var bar: Bar?
     var quick: Quick?
+    var toast: Toast?
+
+    /// A short notice (`Toast`), at the top edge or the bottom one.
+    struct Toast: Encodable, Equatable {
+        var id: String
+        var symbol: String
+        var text: String
+        var top: Bool
+    }
 
     enum Monitor: Encodable, Equatable {
         /// The Metal-style performance monitor; `top` in points from the top of the view.

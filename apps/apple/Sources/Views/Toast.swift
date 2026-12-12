@@ -22,10 +22,11 @@ struct Toast: Equatable, Identifiable {
 
 extension View {
     /// Shows `toast` at `edge` for a few seconds, then clears it. A newer toast replaces the
-    /// one on screen and restarts the clock.
+    /// one on screen and restarts the clock. `drawn` false keeps only the clock and the
+    /// announcement: something else draws it (the stream overlay on the Mac).
     func toast(_ toast: Binding<Toast?>, edge: VerticalEdge = .top,
-               for duration: Duration = .seconds(2.6)) -> some View {
-        modifier(ToastHost(toast: toast, edge: edge, duration: duration))
+               for duration: Duration = .seconds(2.6), drawn: Bool = true) -> some View {
+        modifier(ToastHost(toast: toast, edge: edge, duration: duration, drawn: drawn))
     }
 }
 
@@ -33,12 +34,13 @@ private struct ToastHost: ViewModifier {
     @Binding var toast: Toast?
     let edge: VerticalEdge
     let duration: Duration
+    let drawn: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: edge == .top ? .top : .bottom) {
-                if let toast {
+                if drawn, let toast {
                     Label(toast.text, systemImage: toast.symbol)
                         .font(.body.weight(.semibold))
                         .lineLimit(1)

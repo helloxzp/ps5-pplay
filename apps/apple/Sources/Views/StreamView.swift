@@ -189,6 +189,15 @@ struct StreamView: View {
 
     /// What rp-media draws into the picture on the Mac: the stream bar and the Metal-style
     /// monitor, so that they sit in the frame rather than over the layer (see `OverlayState`).
+    /// The overlay draws the toasts while the game is in the picture; SwiftUI before that.
+    private var overlayDrawsToast: Bool {
+        #if os(macOS)
+        session.phase == .streaming
+        #else
+        false
+        #endif
+    }
+
     private var overlay: OverlayState {
         #if os(macOS)
         guard session.phase == .streaming else { return OverlayState() }
@@ -203,6 +212,10 @@ struct StreamView: View {
             let quick = overlayQuick(console)
             OverlaySymbols.ensure(quick.symbols)
             state.quick = quick
+        }
+        if let toast {
+            OverlaySymbols.ensure([toast.symbol])
+            state.toast = .init(id: toast.id.uuidString, symbol: toast.symbol, text: toast.text, top: quickMenuOpen)
         }
         return state
         #else
@@ -583,7 +596,8 @@ struct StreamView: View {
         #endif
         // Long enough to read the Wi-Fi advice, which used to hold the bar up for 6 s.
         // The quick menu's controls own the bottom edge.
-        .toast($toast, edge: quickMenuOpen ? .top : .bottom, for: .seconds(5))
+        // On the Mac the overlay draws it, so nothing sits over the picture (`overlay`).
+        .toast($toast, edge: quickMenuOpen ? .top : .bottom, for: .seconds(5), drawn: !overlayDrawsToast)
         // Over the connecting screen; goes away when the game starts, the session ends or fails,
         // or the window closes. Cancel ends the session like Stop Playing.
         .sheet(isPresented: Binding(get: { session.passcode != nil }, set: { _ in })) {

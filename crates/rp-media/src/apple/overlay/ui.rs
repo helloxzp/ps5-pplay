@@ -18,6 +18,9 @@ pub(super) struct State {
     /// The quick menu, while it is open.
     #[serde(default)]
     pub quick: Option<super::quick::Quick>,
+    /// A short notice, while the app shows it.
+    #[serde(default)]
+    pub toast: Option<super::toast::Toast>,
 }
 
 /// The stream bar at the top (`HUD` in StreamView.swift): kept while it slides away, `shown`
@@ -140,6 +143,7 @@ pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &I
         Some(quick) => super::quick::draw(ui.ctx(), size, quick, icons, &mut actions),
         None => super::quick::closed(ui.ctx()),
     }
+    super::toast::draw(ui.ctx(), size, state.toast.as_ref(), icons);
     actions
 }
 

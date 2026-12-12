@@ -14,6 +14,7 @@ mod monitor;
 mod paint;
 mod popover;
 mod quick;
+mod toast;
 mod ui;
 
 use std::collections::HashMap;
