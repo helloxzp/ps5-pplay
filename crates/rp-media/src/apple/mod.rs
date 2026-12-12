@@ -704,6 +704,10 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         if strong.present_stop.load(Relaxed) {
             return;
         }
+        // Only with no drawable on its way: a redraw holding one starved the frames behind it
+        // in a window, where each stays out ~22 ms (875 dropped in a minute, 2026-12-13).
+        // Read before `due` is locked, never under it.
+        let idle = overlay.is_dirty() && strong.flight.as_ref().is_some_and(|f| f.snapshot().idle);
         let mut due = lock(&strong.paced.due);
         let presented = strong.counters.presented.load(Relaxed);
         if presented != shown.0 {
@@ -717,7 +721,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
             let now = objc2_quartz_core::CACurrentMediaTime();
             due.front().is_none_or(|(at, _)| at - now > gap.as_secs_f64() / 2.0)
         };
-        if overlay.is_dirty()
+        if idle
             && { let gap = refresh(); shown.1.elapsed() >= gap && redrawn.elapsed() >= gap && clear_of_next(gap) }
         {
             // ponytail: nothing to draw over before the first frame; a black picture when the

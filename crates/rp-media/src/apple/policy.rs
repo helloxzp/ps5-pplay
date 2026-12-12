@@ -163,6 +163,9 @@ pub(super) struct Snapshot {
     pub probes: u64,
     /// Probes that got a drawable and re-opened the layer (`SinkStats::layer_recoveries`).
     pub recoveries: u64,
+    /// No drawable claimed and on its way, none being drawn and no frame held: a picture drawn
+    /// now takes nothing a frame would need.
+    pub idle: bool,
 }
 
 /// Whether the layer may be asked for a drawable.
@@ -269,6 +272,7 @@ impl PresentPolicy {
             settling: self.settle != Settle::Open,
             probes: self.probes,
             recoveries: self.recoveries,
+            idle: self.ledger.claimed() == 0 && self.drawing.is_none() && self.held.is_none(),
         }
     }
 

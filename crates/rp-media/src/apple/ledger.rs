@@ -124,6 +124,11 @@ impl DrawableLedger {
         self.count = self.count.saturating_sub(1);
     }
 
+    /// Drawables claimed and not yet shown.
+    pub(super) fn claimed(&self) -> u32 {
+        self.count
+    }
+
     /// Gives back the claim of a frame that was not presented after all.
     pub(super) fn release(&mut self) {
         self.count = self.count.saturating_sub(1);

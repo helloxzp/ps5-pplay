@@ -106,6 +106,8 @@ fn a_slow_call_closes_the_layer_until_a_shown_drawable_or_a_probe_reopens_it() {
         settling: false,
         probes: 2,
         recoveries: 1,
+        // The slow call's drawable is still out.
+        idle: false,
     };
     assert_eq!(p.snapshot(), want);
     // A probe that finishes after something else re-opened the layer is no recovery.
