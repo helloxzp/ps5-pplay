@@ -154,6 +154,63 @@ struct VideoLayerView: PlatformViewWrapper {
                     name: NSWindow.didChangeScreenNotification, object: window)
             }
             applyScreen()
+            compositionWatch?.invalidate()
+            compositionWatch = nil
+            if window != nil, ProcessInfo.processInfo.environment["RP_VERBOSE"] != nil {
+                compositionWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportComposition() }
+                }
+            }
+        }
+
+        /// Polls what the window composites over the picture, with `RP_VERBOSE`.
+        private var compositionWatch: Timer?
+        private var lastComposition = ""
+
+        /// Logs, when it changes, what stands between the picture and the display: macOS hands
+        /// the layer straight to the display only full screen with nothing drawn over it. Every
+        /// layer painted after it (later in the tree) that shows and overlaps it is listed.
+        private func reportComposition() {
+            guard let window, let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return }
+            let picture = metal.convert(metal.bounds, to: root)
+            var over: [String] = []
+            var passed = false
+            func walk(_ layer: CALayer) {
+                if layer === metal {
+                    passed = true
+                    return
+                }
+                guard !layer.isHidden, layer.opacity > 0.01 else { return }
+                let frame = layer.convert(layer.bounds, to: root)
+                if passed, frame.intersects(picture), Self.draws(layer) {
+                    let view = (layer.delegate as? NSView).map { String(describing: type(of: $0)) } ?? "-"
+                    over.append("\(type(of: layer))/\(view) \(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)) a=\(layer.opacity)")
+                }
+                for sub in layer.sublayers ?? [] { walk(sub) }
+            }
+            walk(root)
+            let edr = metal.wantsExtendedDynamicRangeContent
+            let report = "composition: fullscreen=\(window.styleMask.contains(.fullScreen))"
+                + " picture=\(Int(picture.minX)),\(Int(picture.minY)) \(Int(picture.width))x\(Int(picture.height))"
+                + " window=\(Int(root.bounds.width))x\(Int(root.bounds.height))"
+                + " pf=\(metal.pixelFormat.rawValue) cs=\(metal.colorspace?.name as String? ?? "-") edr=\(edr)"
+                + " opaque=\(metal.isOpaque) drawables=\(metal.maximumDrawableCount) sync=\(metal.displaySyncEnabled)"
+                + " sublayers=\(metal.sublayers?.count ?? 0) over=\(over.count) [\(over.joined(separator: "; "))]"
+            guard report != lastComposition else { return }
+            lastComposition = report
+            FileHandle.standardError.write(Data((report + "\n").utf8))
+        }
+
+        /// A layer that puts something on screen of its own: contents, a fill, an edge, a
+        /// shadow, or one of the kinds that draw themselves (blur backdrops among them).
+        private static func draws(_ layer: CALayer) -> Bool {
+            if layer.contents != nil || (layer.backgroundColor?.alpha ?? 0) > 0 || layer.borderWidth > 0 || layer.shadowOpacity > 0 {
+                return true
+            }
+            if layer is CAShapeLayer || layer is CATextLayer || layer is CAGradientLayer || layer is CAMetalLayer {
+                return true
+            }
+            return String(describing: type(of: layer)).contains("Backdrop")
         }
         #else
         override func didMoveToWindow() {
