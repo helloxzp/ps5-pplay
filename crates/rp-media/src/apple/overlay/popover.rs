@@ -6,11 +6,11 @@
 //! The app sends the content; which popover is open, and where, is kept here.
 
 use egui::epaint::text::{TextWrapping, VariationCoords};
-use egui::epaint::{Mesh, RectShape, Vertex};
+use egui::epaint::{Mesh, Vertex};
 use egui::text::LayoutJob;
 use egui::{
     Area, Color32, Context, FontFamily, FontId, Galley, Id, Order, Painter, Pos2, Rect, Sense,
-    Stroke, StrokeKind, TextFormat, Vec2, pos2, vec2,
+    Stroke, TextFormat, Vec2, pos2, vec2,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -106,29 +106,45 @@ fn frame(anchor: Rect, size: Vec2, view: Vec2) -> (Rect, f32) {
 
 /// The panel and its arrow: the blurred picture, the material, a hairline edge.
 fn chrome(painter: &Painter, rect: Rect, arrow_x: f32) {
-    let white = Color32::WHITE;
-    painter.add(RectShape::filled(rect, RADIUS, white).with_texture(BACKDROP, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
-    let tip = [pos2(arrow_x - ARROW.x / 2.0, rect.top() + 0.5), pos2(arrow_x, rect.top() - ARROW.y), pos2(arrow_x + ARROW.x / 2.0, rect.top() + 0.5)];
-    let mut arrow = Mesh::with_texture(BACKDROP);
-    for p in tip {
-        arrow.vertices.push(Vertex { pos: p, uv: Pos2::ZERO, color: white });
-    }
-    arrow.indices.extend([0, 1, 2]);
-    painter.add(arrow);
-    painter.rect_filled(rect, RADIUS, MATERIAL);
-    painter.add(egui::Shape::convex_polygon(tip.to_vec(), MATERIAL, Stroke::NONE));
-    // The edge, open where the arrow joins: drawn three times, clipped around the arrow's base.
-    let (base_left, base_right) = (tip[0].x, tip[2].x);
-    let outer = rect.expand(1.0);
-    for clip in [
-        Rect::from_min_max(outer.min, pos2(base_left, outer.bottom())),
-        Rect::from_min_max(pos2(base_right, outer.top()), outer.max),
-        Rect::from_min_max(pos2(base_left, rect.top() + 1.0), pos2(base_right, outer.bottom())),
-    ] {
-        painter.with_clip_rect(clip).rect_stroke(rect, RADIUS, Stroke::new(0.5, BORDER), StrokeKind::Inside);
-    }
-    painter.line_segment([tip[0], tip[1]], Stroke::new(0.5, BORDER));
-    painter.line_segment([tip[1], tip[2]], Stroke::new(0.5, BORDER));
+    // One outline, the arrow part of it, filled once: two shapes would overlap (and each
+    // soften its edge) where the arrow meets the panel, drawing the translucent material twice
+    // in a line there. The hairline over the outline keeps its edge smooth.
+    let outline = outline(rect, arrow_x);
+    // Every point of the outline is in plain sight from just under the arrow's base.
+    let centre = pos2(arrow_x, rect.top() + 1.0);
+    let fan = |texture: egui::TextureId, color: Color32| {
+        let mut mesh = Mesh::with_texture(texture);
+        mesh.vertices.push(Vertex { pos: centre, uv: Pos2::ZERO, color });
+        mesh.vertices.extend(outline.iter().map(|&pos| Vertex { pos, uv: Pos2::ZERO, color }));
+        let n = outline.len() as u32;
+        mesh.indices.extend((0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]));
+        mesh
+    };
+    painter.add(fan(BACKDROP, Color32::WHITE));
+    painter.add(fan(egui::TextureId::default(), MATERIAL));
+    painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(0.5, BORDER)));
+}
+
+/// The panel's rounded rectangle with the arrow in its top edge at `arrow_x`, clockwise from
+/// the top left corner's start.
+fn outline(rect: Rect, arrow_x: f32) -> Vec<Pos2> {
+    let r = f32::from(RADIUS);
+    let corner = |centre: Pos2, from: f32| {
+        (0..=8).map(move |i| {
+            let a = (from + 90.0 * i as f32 / 8.0).to_radians();
+            centre + vec2(a.cos(), a.sin()) * r
+        })
+    };
+    let mut points: Vec<Pos2> = corner(pos2(rect.left() + r, rect.top() + r), 180.0).collect();
+    points.extend([
+        pos2(arrow_x - ARROW.x / 2.0, rect.top()),
+        pos2(arrow_x, rect.top() - ARROW.y),
+        pos2(arrow_x + ARROW.x / 2.0, rect.top()),
+    ]);
+    points.extend(corner(pos2(rect.right() - r, rect.top() + r), 270.0));
+    points.extend(corner(pos2(rect.right() - r, rect.bottom() - r), 0.0));
+    points.extend(corner(pos2(rect.left() + r, rect.bottom() - r), 90.0));
+    points
 }
 
 /// Whether the pointer went down this pass outside `inside` and `anchor`.
@@ -407,6 +423,24 @@ fn weighted(painter: &Painter, s: &str, font: &FontId, color: Color32, weight: f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_and_its_arrow_fill_as_one_shape_with_no_overlap() {
+        // Arrow in the middle and pushed to either end, as `frame` may place it.
+        let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 120.0));
+        let r = f32::from(RADIUS) + ARROW.x / 2.0;
+        for arrow_x in [rect.center().x, rect.left() + r, rect.right() - r] {
+            let points = outline(rect, arrow_x);
+            let centre = pos2(arrow_x, rect.top() + 1.0);
+            // Each slice of the fan turns the same way: none folds back over another.
+            for (i, a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                let turn = (*a - centre).x * (b - centre).y - (*a - centre).y * (b - centre).x;
+                assert!(turn >= 0.0, "slice {i} at arrow {arrow_x} folds back: {turn}");
+            }
+            assert!(points.iter().any(|p| (p.y - (rect.top() - ARROW.y)).abs() < 0.01), "the tip is in it");
+        }
+    }
 
     #[test]
     fn a_popover_stays_inside_the_view_with_its_arrow_at_what_opened_it() {
