@@ -117,7 +117,16 @@ fn chrome(painter: &Painter, rect: Rect, arrow_x: f32) {
     painter.add(arrow);
     painter.rect_filled(rect, RADIUS, MATERIAL);
     painter.add(egui::Shape::convex_polygon(tip.to_vec(), MATERIAL, Stroke::NONE));
-    painter.rect_stroke(rect, RADIUS, Stroke::new(0.5, BORDER), StrokeKind::Inside);
+    // The edge, open where the arrow joins: drawn three times, clipped around the arrow's base.
+    let (base_left, base_right) = (tip[0].x, tip[2].x);
+    let outer = rect.expand(1.0);
+    for clip in [
+        Rect::from_min_max(outer.min, pos2(base_left, outer.bottom())),
+        Rect::from_min_max(pos2(base_right, outer.top()), outer.max),
+        Rect::from_min_max(pos2(base_left, rect.top() + 1.0), pos2(base_right, outer.bottom())),
+    ] {
+        painter.with_clip_rect(clip).rect_stroke(rect, RADIUS, Stroke::new(0.5, BORDER), StrokeKind::Inside);
+    }
     painter.line_segment([tip[0], tip[1]], Stroke::new(0.5, BORDER));
     painter.line_segment([tip[1], tip[2]], Stroke::new(0.5, BORDER));
 }

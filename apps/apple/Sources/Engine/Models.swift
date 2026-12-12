@@ -403,6 +403,27 @@ struct OverlayState: Encodable, Equatable {
     enum Monitor: Encodable, Equatable {
         /// The Metal-style performance monitor; `top` in points from the top of the view.
         case metal(top: Double, fps: Int, frame: String, graph: [Int], rows: [[String]])
+        /// One line in a capsule, its middle `mid` from the top.
+        case minimal(mid: Double, text: String)
+        /// `StreamReadout` at its timing detail.
+        case detailed(readout: Readout)
+    }
+
+    struct Readout: Encodable, Equatable {
+        var top: Double
+        var title: String
+        var status: String
+        var failed = false
+        /// Name, figure, unit.
+        var headlines: [[String]]
+        var timing: String
+        var stages: [Stage]
+
+        struct Stage: Encodable, Equatable {
+            var name: String
+            var ms: Double
+            var text: String
+        }
     }
 
     /// The stream bar; kept, `shown` false, while it slides away. Icons are SF Symbol names

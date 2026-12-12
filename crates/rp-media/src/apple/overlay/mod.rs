@@ -9,6 +9,7 @@
 mod bar;
 mod fonts;
 pub mod link;
+mod monitor;
 mod paint;
 mod popover;
 mod ui;

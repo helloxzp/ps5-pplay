@@ -13,6 +13,7 @@ use read_fonts::{FileRef, FontRef, TableProvider, types::NameId};
 /// SF Pro and SF Mono: fixed paths in every macOS since 11.
 const SF_PRO: &str = "/System/Library/Fonts/SFNS.ttf";
 const SF_MONO: &str = "/System/Library/Fonts/SFNSMono.ttf";
+const SF_ROUNDED: &str = "/System/Library/Fonts/SFNSRounded.ttf";
 /// Found through Core Text (see the module docs).
 const PINGFANG: &str = "PingFangSC-Regular";
 
@@ -20,6 +21,8 @@ const PINGFANG: &str = "PingFangSC-Regular";
 pub(super) const TEXT: &str = "sf";
 /// SF Mono, for the performance monitor's figures.
 pub(super) const MONO: &str = "sf-mono";
+/// SF Pro Rounded (`design: .rounded`), as the family `FontFamily::Name(ROUNDED)`.
+pub(super) const ROUNDED: &str = "sf-rounded";
 
 /// SF Pro as egui's proportional family, SF Mono as its monospace one, PingFang after each for
 /// what they lack. A face missing on this system is left out, and egui's own family list still
@@ -35,12 +38,14 @@ pub(super) fn definitions() -> FontDefinitions {
     };
     let text = add(TEXT, std::fs::read(SF_PRO).ok().map(FontData::from_owned));
     let mono = add(MONO, std::fs::read(SF_MONO).ok().map(FontData::from_owned));
+    let rounded = add(ROUNDED, std::fs::read(SF_ROUNDED).ok().map(FontData::from_owned));
     let cjk = add("pingfang", pingfang());
     let family = |first: Option<&str>| {
         first.into_iter().chain(cjk.then_some("pingfang")).map(String::from).collect::<Vec<_>>()
     };
     fonts.families.insert(FontFamily::Proportional, family(text.then_some(TEXT)));
     fonts.families.insert(FontFamily::Monospace, family(mono.then_some(MONO).or(text.then_some(TEXT))));
+    fonts.families.insert(FontFamily::Name(ROUNDED.into()), family(rounded.then_some(ROUNDED).or(text.then_some(TEXT))));
     fonts
 }
 

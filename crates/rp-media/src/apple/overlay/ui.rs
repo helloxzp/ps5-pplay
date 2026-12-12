@@ -95,6 +95,10 @@ pub(super) enum Monitor {
         /// Name and value.
         rows: Vec<[String; 2]>,
     },
+    /// One line in a capsule, its middle `mid` from the top.
+    Minimal { mid: f32, text: String },
+    /// `StreamReadout` at its timing detail, at 0.8 its size.
+    Detailed { readout: super::monitor::Detailed },
 }
 
 /// SwiftUI's `.secondary` on white in a dark panel.
@@ -107,8 +111,11 @@ const TRAILING: f32 = 12.0;
 /// Draws `state` into a view `size` points large; returns the buttons pressed, by id and frame.
 pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &Icons) -> Vec<(String, Rect)> {
     let mut actions = Vec::new();
-    if let Some(Monitor::Metal { top, fps, frame, graph, rows }) = &state.monitor {
-        metal_hud(ui.painter(), size, *top, *fps, frame, graph, rows);
+    match &state.monitor {
+        Some(Monitor::Metal { top, fps, frame, graph, rows }) => metal_hud(ui.painter(), size, *top, *fps, frame, graph, rows),
+        Some(Monitor::Minimal { mid, text }) => super::monitor::minimal(ui.painter(), size, *mid, text),
+        Some(Monitor::Detailed { readout }) => super::monitor::detailed(ui.painter(), size, readout, icons),
+        None => {}
     }
     if let Some(bar) = &state.bar {
         super::bar::draw(ui.ctx(), size, bar, icons, &mut actions);

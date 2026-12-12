@@ -198,7 +198,7 @@ struct StreamView: View {
             OverlaySymbols.ensure(bar.symbols)
             state.bar = bar
         }
-        state.monitor = metalMonitor
+        state.monitor = overlayMonitor
         return state
         #else
         return OverlayState()
@@ -267,9 +267,46 @@ struct StreamView: View {
             endAndRest: endAndRest)
     }
 
-    /// The Metal-style monitor, when it is the one chosen (macOS draws it into the picture).
+    /// Performance Monitor in the style chosen, as the overlay draws it (`performanceMonitor` is
+    /// the SwiftUI one, for iPad).
+    private var overlayMonitor: OverlayState.Monitor? {
+        // Out of the quick menu's way, and not in the small window.
+        guard !quickMenuOpen, !inPiP else { return nil }
+        let stats = session.stats
+        let measured = stats.fps > 0 && stats.rttMs.isFinite
+        let number = { (value: Double, places: Int) in value.formatted(.number.precision(.fractionLength(places))) }
+        switch monitor {
+        case .off: return nil
+        case .metalHUD: return metalMonitor
+        case .minimal:
+            return .minimal(mid: barMidY,
+                            text: "\(stats.fps) fps · \(Int(stats.rttMs.rounded())) ms · \(number(stats.mbps, 1)) Mbps")
+        case .detailed:
+            let value = { (text: String) in measured ? text : "–" }
+            let stage = { (name: String, ms: Double) in
+                OverlayState.Readout.Stage(name: name, ms: measured ? ms : 0, text: value("\(number(ms, 1)) ms"))
+            }
+            return .detailed(readout: .init(
+                top: max(barMidY - 22, 8),
+                title: library.console(consoleID)?.name ?? "",
+                status: quickMenuStatus,
+                headlines: [
+                    [String(localized: "Frame rate"), value("\(stats.fps)"), "fps"],
+                    // The engine reports an unknown round trip as 0.
+                    [String(localized: "Delay"), stats.rttMs > 0 ? value(number(stats.rttMs, 0)) : "–", "ms"],
+                    [String(localized: "Data"), value(number(stats.mbps, 1)), String(localized: "Mbps")],
+                ],
+                timing: String(localized: "Time spent on each frame"),
+                stages: [
+                    stage(String(localized: "Receive"), stats.receiveMs),
+                    stage(String(localized: "Prepare"), stats.decodeMs),
+                    stage(String(localized: "Display"), stats.displayMs),
+                ]))
+        }
+    }
+
+    /// The Metal-style monitor.
     private var metalMonitor: OverlayState.Monitor? {
-        guard monitor == .metalHUD else { return nil }
         let stats = session.stats
         let rows: [[String]] = [
             [String(localized: "Picture"), session.format?.summary ?? "–"],
@@ -385,10 +422,12 @@ struct StreamView: View {
                         // The picture is back: get out of its way quickly.
                         removal: .opacity.animation(.easeOut(duration: 0.25))))
             }
+            #if !os(macOS) // drawn into the picture on the Mac (`overlayMonitor`)
             // Performance Monitor: over the game, out of the quick menu's way.
             if session.phase == .streaming, !quickMenuOpen, !inPiP, let console {
                 performanceMonitor(console)
             }
+            #endif
             if quickMenuOpen, let console {
                 QuickMenu(consoleName: console.name, playingSince: playingSince,
                           stats: session.stats, picture: session.format?.summary,
