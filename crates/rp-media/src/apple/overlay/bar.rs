@@ -57,6 +57,7 @@ enum Item<'a> {
 pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions: &mut Vec<(String, Rect)>) {
     // `.move(edge: .top).combined(with: .opacity)` over `.smooth(duration: 0.3)`.
     let t = ctx.animate_bool_with_time_and_easing(Id::unique("bar.shown"), bar.shown, 0.3, egui::emath::easing::cubic_out);
+    let swallowing = swallow_press_outside_popover(ctx, actions);
     if t <= 0.0 {
         return;
     }
@@ -81,7 +82,9 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
     );
     let fade = |c: Color32| c.gamma_multiply(t);
 
-    Area::new(Id::unique("bar")).fixed_pos(plate.min).order(Order::Foreground).show(ctx, |ui| {
+    // Below its popovers (Foreground) whichever was clicked last: egui raises a clicked area
+    // to the top of its order.
+    Area::new(Id::unique("bar")).fixed_pos(plate.min).order(Order::Middle).show(ctx, |ui| {
         // Where egui put it: on whole pixels.
         let plate = Rect::from_min_size(ui.max_rect().min, plate.size());
         ui.allocate_exact_size(plate.size(), Sense::hover());
@@ -108,12 +111,14 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                     }
                     let text_top = inner.center().y - title.size().y / 2.0;
                     let title_width = title.size().x;
-                    painter.galley(pos2(at, text_top), title, fade(Color32::WHITE));
+                    // Overriding the colour laid out: `galley`'s own only fills in a placeholder,
+                    // and the text would stay while the bar fades.
+                    painter.galley_with_override_text_color(pos2(at, text_top), title, fade(Color32::WHITE));
                     if let Some(d) = detail {
-                        painter.galley(pos2(at + title_width + GAP, text_top), d, fade(SECONDARY));
+                        painter.galley_with_override_text_color(pos2(at + title_width + GAP, text_top), d, fade(SECONDARY));
                     }
                     let response = ui.interact(rect, Id::unique("bar.status"), Sense::click());
-                    if response.clicked() && !s.details.is_empty() {
+                    if response.clicked() && !swallowing && !s.details.is_empty() {
                         let open = matches!(popped(ctx), Some(Popped::Details(_)));
                         set_popped(ctx, (!open).then_some(Popped::Details(rect)), actions);
                     }
@@ -128,7 +133,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         draw_icon(painter, tex, g, pos2(at + g.x / 2.0, rect.center().y), fade(tint));
                         at += g.x + LABEL_SPACING;
                     }
-                    painter.galley(pos2(at, rect.center().y - title.size().y / 2.0), title.clone(), fade(Color32::WHITE));
+                    painter.galley_with_override_text_color(pos2(at, rect.center().y - title.size().y / 2.0), title.clone(), fade(Color32::WHITE));
                     let response = ui.interact(rect, Id::unique("bar.battery"), Sense::hover());
                     tooltip(ctx, &response, &b.help, size);
                 }
@@ -146,7 +151,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         let tint = if b.dim { SECONDARY } else { Color32::WHITE };
                         draw_icon(painter, tex, g * scale, circle.center(), tint.gamma_multiply(t * enabled));
                     }
-                    if !b.disabled && press(ctx, &response, b, circle, actions) {
+                    if !b.disabled && !swallowing && press(ctx, &response, b, circle, actions) {
                         set_popped(ctx, Some(Popped::Menu(b.id.clone(), circle)), actions);
                     }
                     tooltip(ctx, &response, &b.help, size);
@@ -189,6 +194,37 @@ enum Popped {
     Details(Rect),
     /// A button's menu, by the button's id.
     Menu(String, Rect),
+}
+
+/// While a popover is open the overlay takes every click, as the system's popover does: one
+/// outside it closes it and does nothing else, on the bar or in the game.
+pub(super) fn holds_pointer(ctx: &Context) -> bool {
+    popped(ctx).is_some() || ctx.data(|d| d.get_temp::<bool>(swallow_id())).unwrap_or(false)
+}
+
+fn swallow_id() -> Id {
+    Id::unique("bar.swallow")
+}
+
+/// Closes the popover on a press outside it (and anything it opened), and keeps that press
+/// from the bar's buttons until it is let go. True while a press is being kept.
+fn swallow_press_outside_popover(ctx: &Context, actions: &mut Vec<(String, Rect)>) -> bool {
+    let (pressed, down, released, at) =
+        ctx.input(|i| (i.pointer.any_pressed(), i.pointer.any_down(), i.pointer.any_released(), i.pointer.interact_pos()));
+    if popped(ctx).is_some() && pressed {
+        // The popover and its menus are the foreground areas; the bar sits below them.
+        let inside = at.and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.order == Order::Foreground);
+        if !inside {
+            set_popped(ctx, None, actions);
+            ctx.data_mut(|d| d.insert_temp(swallow_id(), true));
+        }
+    }
+    let swallowing = ctx.data(|d| d.get_temp::<bool>(swallow_id())).unwrap_or(false);
+    if swallowing && !down && !released && !pressed {
+        ctx.data_mut(|d| d.remove::<bool>(swallow_id()));
+        return false;
+    }
+    swallowing
 }
 
 fn popped(ctx: &Context) -> Option<Popped> {
@@ -337,6 +373,36 @@ mod tests {
     }
 
     #[test]
+    fn everything_on_the_bar_fades_with_it_text_too() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts::definitions());
+        let shown = State { monitor: None, bar: Some(bar(true)) };
+        pass(&ctx, &shown, 0.0, vec![]);
+        // Frames a sixtieth apart: egui looks a frame ahead by the last one's length.
+        let frame = 1.0 / 60.0;
+        pass(&ctx, &shown, 1.0, vec![]);
+        pass(&ctx, &shown, 2.0 - frame, vec![]);
+        let hidden = State { monitor: None, bar: Some(bar(false)) };
+        let mut time = 2.0;
+        while time < 2.13 {
+            pass(&ctx, &hidden, time, vec![]);
+            time += frame;
+        }
+        // Halfway through its slide away.
+        let size = vec2(1000.0, 600.0);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            draw_state(ui, size, &hidden, &Icons::new());
+        });
+        out.textures_delta.clear();
+        let alpha = ctx.tessellate(out.shapes, 2.0).iter().fold(0u8, |a, p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(m) => m.vertices.iter().map(|v| v.color.a()).fold(a, u8::max),
+            _ => a,
+        });
+        assert!(alpha > 0 && alpha < 230, "the most opaque vertex: {alpha}");
+    }
+
+    #[test]
     fn the_bar_sits_centred_at_the_top_and_its_buttons_answer() {
         let ctx = egui::Context::default();
         let state = State { monitor: None, bar: Some(bar(true)) };
@@ -373,11 +439,23 @@ mod tests {
         let chose = pass(&ctx, &state, 2.9, vec![click(row, false)]);
         assert_eq!(chose.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["mute", "popover.closed"]);
 
+        // Open again, a click on End only closes it: no ending, and the game never hears it.
+        pass(&ctx, &state, 3.0, vec![egui::Event::PointerMoved(sound), click(sound, true)]);
+        pass(&ctx, &state, 3.5, vec![]);
+        pass(&ctx, &state, 3.6, vec![click(sound, false)]);
+        assert!(holds_pointer(&ctx));
+        let pressed = pass(&ctx, &state, 3.7, vec![egui::Event::PointerMoved(end), click(end, true)]);
+        let released = pass(&ctx, &state, 3.75, vec![click(end, false)]);
+        let got: Vec<_> = pressed.iter().chain(&released).map(|(id, _)| id.as_str()).collect();
+        assert_eq!(got, ["popover.closed"]);
+        pass(&ctx, &state, 3.8, vec![]);
+        assert!(!holds_pointer(&ctx) && popped(&ctx).is_none());
+
         // Away above the view once hidden; the pointer then goes to the game.
         let hidden = State { monitor: None, bar: Some(bar(false)) };
-        pass(&ctx, &hidden, 3.0, vec![]);
-        pass(&ctx, &hidden, 4.0, vec![egui::Event::PointerMoved(plate.center())]);
-        pass(&ctx, &hidden, 4.1, vec![]);
+        pass(&ctx, &hidden, 4.0, vec![]);
+        pass(&ctx, &hidden, 5.0, vec![egui::Event::PointerMoved(plate.center())]);
+        pass(&ctx, &hidden, 5.1, vec![]);
         assert!(!ctx.is_pointer_over_egui());
     }
 }

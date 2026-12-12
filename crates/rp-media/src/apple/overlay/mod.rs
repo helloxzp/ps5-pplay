@@ -73,7 +73,7 @@ impl Overlay {
             self.load(images);
         }
         let actions = self.draw_with(commands, target, layer, hdr, json, &inputs, backdrop);
-        link.set_wants_pointer(self.ctx.is_pointer_over_egui());
+        link.set_wants_pointer(self.ctx.is_pointer_over_egui() || bar::holds_pointer(&self.ctx));
         if self.ctx.has_requested_repaint() {
             link.redraw();
         }
