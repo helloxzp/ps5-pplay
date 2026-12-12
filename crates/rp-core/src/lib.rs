@@ -195,7 +195,7 @@ pub type ReportHook = Box<dyn FnMut(&Report) + Send>;
 /// [`Session::start`] uses.
 #[derive(Default)]
 pub struct Tuning {
-    /// Frame assembly deadline; default two frame intervals.
+    /// Frame assembly deadline, from a frame's latest unit; default 100 ms.
     pub deadline_us: Option<u64>,
     /// Overrides `height * 16 / 9`.
     pub width: Option<u32>,

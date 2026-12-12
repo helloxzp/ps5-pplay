@@ -48,6 +48,12 @@ use std::time::{Duration, Instant};
 const SECOND_US: u64 = 1_000_000;
 /// Above 1080p: no video this long after the stream connected means restart at 1080p.
 const NO_VIDEO_US: u64 = 3 * SECOND_US;
+/// An incomplete frame is given up after this long without a unit (`FrameAssembler`'s
+/// deadline, counted from its latest unit). Normally the next frame's first unit ends it
+/// sooner; this covers a Wi-Fi pause in the middle of a frame, which a live 1080p60 recording
+/// had 28 times over 33 ms in 30 s, and 2 over 100 ms (2026-12-12). chiaki, which
+/// ConsoleRemote builds on, has no such deadline and waits for the next frame.
+const FRAME_STALL_US: u64 = 100_000;
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const WAKE_RESEND: Duration = Duration::from_secs(5);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
@@ -1036,7 +1042,7 @@ fn stream(
     let takion_version = stream::takion_version(target);
     let base = cx.base;
     let start_us = us_since(base);
-    let deadline_us = cx.tuning.deadline_us.unwrap_or(2 * SECOND_US / fps as u64);
+    let deadline_us = cx.tuning.deadline_us.unwrap_or(FRAME_STALL_US);
     // Owned by this (receive) thread; the input thread gets a `feedback_tx` handle.
     let mut s = match Stream::new(StreamConfig {
         link: LinkConfig {

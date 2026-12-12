@@ -5,7 +5,7 @@
 //! - A frame is emitted the moment its k source units are present, or as soon as source + FEC
 //!   units reach k (then recovered by FEC). There is no "last unit index arrived" flush
 //!   trigger: with out-of-order arrival it does not mean the frame is complete.
-//! - An incomplete frame older than a deadline (default 8 ms from its first unit) is abandoned
+//! - An incomplete frame that gets no unit for a deadline (default 8 ms since its latest unit) is abandoned
 //!   at once with `CorruptFrame` + `RequestIdr`, instead of waiting for the next frame. The same
 //!   events fire on frame-index gaps and on FEC failure. Corrupt ranges are reported once each
 //!   (never twice, as in once on FEC failure and again on the next frame's gap).
@@ -95,6 +95,8 @@ struct Cur {
     source_received: usize,
     fec_received: usize,
     first_us: u64,
+    /// When its latest unit arrived: the deadline runs from here.
+    last_us: u64,
     /// Emitted, abandoned or failed; later units are only counted.
     done: bool,
 }
@@ -151,9 +153,15 @@ impl FrameAssembler {
         self.buf.capacity()
     }
 
-    /// When [`FrameAssembler::poll`] must run next to enforce the deadline.
+    /// When [`FrameAssembler::poll`] must run next to enforce the deadline: that long after the
+    /// current frame's latest unit, not its first. The console paces a frame's units at the
+    /// stream's bitrate, so a 200 KB frame at 30 Mbps takes about 55 ms to arrive whole. Counted
+    /// from the first unit, a 33 ms deadline abandoned 231 of 857 frames that did arrive whole
+    /// (live 1080p60 H.265 over Wi-Fi, 2026-12-12), each followed by an IDR request whose own
+    /// large frame met the same end: seconds without a picture. A lost tail costs no wait for
+    /// it: the next frame's first unit ends the frame anyway.
     pub fn next_deadline(&self) -> Option<u64> {
-        self.cur.filter(|c| !c.done).map(|c| c.first_us.saturating_add(self.cfg.deadline_us))
+        self.cur.filter(|c| !c.done).map(|c| c.last_us.saturating_add(self.cfg.deadline_us))
     }
 
     /// Abandons the current frame if its deadline passed.
@@ -213,6 +221,9 @@ impl FrameAssembler {
             self.stats.units_rejected += 1;
             return;
         }
+        if let Some(c) = self.cur.as_mut() {
+            c.last_us = now_us;
+        }
         if let Some(c) = self.cur
             && !c.done
             && c.source_received + c.fec_received >= c.source_expected
@@ -242,6 +253,7 @@ impl FrameAssembler {
             source_received: 0,
             fec_received: 0,
             first_us: now_us,
+            last_us: now_us,
             done: false,
         };
         let total = h.units_in_frame_total as usize;
@@ -675,6 +687,25 @@ mod tests {
         assert_eq!(out.len(), 1);
     }
 
+    /// A large frame paced by the console arrives over several deadlines, never pausing for one:
+    /// it comes out whole.
+    #[test]
+    fn a_frame_still_arriving_outlives_the_deadline() {
+        let mut a = asm();
+        let mut st = PacketStats::new();
+        let mut out = vec![];
+        let p = payload(9, 1_000);
+        let units = make_frame(1, &p, 100, 0);
+        let step = DEFAULT_DEADLINE_US - 1;
+        for (i, (h, d)) in units.iter().enumerate() {
+            let now = i as u64 * step;
+            a.poll(now, &mut rec(&mut out));
+            a.push(now, h, d, &mut st, &mut rec(&mut out));
+        }
+        assert!(units.len() as u64 * step > 3 * DEFAULT_DEADLINE_US, "spans several deadlines");
+        assert_eq!(out, vec![Ev::Frame { idx: 1, data: p, idr: None, fec: false }]);
+    }
+
     #[test]
     fn deadline_abandons_incomplete_frame() {
         let mut a = asm();
@@ -690,10 +721,11 @@ mod tests {
         // Only 2 of k=5 source units arrive.
         a.push(1_000, &f2[0].0, &f2[0].1, &mut st, &mut rec(&mut out));
         a.push(2_000, &f2[1].0, &f2[1].1, &mut st, &mut rec(&mut out));
-        assert_eq!(a.next_deadline(), Some(1_000 + DEFAULT_DEADLINE_US));
-        a.poll(1_000 + DEFAULT_DEADLINE_US - 1, &mut rec(&mut out));
+        // Counted from the latest unit.
+        assert_eq!(a.next_deadline(), Some(2_000 + DEFAULT_DEADLINE_US));
+        a.poll(2_000 + DEFAULT_DEADLINE_US - 1, &mut rec(&mut out));
         assert!(out.is_empty());
-        a.poll(1_000 + DEFAULT_DEADLINE_US, &mut rec(&mut out));
+        a.poll(2_000 + DEFAULT_DEADLINE_US, &mut rec(&mut out));
         assert_eq!(out, vec![Ev::Corrupt(2, 2), Ev::Idr]);
         assert!(a.waiting_for_idr());
         assert_eq!(a.next_deadline(), None);
