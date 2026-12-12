@@ -1,29 +1,28 @@
 //! The stream screen's overlay (performance monitor, and in time the stream bar and menus),
 //! drawn with egui into each frame's drawable after the picture.
 //!
-//! The app writes what to show as JSON into the layer's `rpOverlay` key ([`ui::State`]); every
-//! frame the presenter reads it, lays it out and paints it ([`paint`]). Points are the layer's,
-//! mapped to the drawable through its `contentsRect`, so a crop or zoom of the picture leaves the
-//! overlay where it was.
+//! The app sends what to show as JSON ([`ui::State`]) and the pointer through [`link`]; every
+//! frame the presenter lays it out and paints it ([`paint`]), and a button pressed goes back to
+//! the app as its id. Points are the layer's, mapped to the drawable through its
+//! `contentsRect`, so a crop or zoom of the picture leaves the overlay where it was.
 
 mod fonts;
+pub mod link;
 mod paint;
 mod ui;
 
 use std::time::Instant;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::msg_send;
-use objc2_foundation::{NSString, ns_string};
+use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandBuffer, MTLDevice, MTLTexture};
 use objc2_quartz_core::CAMetalLayer;
+
+use link::Input;
 
 pub(super) struct Overlay {
     ctx: egui::Context,
     painter: paint::Painter,
-    /// The JSON last read, and what it said.
-    json: Option<Retained<NSString>>,
     state: ui::State,
     started: Instant,
 }
@@ -32,11 +31,11 @@ impl Overlay {
     pub(super) fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
-        Some(Self { ctx, painter: paint::Painter::new(device)?, json: None, state: ui::State::default(), started: Instant::now() })
+        Some(Self { ctx, painter: paint::Painter::new(device)?, state: ui::State::default(), started: Instant::now() })
     }
 
-    /// Draws the overlay `layer` asks for into `target`, its drawable's texture, after the
-    /// picture; nothing when it asks for nothing.
+    /// Draws the overlay the app asks for into `target`, the drawable's texture of `layer`,
+    /// after the picture; nothing when it asks for nothing.
     pub(super) fn draw(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,
@@ -44,15 +43,42 @@ impl Overlay {
         layer: &CAMetalLayer,
         hdr: bool,
     ) {
-        self.follow(layer);
+        let link = link::link();
+        link.take_dirty();
+        let (json, inputs) = link.take();
+        let actions = self.draw_with(commands, target, layer, hdr, json, &inputs);
+        link.set_wants_pointer(self.ctx.is_pointer_over_egui());
+        if self.ctx.has_requested_repaint() {
+            link.redraw();
+        }
+        for id in actions {
+            link.act(id);
+        }
+    }
+
+    /// As `draw`, from `json` (a new state, if any) and `inputs`; returns the ids of the
+    /// buttons pressed.
+    fn draw_with(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        target: &ProtocolObject<dyn MTLTexture>,
+        layer: &CAMetalLayer,
+        hdr: bool,
+        json: Option<String>,
+        inputs: &[Input],
+    ) -> Vec<String> {
+        if let Some(json) = json {
+            // JSON it cannot read shows nothing.
+            self.state = serde_json::from_str(&json).unwrap_or_default();
+        }
         if self.state == ui::State::default() {
-            return;
+            return Vec::new();
         }
         let bounds = layer.bounds().size;
         let shown = layer.contentsRect();
         let (width, height) = (target.width() as f32, target.height() as f32);
         if bounds.width <= 0.0 || bounds.height <= 0.0 || shown.size.width <= 0.0 {
-            return;
+            return Vec::new();
         }
         // Drawable pixels a point, and where the view's top left is in the drawable.
         let scale = (shown.size.width as f32 * width) / bounds.width as f32;
@@ -61,28 +87,41 @@ impl Overlay {
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             time: Some(self.started.elapsed().as_secs_f64()),
+            events: inputs.iter().map(egui_event).collect(),
+            focused: true,
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale);
         let state = &self.state;
-        let mut output = self.ctx.run_ui(input, |ui| ui::draw(ui.painter(), size, state));
+        let mut actions = Vec::new();
+        let mut output = self.ctx.run_ui(input, |ui| actions = ui::draw(ui, size, state));
         let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         let place = paint::Place::new(origin, scale, [width, height], hdr);
         self.painter.paint(commands, target, place, &primitives, &output.textures_delta);
         // Applied above; egui checks that nothing was dropped unseen.
         output.textures_delta.clear();
+        actions
     }
+}
 
-    /// Reads the layer's `rpOverlay` when it changed; JSON it cannot read shows nothing.
-    fn follow(&mut self, layer: &CAMetalLayer) {
-        // SAFETY: KVC on a CALayer returns nil or the object the app set.
-        let value: Option<Retained<AnyObject>> = unsafe { msg_send![layer, valueForKey: ns_string!("rpOverlay")] };
-        let json = value.and_then(|v| v.downcast::<NSString>().ok());
-        if json.as_ref().map(Retained::as_ptr) == self.json.as_ref().map(Retained::as_ptr) {
-            return;
-        }
-        self.state = json.as_ref().and_then(|j| serde_json::from_str(&j.to_string()).ok()).unwrap_or_default();
-        self.json = json;
+/// The app's pointer report as egui takes it.
+fn egui_event(input: &Input) -> egui::Event {
+    match *input {
+        Input::Moved { x, y } => egui::Event::PointerMoved(egui::pos2(x, y)),
+        Input::Button { x, y, pressed } => egui::Event::PointerButton {
+            pos: egui::pos2(x, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        },
+        Input::Scroll { dx, dy } => egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(dx, dy),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        },
+        Input::Left => egui::Event::PointerGone,
     }
 }
 
@@ -102,8 +141,6 @@ mod tests {
         let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
         let layer = CAMetalLayer::new();
         layer.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(500.0, 300.0)));
-        // SAFETY: KVC on a CALayer accepts any key.
-        let _: () = unsafe { msg_send![&layer, setValue: &*NSString::from_str(json), forKey: ns_string!("rpOverlay")] };
         let (w, h) = (1000, 600);
         // SAFETY: a 2D descriptor with a non-zero size.
         let descriptor = unsafe {
@@ -119,7 +156,8 @@ mod tests {
         let queue = device.newCommandQueue().expect("a queue");
         let commands = queue.commandBuffer().expect("a command buffer");
         let mut overlay = Overlay::new(device).expect("the overlay's shader compiles");
-        overlay.draw(&commands, &target, &layer, false);
+        // Not through the process-wide link, which tests running at once would share.
+        overlay.draw_with(&commands, &target, &layer, false, Some(json.into()), &[]);
         commands.commit();
         commands.waitUntilCompleted();
         let mut out = vec![0u8; w * h * 4];

@@ -40,11 +40,12 @@ const SEMIBOLD: f32 = 590.0;
 /// From the view's trailing edge, in points.
 const TRAILING: f32 = 12.0;
 
-/// Draws `state` into a view `size` points large.
-pub(super) fn draw(painter: &Painter, size: egui::Vec2, state: &State) {
+/// Draws `state` into a view `size` points large; returns the ids of the buttons pressed.
+pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State) -> Vec<String> {
     if let Some(Monitor::Metal { top, fps, frame, graph, rows }) = &state.monitor {
-        metal_hud(painter, size, *top, *fps, frame, graph, rows);
+        metal_hud(ui.painter(), size, *top, *fps, frame, graph, rows);
     }
+    Vec::new()
 }
 
 /// `MetalStyleHUD`: 230 points wide, 10 of padding, rows 3 apart in 11-point SF Mono.
@@ -131,7 +132,7 @@ mod tests {
         };
         let size = vec2(1000.0, 600.0);
         let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| {
-            draw(ui.painter(), size, &state);
+            draw(ui, size, &state);
         });
         let mut out = out;
         out.textures_delta.clear();

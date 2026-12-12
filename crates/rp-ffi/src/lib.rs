@@ -590,6 +590,71 @@ pub fn set_picture_in_picture_renderer(renderer: u64) {
     let _ = renderer;
 }
 
+/// The pointer over the video view, in its points from the top left (`overlay_push`).
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum OverlayInput {
+    Moved { x: f32, y: f32 },
+    /// The primary button, pressed or let go.
+    Button { x: f32, y: f32, pressed: bool },
+    Scroll { dx: f32, dy: f32 },
+    /// The pointer left the view.
+    Left,
+}
+
+/// Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
+/// must return quickly.
+#[uniffi::export(foreign)]
+pub trait OverlayActions: Send + Sync {
+    fn on_action(&self, id: String);
+}
+
+/// The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
+/// `apple/overlay/ui.rs`, `State`); empty for nothing. Process-wide, like Picture in Picture:
+/// it outlives a stream's restarts. Does nothing off Apple.
+#[uniffi::export]
+pub fn overlay_set_state(json: String) {
+    #[cfg(target_vendor = "apple")]
+    rp_media::apple::stream_overlay::set_state(json);
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = json;
+}
+
+/// The pointer, for the overlay's buttons.
+#[uniffi::export]
+pub fn overlay_push(input: OverlayInput) {
+    #[cfg(target_vendor = "apple")]
+    {
+        use rp_media::apple::stream_overlay::{Input, push};
+        push(match input {
+            OverlayInput::Moved { x, y } => Input::Moved { x, y },
+            OverlayInput::Button { x, y, pressed } => Input::Button { x, y, pressed },
+            OverlayInput::Scroll { dx, dy } => Input::Scroll { dx, dy },
+            OverlayInput::Left => Input::Left,
+        });
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = input;
+}
+
+/// Where the overlay's buttons report; replaces the previous one.
+#[uniffi::export]
+pub fn overlay_set_actions(actions: Arc<dyn OverlayActions>) {
+    #[cfg(target_vendor = "apple")]
+    rp_media::apple::stream_overlay::set_actions(Some(Box::new(move |id| actions.on_action(id))));
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = actions;
+}
+
+/// Whether the pointer is over the overlay's buttons, as of the last frame: the app keeps those
+/// clicks for the overlay.
+#[uniffi::export]
+pub fn overlay_wants_pointer() -> bool {
+    #[cfg(target_vendor = "apple")]
+    return rp_media::apple::stream_overlay::wants_pointer();
+    #[cfg(not(target_vendor = "apple"))]
+    false
+}
+
 /// Presents into the `ANativeWindow` at `layer` (from `NativeWindow.fromSurface`; the sink takes
 /// over that reference), or decodes without showing when it is 0. `fps` is the stream's rate,
 /// which the display is asked to match.

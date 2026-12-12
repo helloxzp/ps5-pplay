@@ -963,7 +963,9 @@ impl Presenter {
         commands.commit();
 
         let presented_us = shared.us(Instant::now()) + (wait.max(0.0) * 1e6) as u64;
-        counters.presented.fetch_add(1, Relaxed);
+        if !times.redraw {
+            counters.presented.fetch_add(1, Relaxed);
+        }
         if times.timed {
             Counters::record(
                 &counters.last_present_us,
@@ -1436,6 +1438,7 @@ fn give_up(shared: &Shared, frame: &Frame, why: Skip) {
 /// itself. Returns whether it was presented, and the held frame the policy hands on next.
 fn draw_slot(shared: &Shared, flight: &Flight, slot: Slot) -> (bool, Option<Slot>) {
     let Slot { id, kind, frame } = slot;
+    let redraw = frame.times.redraw;
     let unwound = Unwound {
         flight,
         epoch: shared.epoch,
@@ -1461,7 +1464,7 @@ fn draw_slot(shared: &Shared, flight: &Flight, slot: Slot) -> (bool, Option<Slot
         Ok(()) => Event::Drawn { id },
         Err(why) => Event::Refused { id, why },
     };
-    if drawn && kind == Kind::Generated {
+    if drawn && kind == Kind::Generated && !redraw {
         shared.counters.generated.fetch_add(1, Relaxed);
     }
     let Applied {

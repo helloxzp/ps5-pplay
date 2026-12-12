@@ -250,6 +250,13 @@ typedef void (*UniffiCallbackInterfaceEngineEventsMethod0)(uint64_t, RustBuffer,
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_OVERLAY_ACTIONS_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_OVERLAY_ACTIONS_METHOD0
+typedef void (*UniffiCallbackInterfaceOverlayActionsMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_PSN_TOKEN_STORE_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_PSN_TOKEN_STORE_METHOD0
 typedef void (*UniffiCallbackInterfacePsnTokenStoreMethod0)(uint64_t, RustBuffer* _Nonnull, 
@@ -278,6 +285,15 @@ typedef struct UniffiVTableCallbackInterfaceEngineEvents {
     UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceEngineEventsMethod0 _Nonnull onEvent;
 } UniffiVTableCallbackInterfaceEngineEvents;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_OVERLAY_ACTIONS
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_OVERLAY_ACTIONS
+typedef struct UniffiVTableCallbackInterfaceOverlayActions {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceOverlayActionsMethod0 _Nonnull onAction;
+} UniffiVTableCallbackInterfaceOverlayActions;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_PSN_TOKEN_STORE
@@ -401,6 +417,26 @@ void uniffi_rp_ffi_fn_method_enginestream_stop(uint64_t ptr, RustCallStatus *_No
 void uniffi_rp_ffi_fn_method_enginestream_submit_passcode(uint64_t ptr, RustBuffer passcode, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_CLONE_OVERLAYACTIONS
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_CLONE_OVERLAYACTIONS
+uint64_t uniffi_rp_ffi_fn_clone_overlayactions(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FREE_OVERLAYACTIONS
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FREE_OVERLAYACTIONS
+void uniffi_rp_ffi_fn_free_overlayactions(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_INIT_CALLBACK_VTABLE_OVERLAYACTIONS
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_INIT_CALLBACK_VTABLE_OVERLAYACTIONS
+void uniffi_rp_ffi_fn_init_callback_vtable_overlayactions(const UniffiVTableCallbackInterfaceOverlayActions* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_OVERLAYACTIONS_ON_ACTION
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_OVERLAYACTIONS_ON_ACTION
+void uniffi_rp_ffi_fn_method_overlayactions_on_action(uint64_t ptr, RustBuffer id, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_CLONE_PSNTOKENSTORE
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_CLONE_PSNTOKENSTORE
 uint64_t uniffi_rp_ffi_fn_clone_psntokenstore(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -429,6 +465,27 @@ void uniffi_rp_ffi_fn_method_psntokenstore_save(uint64_t ptr, RustBuffer blob, R
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_PSNTOKENSTORE_CLEAR
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_METHOD_PSNTOKENSTORE_CLEAR
 void uniffi_rp_ffi_fn_method_psntokenstore_clear(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_PUSH
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_PUSH
+void uniffi_rp_ffi_fn_func_overlay_push(RustBuffer input, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_ACTIONS
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_ACTIONS
+void uniffi_rp_ffi_fn_func_overlay_set_actions(uint64_t actions, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_STATE
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_SET_STATE
+void uniffi_rp_ffi_fn_func_overlay_set_state(RustBuffer json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_WANTS_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_OVERLAY_WANTS_POINTER
+int8_t uniffi_rp_ffi_fn_func_overlay_wants_pointer(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_FN_FUNC_SET_PICTURE_IN_PICTURE_RENDERER
@@ -775,6 +832,30 @@ void ffi_rp_ffi_rust_future_free_void(uint64_t handle
 void ffi_rp_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_PUSH
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_PUSH
+uint16_t uniffi_rp_ffi_checksum_func_overlay_push(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_ACTIONS
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_ACTIONS
+uint16_t uniffi_rp_ffi_checksum_func_overlay_set_actions(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_STATE
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_SET_STATE
+uint16_t uniffi_rp_ffi_checksum_func_overlay_set_state(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_WANTS_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_OVERLAY_WANTS_POINTER
+uint16_t uniffi_rp_ffi_checksum_func_overlay_wants_pointer(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_SET_PICTURE_IN_PICTURE_RENDERER
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_FUNC_SET_PICTURE_IN_PICTURE_RENDERER
 uint16_t uniffi_rp_ffi_checksum_func_set_picture_in_picture_renderer(void
@@ -958,6 +1039,12 @@ uint16_t uniffi_rp_ffi_checksum_method_enginestream_stop(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_METHOD_ENGINESTREAM_SUBMIT_PASSCODE
 #define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_METHOD_ENGINESTREAM_SUBMIT_PASSCODE
 uint16_t uniffi_rp_ffi_checksum_method_enginestream_submit_passcode(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_METHOD_OVERLAYACTIONS_ON_ACTION
+#define UNIFFI_FFIDEF_UNIFFI_RP_FFI_CHECKSUM_METHOD_OVERLAYACTIONS_ON_ACTION
+uint16_t uniffi_rp_ffi_checksum_method_overlayactions_on_action(void
     
 );
 #endif

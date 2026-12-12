@@ -75,6 +75,11 @@ impl Newest {
         drop(previous);
     }
 
+    /// The newest decoded frame, if any: drawn again when only the overlay changed.
+    pub(super) fn image(&self) -> Option<CFRetained<CVImageBuffer>> {
+        lock(&self.0).image.clone()
+    }
+
     /// The stream's colour space, from `configure`. A frame of another colour space is dropped
     /// rather than read the wrong way.
     pub(super) fn set_color(&self, color: ColorSpace) {

@@ -1264,6 +1264,214 @@ public func FfiConverterTypeEngineStream_lift(_ handle: UInt64) throws -> Engine
 
 
 /**
+ * Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
+ * must return quickly.
+ */
+public protocol OverlayActions: AnyObject, Sendable {
+    
+    func onAction(id: String) 
+    
+}
+/**
+ * Implemented by the app: a button of the overlay was pressed. Called on the thread that draws;
+ * must return quickly.
+ */
+open class OverlayActionsImpl: OverlayActions, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_rp_ffi_fn_clone_overlayactions(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_rp_ffi_fn_free_overlayactions(handle, $0) }
+    }
+
+    
+
+    
+open func onAction(id: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_method_overlayactions_on_action(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(id),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceOverlayActions {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceOverlayActions = UniffiVTableCallbackInterfaceOverlayActions(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeOverlayActions.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface OverlayActions: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeOverlayActions.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface OverlayActions: handle missing in uniffiClone")
+            }
+        },
+        onAction: { (
+            uniffiHandle: UInt64,
+            id: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let id = id
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeOverlayActions.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onAction(
+                     id: try FfiConverterString.lift(id)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceOverlayActions> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceOverlayActions>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitOverlayActions() {
+    uniffi_rp_ffi_fn_init_callback_vtable_overlayactions(UniffiCallbackInterfaceOverlayActions.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOverlayActions: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<OverlayActions>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = OverlayActions
+
+    public static func lift(_ handle: UInt64) throws -> OverlayActions {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return OverlayActionsImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: OverlayActions) -> UInt64 {
+         if let rustImpl = value as? OverlayActionsImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OverlayActions {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: OverlayActions, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOverlayActions_lift(_ handle: UInt64) throws -> OverlayActions {
+    return try FfiConverterTypeOverlayActions.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOverlayActions_lower(_ value: OverlayActions) -> UInt64 {
+    return FfiConverterTypeOverlayActions.lower(value)
+}
+
+
+
+
+
+
+/**
  * Where the app keeps the PSN sign-in on a platform without a Keychain (Android: an
  * AES-GCM key in the Android keystore over a file kept out of backups). Holds one opaque
  * blob. Must not log it, and errors must not include it.
@@ -3581,6 +3789,108 @@ public func FfiConverterTypeNetworkMapping_lift(_ buf: RustBuffer) throws -> Net
 
 
 
+/**
+ * The pointer over the video view, in its points from the top left (`overlay_push`).
+ */
+
+public enum OverlayInput: Equatable, Hashable {
+    
+    case moved(x: Float, y: Float
+    )
+    /**
+     * The primary button, pressed or let go.
+     */
+    case button(x: Float, y: Float, pressed: Bool
+    )
+    case scroll(dx: Float, dy: Float
+    )
+    /**
+     * The pointer left the view.
+     */
+    case left
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OverlayInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOverlayInput: FfiConverterRustBuffer {
+    typealias SwiftType = OverlayInput
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OverlayInput {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .moved(x: try FfiConverterFloat.read(from: &buf), y: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 2: return .button(x: try FfiConverterFloat.read(from: &buf), y: try FfiConverterFloat.read(from: &buf), pressed: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .scroll(dx: try FfiConverterFloat.read(from: &buf), dy: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 4: return .left
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OverlayInput, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .moved(x,y):
+            writeInt(&buf, Int32(1))
+            FfiConverterFloat.write(x, into: &buf)
+            FfiConverterFloat.write(y, into: &buf)
+            
+        
+        case let .button(x,y,pressed):
+            writeInt(&buf, Int32(2))
+            FfiConverterFloat.write(x, into: &buf)
+            FfiConverterFloat.write(y, into: &buf)
+            FfiConverterBool.write(pressed, into: &buf)
+            
+        
+        case let .scroll(dx,dy):
+            writeInt(&buf, Int32(3))
+            FfiConverterFloat.write(dx, into: &buf)
+            FfiConverterFloat.write(dy, into: &buf)
+            
+        
+        case .left:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOverlayInput_lift(_ buf: RustBuffer) throws -> OverlayInput {
+    return try FfiConverterTypeOverlayInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOverlayInput_lower(_ value: OverlayInput) -> RustBuffer {
+    return FfiConverterTypeOverlayInput.lower(value)
+}
+
+
+
 public 
 enum PairingError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -4316,6 +4626,49 @@ fileprivate struct FfiConverterSequenceTypePsnLinkedConsole: FfiConverterRustBuf
     }
 }
 /**
+ * The pointer, for the overlay's buttons.
+ */
+public func overlayPush(input: OverlayInput)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_overlay_push(
+        FfiConverterTypeOverlayInput_lower(input),uniffiCallStatus
+    )
+}
+}
+/**
+ * Where the overlay's buttons report; replaces the previous one.
+ */
+public func overlaySetActions(actions: OverlayActions)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_overlay_set_actions(
+        FfiConverterTypeOverlayActions_lower(actions),uniffiCallStatus
+    )
+}
+}
+/**
+ * The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
+ * `apple/overlay/ui.rs`, `State`); empty for nothing. Process-wide, like Picture in Picture:
+ * it outlives a stream's restarts. Does nothing off Apple.
+ */
+public func overlaySetState(json: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_overlay_set_state(
+        FfiConverterString.lower(json),uniffiCallStatus
+    )
+}
+}
+/**
+ * Whether the pointer is over the overlay's buttons, as of the last frame: the app keeps those
+ * clicks for the overlay.
+ */
+public func overlayWantsPointer() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_rp_ffi_fn_func_overlay_wants_pointer(uniffiCallStatus
+    )
+})
+}
+/**
  * Picture in Picture on iPad: from now on every stream also hands its frames to the
  * `AVSampleBufferVideoRenderer` at `renderer` (an `AVSampleBufferDisplayLayer`'s
  * `sampleBufferRenderer`, read on the main thread), which the system keeps drawing while the app
@@ -4551,6 +4904,18 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_rp_ffi_checksum_func_overlay_push() != 22638) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rp_ffi_checksum_func_overlay_set_actions() != 3103) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rp_ffi_checksum_func_overlay_set_state() != 50620) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_rp_ffi_checksum_func_overlay_wants_pointer() != 167) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rp_ffi_checksum_func_set_picture_in_picture_renderer() != 29120) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4644,6 +5009,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_method_enginestream_submit_passcode() != 65161) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_rp_ffi_checksum_method_overlayactions_on_action() != 29254) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_rp_ffi_checksum_method_psntokenstore_load() != 26820) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4661,6 +5029,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitEngineEvents()
+    uniffiCallbackInitOverlayActions()
     uniffiCallbackInitPsnTokenStore()
     return InitializationResult.ok
 }()

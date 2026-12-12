@@ -90,6 +90,8 @@ pub mod pip;
 mod hud;
 mod ledger;
 mod overlay;
+/// The stream screen drawn into the picture: what to show, the pointer, and the buttons pressed.
+pub use overlay::link as stream_overlay;
 mod policy;
 mod present;
 mod still;
@@ -222,6 +224,14 @@ impl VtMetalSink {
             let paced = std::thread::Builder::new().name("rp-media-pace".into()).spawn(move || run_paced(&shared));
             sink.pace_thread =
                 Some(paced.map_err(|_| Error::Unsupported("could not start the pace thread"))?);
+            // A change to the overlay wakes the pace thread, which draws it if no frame comes.
+            // ponytail: the display link mode (`link`) draws the overlay with its frames only.
+            let shared = Arc::downgrade(&sink.shared);
+            overlay::link::link().set_waker(Some(Box::new(move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.paced.wake.notify_one();
+                }
+            })));
         }
         Ok(sink)
     }
@@ -651,6 +661,11 @@ const PACED_POLL: Duration = Duration::from_millis(50);
 /// A frame due sooner than this is waited for with a plain sleep, which a newer frame cannot cut
 /// short; it would be queued behind this one anyway.
 const PACED_SLEEP_UNDER: Duration = Duration::from_millis(2);
+/// The overlay changed and no frame has been shown for this long: the picture is drawn again to
+/// carry it. While frames flow, the change rides the next one.
+const OVERLAY_STALL: Duration = Duration::from_millis(50);
+/// The fastest the overlay alone is drawn, while it animates over a still picture.
+const OVERLAY_REDRAW: Duration = Duration::from_millis(16);
 
 /// Decoded frames on their way to the screen, in order, with the time each is due
 /// (`present::Flight::pace`: the playback buffer, a fast screen's refreshes, or 0 for now); the
@@ -680,6 +695,10 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
     // At the default class a wake-up came a few milliseconds late, onto the next refresh of a
     // 120 Hz screen: a fifth of the frames 8 or 25 ms apart instead of 17 (2026-12-13).
     interactive_qos();
+    let overlay = overlay::link::link();
+    // (frames presented, when that last changed), and when the overlay alone was last drawn.
+    let mut shown = (0, Instant::now());
+    let mut redrawn = Instant::now();
     loop {
         let Some(strong) = shared.upgrade() else {
             return;
@@ -688,8 +707,37 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
             return;
         }
         let mut due = lock(&strong.paced.due);
+        let presented = strong.counters.presented.load(Relaxed);
+        if presented != shown.0 {
+            shown = (presented, Instant::now());
+        }
+        if due.is_empty()
+            && overlay.is_dirty()
+            && shown.1.elapsed() >= OVERLAY_STALL
+            && redrawn.elapsed() >= OVERLAY_REDRAW
+        {
+            // ponytail: nothing to draw over before the first frame; a black picture when the
+            // connecting screen moves into the overlay.
+            if let Some(image) = strong.newest.image() {
+                drop(due);
+                redrawn = Instant::now();
+                let times = FrameTimes {
+                    arrival_us: 0,
+                    decoded_us: 0,
+                    timed: false,
+                    present_at: 0.0,
+                    ready: 0,
+                    redraw: true,
+                };
+                let frame = Frame { image, times, queued: Instant::now() };
+                present::on_frame_within(&strong, frame, false, Duration::ZERO, 0);
+                continue;
+            }
+        }
         let now = objc2_quartz_core::CACurrentMediaTime();
-        let wait = due.front().map_or(PACED_POLL.as_secs_f64(), |(at, _)| at - now);
+        // While the overlay waits to be drawn, often enough to animate it.
+        let poll = if overlay.is_dirty() { OVERLAY_REDRAW } else { PACED_POLL };
+        let wait = due.front().map_or(poll.as_secs_f64(), |(at, _)| at - now);
         if wait <= 0.0 {
             if let Some((_, frame)) = due.pop_front() {
                 drop(due);
@@ -704,7 +752,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
             std::thread::sleep(Duration::from_secs_f64(wait));
             continue;
         }
-        let wait = Duration::from_secs_f64(wait - PACED_SLEEP_UNDER.as_secs_f64() / 2.0).min(PACED_POLL);
+        let wait = Duration::from_secs_f64(wait - PACED_SLEEP_UNDER.as_secs_f64() / 2.0).min(poll);
         drop(
             strong
                 .paced
@@ -992,6 +1040,9 @@ struct FrameTimes {
     /// The value the presenter's shared event must reach before the picture is sampled: the
     /// GPU is still writing it until then (see `hud`). 0 for a picture that is complete.
     ready: u64,
+    /// A picture already shown, drawn again because only the overlay changed: not counted as
+    /// presented or generated.
+    redraw: bool,
 }
 
 /// A decoded frame waiting for the display.
@@ -1113,6 +1164,7 @@ unsafe fn decoded(
         timed: true,
         present_at: 0.0,
         ready: 0,
+        redraw: false,
     };
     let frame = shared.presenter.as_ref().map(|_| Frame {
         image: objc2_core_foundation::Type::retain(image),

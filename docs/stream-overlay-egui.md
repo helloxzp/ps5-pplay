@@ -16,17 +16,20 @@ macOS 只有在全屏、且 Metal 图层上面没有任何会绘制内容的图�
 ## 结构
 
 ```
-Swift（StreamView）
-  │ 状态：要显示什么、文案（已本地化）、数值（已格式化）──► OverlayState JSON
-  │ 输入：鼠标移动、按下、抬起、滚轮、键盘、手柄方向键  ──► rp-ffi StreamOverlay
+Swift（StreamView、VideoLayerView）
+  │ 状态：要显示什么、文案（已本地化）、数值（已格式化）──► overlay_set_state(OverlayState JSON)
+  │ 输入：鼠标移动、按下、抬起、滚轮、离开               ──► overlay_push
   ◄── 操作：按钮 id（"end"、"quality.sharp"、"mute"……）── OverlayActions 回调
+rp-media apple/overlay/link.rs  进程级的收件箱；有变化时唤醒节奏线程
 rp-media apple/overlay
   ui.rs     按 State 用 egui 画，手工排版，1:1 对齐原 SwiftUI
   paint.rs  egui 网格 → Metal，画进同一个 drawable；HDR 时换算到 PQ、203 尼特
   blur      玻璃材质：视频按 1/4 分辨率画到离屏纹理，再做模糊，玻璃面板从中取样
   fonts.rs  运行时加载系统的 SF Pro、SF Mono、苹方（苹方经 CoreText 按名字查找）
-present.rs 每帧视频画完后画浮层；没有新视频帧但浮层需要重绘时（动画、悬停、菜单），
-           用上一帧画面（没有时用黑底）单独出一帧
+present.rs 每帧视频画完后画浮层。浮层有变化、而画面已 50 ms 没有新帧时（暂停、卡住），
+           节奏线程用最新解码的一帧重画一次，最快 16 ms 一次；这种重画不计入帧数统计。
+           还没有第一帧时（连接中）无从重画：连接画面移进浮层时改用黑底。
+           显示链路模式（display link）下浮层只随视频帧更新。
 ```
 
 原则：
@@ -40,7 +43,7 @@ present.rs 每帧视频画完后画浮层；没有新视频帧但浮层需要重
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 1 | 渲染器、字体、Metal 风格性能监视器 | 已完成 |
-| 2 | 交互基础：rp-ffi 浮层对象、输入转发、操作回调、无视频帧时单独出帧 | |
+| 2 | 交互基础：rp-ffi 浮层接口（`overlay_set_state`、`overlay_push`、`overlay_set_actions`、`overlay_wants_pointer`）、鼠标转发、画面停住时单独重绘 | 已完成 |
 | 3 | 毛玻璃材质；串流栏（主机状态、电量、音量菜单、PS 键、快捷菜单、画中画、固定、关闭） | |
 | 4 | 性能监视器另两种样式（紧凑、详细） | |
 | 5 | 快捷菜单：统计面板、按键指南、画面菜单（画质、码率、色彩、增强、适配）、按钮面板 | |

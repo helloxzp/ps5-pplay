@@ -71,10 +71,8 @@ struct VideoLayerView: PlatformViewWrapper {
         var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
         /// The playback buffer's depth in milliseconds (`LatencyMode.bufferMs`).
         var buffer = 0 { didSet { metal.setValue(buffer, forKey: "rpBuffer") } }
-        /// What rp-media draws over the picture (`OverlayState`), as JSON; empty for nothing.
-        var overlay = "" {
-            didSet { if overlay != oldValue { metal.setValue(overlay.isEmpty ? nil : overlay, forKey: "rpOverlay") } }
-        }
+        /// What rp-media draws into the picture (`OverlayState`), as JSON; empty for nothing.
+        var overlay = "" { didSet { if overlay != oldValue { overlaySetState(json: overlay) } } }
         var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
         var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
         var fit = PictureFit.fit { didSet { if fit != oldValue { place() } } }
@@ -143,6 +141,54 @@ struct VideoLayerView: PlatformViewWrapper {
         }
 
         #if os(macOS)
+        // The pointer, for the overlay rp-media draws into the picture: in the view's points
+        // from its top left. A click on one of its buttons stays with it.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self))
+        }
+
+        private func point(_ event: NSEvent) -> (Float, Float) {
+            let p = convert(event.locationInWindow, from: nil)
+            return (Float(p.x), Float(isFlipped ? p.y : bounds.height - p.y))
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            let (x, y) = point(event)
+            overlayPush(input: .moved(x: x, y: y))
+            super.mouseMoved(with: event)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            let (x, y) = point(event)
+            overlayPush(input: .moved(x: x, y: y))
+            super.mouseDragged(with: event)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            overlayPush(input: .left)
+            super.mouseExited(with: event)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let (x, y) = point(event)
+            overlayPush(input: .button(x: x, y: y, pressed: true))
+            if !overlayWantsPointer() { super.mouseDown(with: event) }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            let (x, y) = point(event)
+            overlayPush(input: .button(x: x, y: y, pressed: false))
+            if !overlayWantsPointer() { super.mouseUp(with: event) }
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            overlayPush(input: .scroll(dx: Float(event.scrollingDeltaX), dy: Float(event.scrollingDeltaY)))
+            super.scrollWheel(with: event)
+        }
+
         override func layout() {
             super.layout()
             layOutPicture()
