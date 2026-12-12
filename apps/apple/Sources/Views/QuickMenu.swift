@@ -95,14 +95,18 @@ struct QuickMenu: View {
     }
 
     #if os(macOS)
-    /// The Picture menu: one submenu per kind, each kind once, as the Game menu's Picture items
-    /// and Settings › Picture, from the settings as it opens.
     private var pictureMenu: [PopMenu.Section] {
-        typealias Item = PopMenu.Item
-        let quality = quality, setQuality = setQuality, sharpens = sharpens
-        let bitrate = bitrateMbps, setBitrate = setBitrate
         // The stream follows the HDR setting wherever it changes; no switch where HDR can't show.
-        let hidesHDRSwitch = hdr == nil
+        Self.pictureMenu(quality: quality, setQuality: setQuality, sharpens: sharpens,
+                         bitrate: bitrateMbps, setBitrate: setBitrate, hidesHDRSwitch: hdr == nil)
+    }
+
+    /// The Picture menu: one submenu per kind, each kind once, as the Game menu's Picture items
+    /// and Settings › Picture, from the settings as it opens. The overlay draws it too.
+    static func pictureMenu(quality: StreamQuality, setQuality: @escaping @MainActor (StreamQuality) -> Void,
+                            sharpens: Bool, bitrate: Int?, setBitrate: @escaping @MainActor (Int?) -> Void,
+                            hidesHDRSwitch: Bool) -> [PopMenu.Section] {
+        typealias Item = PopMenu.Item
         return [
             PopMenu.Section(items: [
                 .submenu(String(localized: "Quality Settings"), symbol: "dial.medium") {
@@ -156,6 +160,15 @@ struct QuickMenu: View {
                 },
             ]),
         ]
+    }
+
+    /// The console's buttons as round tiles, each pressed with a click; the menu stays open
+    /// for the next press.
+    static func buttonsMenu(press: @escaping (UInt32) -> Void) -> [PopMenu.Section] {
+        [PopMenu.Section(tiles: true, items: consoleButtons.map { b in
+            // Under each, as printed on the pad, whatever the language.
+            PopMenu.Item(title: b.title, symbol: b.symbol, caption: b.label, keepsOpen: true, run: { press(b.bit) })
+        })]
     }
     #endif
 
@@ -273,13 +286,9 @@ struct QuickMenu: View {
                     // A panel above with the buttons laid out, round as the bar's, one click each;
                     // open for the next press.
                     #if os(macOS)
-                    PopMenuButton(sections: {
-                        [PopMenu.Section(tiles: true, items: Self.consoleButtons.map { b in
-                            // Under each, as printed on the pad, whatever the language.
-                            PopMenu.Item(title: b.title, symbol: b.symbol, caption: b.label, keepsOpen: true,
-                                         run: { press(b.bit) })
-                        })]
-                    }) { pill(String(localized: "Buttons"), symbol: "gamecontroller.fill") }
+                    PopMenuButton(sections: { Self.buttonsMenu(press: press) }) {
+                        pill(String(localized: "Buttons"), symbol: "gamecontroller.fill")
+                    }
                         .fixedSize()
                         .glassPill()
                         .accessibilityLabel("Console buttons")
@@ -682,7 +691,7 @@ struct StreamReadout: View {
 /// The keyboard and mouse layout as the game asks for it: each PS5 button the player's map
 /// sends, with the keys and clicks that press it. Games show PS5 prompts ("press Square"), so
 /// the button leads and the key follows.
-private struct KeyGuide: View {
+struct KeyGuide: View {
     let map: ButtonMap
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency

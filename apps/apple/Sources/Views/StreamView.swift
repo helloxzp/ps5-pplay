@@ -199,6 +199,11 @@ struct StreamView: View {
             state.bar = bar
         }
         state.monitor = overlayMonitor
+        if quickMenuOpen, let console = library.console(consoleID) {
+            let quick = overlayQuick(console)
+            OverlaySymbols.ensure(quick.symbols)
+            state.quick = quick
+        }
         return state
         #else
         return OverlayState()
@@ -208,6 +213,65 @@ struct StreamView: View {
     #if os(macOS)
     /// Takes the overlay's button presses to `overlayAction`, on the main thread.
     @State private var overlayActions = OverlayActionRouter()
+    /// The quick menu's menu rows, run by the id the overlay sends back.
+    @State private var overlayRuns = OverlayRuns()
+    /// Read again by `Controllers` when the quick menu closes, so a change there takes effect on
+    /// Resume.
+    @AppStorage(SettingKey.keyboardMouse) private var keyboardMouse = false
+
+    /// The quick menu as the overlay draws it (`QuickMenu` on iPad).
+    private func overlayQuick(_ console: Console) -> OverlayState.Quick {
+        typealias Pill = OverlayState.Quick.Pill
+        let runs = overlayRuns
+        runs.removeAll()
+        let notice = session.turnOffError
+        let status = notice ?? (session.isTurningOff ? String(localized: "Turning off…") : quickMenuStatus)
+        var controls = [Pill(id: "resume", title: String(localized: "Resume"), icon: "play.fill", primary: true,
+                             help: String(localized: "Back to the game"), lead: 0)]
+        let micMuted: Bool? = hasMic ? session.micMuted : nil
+        if let micMuted {
+            controls.append(Pill(id: "q.mic", title: micMuted ? String(localized: "Mic Off") : String(localized: "Mic On"),
+                                 icon: micMuted ? "mic.slash.fill" : "mic.fill", widest: String(localized: "Mic Off"),
+                                 help: micMuted ? String(localized: "Your party can’t hear you") : String(localized: "Your party can hear you"),
+                                 lead: 24))
+        }
+        controls.append(Pill(id: "q.sound", title: soundMuted ? String(localized: "Sound Off") : String(localized: "Sound On"),
+                             icon: soundMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", widest: String(localized: "Sound Off"),
+                             help: soundMuted ? String(localized: "Game sound is muted") : String(localized: "Game sound is playing"),
+                             lead: micMuted == nil ? 24 : 8))
+        controls.append(Pill(id: "q.keyboard", title: keyboardMouse ? String(localized: "Keyboard On") : String(localized: "Keyboard Off"),
+                             icon: "keyboard", widest: String(localized: "Keyboard Off"),
+                             help: keyboardMouse
+                                 ? String(localized: "Keys and the mouse play the game. Option-Command gives the pointer back.")
+                                 : String(localized: "Turn on to play with keys and the mouse")))
+        let picture = QuickMenu.pictureMenu(
+            quality: runningQuality, setQuality: { quickMenuOpen = false; switchPicture(to: $0) },
+            // The presenter never sharpens HDR, so the switch would claim nothing.
+            sharpens: window?.onBuiltInDisplay == true && !streamIsHDR,
+            bitrate: askedBitrateMbps, setBitrate: { quickMenuOpen = false; switchBitrate(to: $0) },
+            hidesHDRSwitch: !(console.model == .ps5 && screenShowsHDR))
+        controls.append(Pill(id: "q.picture", title: String(localized: "Picture"), icon: "sparkles.tv",
+                             help: String(localized: "Changing quality or HDR pauses the picture for a few seconds. Your game keeps running."),
+                             menu: runs.sections(picture, prefix: "run.picture")))
+        controls.append(Pill(id: "q.buttons", title: String(localized: "Buttons"), icon: "gamecontroller.fill",
+                             help: String(localized: "Press PS, Create or Options on the console"),
+                             menu: runs.sections(QuickMenu.buttonsMenu(press: { controllers.tap($0) }), prefix: "run.buttons")))
+        controls.append(Pill(id: "q.stop", title: String(localized: "Stop"), icon: "stop.fill",
+                             help: String(localized: "Stop playing leaves the game running"),
+                             menu: [.init(items: [
+                                 .init(id: "end", title: String(localized: "Stop Playing"), icon: "xmark"),
+                                 .init(id: "end.rest", title: String(localized: "Stop and Turn Off \(console.name)"), icon: "power",
+                                       enabled: !session.isTurningOff),
+                             ])],
+                             lead: 24))
+        // Which key is which PS5 button, to match the game's own prompts.
+        let keys = keyboardMouse ? OverlayState.Quick.Keys(
+            title: String(localized: "Keys"), subtitle: String(localized: "Change them in Settings › Buttons"),
+            rows: KeyGuide.rows(for: controllers.buttonMap(for: .keyboardMouse))
+                .map { .init(button: $0.button, icon: $0.symbol, inputs: $0.inputs) },
+            footer: String(localized: "Option-Command gives the pointer back")) : nil
+        return .init(readout: overlayReadout(status: status, failed: notice != nil, table: true), keys: keys, controls: controls)
+    }
 
     /// A button or menu row of the bar the overlay draws (`HUD.overlayBar`).
     private func overlayAction(_ id: String) {
@@ -215,6 +279,12 @@ struct StreamView: View {
         // A popover of the bar's keeps it up, as the details popover did.
         case "popover.open": detailsOpen = true
         case "popover.closed": detailsOpen = false
+        // The quick menu's: Resume, or a click on the game behind it.
+        case "resume": if quickMenuOpen { toggleQuickMenu() }
+        case "q.mic": toggleMic()
+        case "q.sound": soundMuted.toggle()
+        case "q.keyboard": keyboardMouse.toggle()
+        case _ where overlayRuns.run(id): break
         case "mic": toggleMic()
         case "sound", "mute": soundMuted.toggle()
         case "ps": controllers.tap(Controllers.psBit)
@@ -273,7 +343,6 @@ struct StreamView: View {
         // Out of the quick menu's way, and not in the small window.
         guard !quickMenuOpen, !inPiP else { return nil }
         let stats = session.stats
-        let measured = stats.fps > 0 && stats.rttMs.isFinite
         let number = { (value: Double, places: Int) in value.formatted(.number.precision(.fractionLength(places))) }
         switch monitor {
         case .off: return nil
@@ -282,27 +351,65 @@ struct StreamView: View {
             return .minimal(mid: barMidY,
                             text: "\(stats.fps) fps · \(Int(stats.rttMs.rounded())) ms · \(number(stats.mbps, 1)) Mbps")
         case .detailed:
-            let value = { (text: String) in measured ? text : "–" }
-            let stage = { (name: String, ms: Double) in
-                OverlayState.Readout.Stage(name: name, ms: measured ? ms : 0, text: value("\(number(ms, 1)) ms"))
-            }
-            return .detailed(readout: .init(
-                top: max(barMidY - 22, 8),
-                title: library.console(consoleID)?.name ?? "",
-                status: quickMenuStatus,
-                headlines: [
-                    [String(localized: "Frame rate"), value("\(stats.fps)"), "fps"],
-                    // The engine reports an unknown round trip as 0.
-                    [String(localized: "Delay"), stats.rttMs > 0 ? value(number(stats.rttMs, 0)) : "–", "ms"],
-                    [String(localized: "Data"), value(number(stats.mbps, 1)), String(localized: "Mbps")],
-                ],
-                timing: String(localized: "Time spent on each frame"),
-                stages: [
-                    stage(String(localized: "Receive"), stats.receiveMs),
-                    stage(String(localized: "Prepare"), stats.decodeMs),
-                    stage(String(localized: "Display"), stats.displayMs),
-                ]))
+            var readout = overlayReadout(status: quickMenuStatus, failed: false, table: false)
+            readout.top = max(barMidY - 22, 8)
+            return .detailed(readout: readout)
         }
+    }
+
+    /// `StreamReadout`'s words and figures, as the overlay draws it; with its table when `table`.
+    private func overlayReadout(status: String, failed: Bool, table: Bool) -> OverlayState.Readout {
+        let stats = session.stats
+        let measured = stats.fps > 0 && stats.rttMs.isFinite
+        let number = { (value: Double, places: Int) in value.formatted(.number.precision(.fractionLength(places))) }
+        let value = { (text: String) in measured ? text : "–" }
+        let stage = { (name: String, ms: Double) in
+            OverlayState.Readout.Stage(name: name, ms: measured ? ms : 0, text: value("\(number(ms, 1)) ms"))
+        }
+        var readout = OverlayState.Readout(
+            top: 0,
+            title: library.console(consoleID)?.name ?? "",
+            status: status,
+            failed: failed,
+            headlines: [
+                [String(localized: "Frame rate"), value("\(stats.fps)"), "fps"],
+                // The engine reports an unknown round trip as 0.
+                [String(localized: "Delay"), stats.rttMs > 0 ? value(number(stats.rttMs, 0)) : "–", "ms"],
+                [String(localized: "Data"), value(number(stats.mbps, 1)), String(localized: "Mbps")],
+            ],
+            timing: String(localized: "Time spent on each frame"),
+            stages: [
+                stage(String(localized: "Receive"), stats.receiveMs),
+                stage(String(localized: "Prepare"), stats.decodeMs),
+                stage(String(localized: "Display"), stats.displayMs),
+            ])
+        guard table else { return readout }
+        typealias Row = OverlayState.Readout.TableRow
+        var rows = [
+            Row(label: String(localized: "Picture"), value: session.format?.summary ?? "–"),
+            Row(label: String(localized: "Sent by console"), value: value("\(stats.fpsNet) fps")),
+        ]
+        if measured, stats.fpsGenerated > 0 {
+            rows.append(Row(label: String(localized: "Made smoother"), value: "\(stats.fpsGenerated) fps"))
+        }
+        rows += [
+            Row(label: String(localized: "Data lost"), value: value("\(number(stats.lossPct, 1))%")),
+            Row(label: String(localized: "Frames not shown"), value: value(stats.framesDropped.formatted())),
+            Row(label: String(localized: "Lost on network"), value: value(stats.framesLostNetwork.formatted())),
+            Row(label: String(localized: "Arrived late"), value: value(stats.framesLate.formatted())),
+            Row(label: String(localized: "Dropped at display"), value: value(stats.framesDroppedDisplay.formatted())),
+        ]
+        if let pad = controllers.primary, let level = pad.battery {
+            rows.append(Row(label: String(localized: "Controller"),
+                            value: level.formatted(.percent.precision(.fractionLength(0))) + (pad.charging ? ", charging" : ""),
+                            icon: BatteryGlyph.name(level: level, charging: pad.charging),
+                            alert: BatteryGlyph.isLow(level: level, charging: pad.charging)))
+        }
+        if let playingSince {
+            rows.append(Row(label: String(localized: "Playing for"), value: playingTime(since: playingSince)))
+        }
+        readout.table = rows
+        return readout
     }
 
     /// The Metal-style monitor.
@@ -428,6 +535,16 @@ struct StreamView: View {
                 performanceMonitor(console)
             }
             #endif
+            #if os(macOS)
+            // Drawn into the picture (`overlayQuick`); Esc still closes it.
+            if quickMenuOpen {
+                Button("Back to the game", action: toggleQuickMenu)
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            #else
             if quickMenuOpen, let console {
                 QuickMenu(consoleName: console.name, playingSince: playingSince,
                           stats: session.stats, picture: session.format?.summary,
@@ -448,6 +565,7 @@ struct StreamView: View {
                     // Rises a little into focus; leaving, it only fades.
                     .transition(.rise(reduceMotion: reduceMotion))
             }
+            #endif
         }
     }
 
@@ -1981,10 +2099,7 @@ private struct HUD: View {
             }
         }
         if let playingSince {
-            let seconds = max(0, Int(Date().timeIntervalSince(playingSince)))
-            let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
-            let time = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
-            session.append(Row(label: String(localized: "Playing for"), value: [Span(text: time)]))
+            session.append(Row(label: String(localized: "Playing for"), value: [Span(text: playingTime(since: playingSince))]))
         }
         if !session.isEmpty { blocks.append(.card(rows: session)) }
         return blocks
@@ -2141,7 +2256,44 @@ final class OverlayActionRouter: OverlayActions, @unchecked Sendable {
     }
 }
 
+/// The actions of `PopMenu` rows the overlay draws, by the id each is sent as: its path in the
+/// menu, so the same row keeps its id however often the menu is made again.
+final class OverlayRuns {
+    private var runs: [String: () -> Void] = [:]
+
+    nonisolated init() {}
+
+    func removeAll() { runs.removeAll() }
+
+    /// Runs the row sent as `id`; false when no row has it.
+    func run(_ id: String) -> Bool {
+        guard let run = runs[id] else { return false }
+        run()
+        return true
+    }
+
+    /// `sections` as the overlay draws them, submenus made now; each row's action kept here.
+    func sections(_ sections: [PopMenu.Section], prefix: String) -> [OverlayState.Section] {
+        sections.enumerated().map { i, section in
+            OverlayState.Section(title: section.title, tiles: section.tiles, items: section.items.enumerated().map { j, item in
+                let id = "\(prefix).\(i).\(j)"
+                if let run = item.run { runs[id] = run }
+                return OverlayState.Item(id: id, title: item.title, icon: item.symbol, caption: item.caption,
+                                         checked: item.checked, enabled: item.enabled, keepsOpen: item.keepsOpen,
+                                         submenu: item.submenu.map { self.sections($0(), prefix: id) } ?? [])
+            })
+        }
+    }
+}
+
 #endif
+
+/// Time since `since` as a timer reads it: m:ss, or h:mm:ss past the hour.
+func playingTime(since: Date) -> String {
+    let seconds = max(0, Int(Date().timeIntervalSince(since)))
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+}
 
 enum BatteryGlyph {
     /// Needs charging or new batteries. Judged on the whole percent shown, so "20%" is never low.

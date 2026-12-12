@@ -1,0 +1,404 @@
+//! A pop-up menu drawn by the overlay, as `PopMenu` lays one out: a popover with an arrow at
+//! what opened it, its submenus beside their rows in panels of the same look. A row lights
+//! under the pointer; a submenu opens when the pointer reaches its row and stays while the
+//! pointer crosses to it; a press outside every level dismisses it.
+
+use std::sync::Arc;
+
+use egui::{Area, Color32, Context, FontFamily, FontId, Galley, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+
+use super::popover::{self, ACCENT, BODY, Edge, FOOTNOTE, Item, Outcome, Section};
+use super::ui::{Icons, SECONDARY, SEMIBOLD};
+
+const ROW: f32 = 22.0;
+/// A level's own padding.
+const PAD: f32 = 5.0;
+const ROW_PAD: f32 = 8.0;
+/// The check mark's column, when no row has an icon.
+const CHECK: f32 = 12.0;
+/// The icons' column.
+const ICON: f32 = 18.0;
+/// A tile's round button, as the bar's.
+const CIRCLE: f32 = 32.0;
+const TILE_GAP: f32 = 12.0;
+/// A submenu laps over its parent this much, as a menu's does.
+const OVERLAP: f32 = 2.0;
+/// The pointer rests on another row this long before it takes over from an open submenu.
+// ponytail: a delay, not PopMenu's aim triangle (PopMenuGeometry.isAiming); add the triangle
+// if a diagonal move to a submenu still loses it.
+const SWITCH: f64 = 0.25;
+/// Levels deeper than this aren't looked for under the pointer.
+const DEEPEST: usize = 8;
+
+/// The menu of `sections` on `edge` of `anchor`. `id` keeps its levels and hover apart from
+/// others'.
+pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], view: Vec2, edge: Edge, icons: &Icons) -> Outcome {
+    let painter = ctx.layer_painter(egui::LayerId::new(Order::Foreground, id));
+    let open_id = id.with("open");
+    let mut open: Vec<usize> = ctx.data(|d| d.get_temp(open_id)).unwrap_or_default();
+    let was = open.clone();
+
+    // The first level under its arrow, then each open submenu beside its row.
+    let first = lay_out(&painter, sections);
+    let (rect, arrow_x) = popover::frame(anchor, first.size, view, edge);
+    let mut levels: Vec<(&[Section], Laid, Rect)> = vec![(sections, first, rect)];
+    for (depth, &k) in was.iter().enumerate() {
+        let (parent, laid, frame) = levels.last().expect("the first level");
+        let Some(item) = items(parent).nth(k).map(|(item, _)| item).filter(|i| !i.submenu.is_empty()) else {
+            open.truncate(depth);
+            break;
+        };
+        let row = laid.rows[k].translate(frame.min.to_vec2());
+        let sub = lay_out(&painter, &item.submenu);
+        let frame = submenu_frame(sub.size, row, *frame, view);
+        levels.push((&item.submenu, sub, frame));
+    }
+
+    let frames: Vec<Rect> = levels.iter().enumerate().map(|(d, (_, _, r))| if d == 0 { popover::with_arrow(*r) } else { *r }).collect();
+    let mut outcome = Outcome { dismissed: popover::pressed_outside(ctx, &frames, anchor), ..Default::default() };
+
+    let mut hovered = None;
+    let mut clicked = None;
+    for (depth, (level, laid, frame)) in levels.iter().enumerate() {
+        let arrow = (depth == 0).then_some((arrow_x, edge));
+        let (h, c) = draw_level(ctx, level_id(id, depth), level, laid, *frame, arrow, open.get(depth).copied(), icons);
+        // The deepest level is on top: its hover wins.
+        if let Some(k) = h {
+            hovered = Some((depth, k));
+        }
+        if let Some(k) = c {
+            clicked = Some((depth, k));
+        }
+    }
+
+    if let Some((depth, k)) = clicked {
+        let item = items(levels[depth].0).nth(k).expect("a row drawn").0;
+        if item.submenu.is_empty() {
+            outcome.chosen = Some(item.id.clone());
+            outcome.keep_open = item.keeps_open;
+        } else {
+            open.truncate(depth);
+            open.push(k);
+        }
+    } else if let Some((depth, k)) = hovered {
+        let has_submenu = !items(levels[depth].0).nth(k).expect("a row drawn").0.submenu.is_empty();
+        let pending_id = id.with("pending");
+        if open.get(depth) == Some(&k) {
+            ctx.data_mut(|d| d.remove::<(usize, usize, f64)>(pending_id));
+        } else if open.len() <= depth {
+            // Nothing open at this level: a submenu opens at once.
+            if has_submenu {
+                open.push(k);
+            }
+        } else {
+            // Another row of a level with a submenu open: it takes over once the pointer rests.
+            let now = ctx.input(|i| i.time);
+            let since = match ctx.data(|d| d.get_temp::<(usize, usize, f64)>(pending_id)) {
+                Some((pd, pk, since)) if (pd, pk) == (depth, k) => since,
+                _ => {
+                    ctx.data_mut(|d| d.insert_temp(pending_id, (depth, k, now)));
+                    now
+                }
+            };
+            if now - since >= SWITCH {
+                open.truncate(depth);
+                if has_submenu {
+                    open.push(k);
+                }
+                ctx.data_mut(|d| d.remove::<(usize, usize, f64)>(pending_id));
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+    if open != was {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(open_id, open));
+    outcome
+}
+
+/// The pointer is over one of the levels of the menu `id`.
+pub(super) fn is_over(ctx: &Context, id: Id) -> bool {
+    let layer = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| ctx.layer_id_at(p));
+    layer.is_some_and(|l| (0..DEEPEST).any(|d| l.id == level_id(id, d)))
+}
+
+/// Forgets which submenus were open, for the menu to open fresh next time.
+pub(super) fn reset(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<Vec<usize>>(id.with("open")));
+}
+
+fn level_id(id: Id, depth: usize) -> Id {
+    if depth == 0 { id } else { id.with(("level", depth)) }
+}
+
+/// Every item, across sections, and whether its section lays out tiles.
+fn items(sections: &[Section]) -> impl Iterator<Item = (&Item, bool)> {
+    sections.iter().flat_map(|s| s.items.iter().map(move |i| (i, s.tiles)))
+}
+
+/// A submenu of `size` beside `row` of its parent `parent`: on the right, its first row level
+/// with `row`, slightly over the parent; on the left when the right has no room; moved up or
+/// down to stay in `view` (`PopMenuGeometry.submenuFrame`).
+fn submenu_frame(size: Vec2, row: Rect, parent: Rect, view: Vec2) -> Rect {
+    let mut x = parent.right() - OVERLAP;
+    if x + size.x > view.x {
+        x = parent.left() + OVERLAP - size.x;
+    }
+    let x = x.clamp(0.0, (view.x - size.x).max(0.0));
+    let y = (row.top() - PAD).clamp(0.0, (view.y - size.y).max(0.0));
+    Rect::from_min_size(pos2(x, y), size)
+}
+
+/// One level, laid out from its own corner.
+struct Laid {
+    size: Vec2,
+    /// Each item's frame, across sections in order.
+    rows: Vec<Rect>,
+    /// Where a line parts two sections.
+    dividers: Vec<f32>,
+    headers: Vec<(Pos2, Arc<Galley>)>,
+    /// A row's title, a tile's caption.
+    texts: Vec<Arc<Galley>>,
+    /// Rows have an icon column, not a check mark's.
+    icons: bool,
+}
+
+fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
+    let font = FontId::new(BODY, FontFamily::Proportional);
+    let caption = FontId::new(FOOTNOTE, FontFamily::Proportional);
+    let icons = items(sections).any(|(i, tiles)| !tiles && i.icon.is_some());
+    let gutter = if icons { ICON } else { CHECK };
+    let chevron = if items(sections).any(|(i, _)| !i.submenu.is_empty()) { 10.0 } else { 0.0 };
+    let texts: Vec<Arc<Galley>> = items(sections)
+        .map(|(i, tiles)| match tiles {
+            true => painter.layout_no_wrap(i.caption.clone().unwrap_or_else(|| i.title.clone()), caption.clone(), Color32::WHITE),
+            false => painter.layout_no_wrap(i.title.clone(), font.clone(), Color32::WHITE),
+        })
+        .collect();
+    let headers: Vec<Option<Arc<Galley>>> = sections
+        .iter()
+        .map(|s| s.title.as_ref().map(|t| popover::weighted(painter, t, &caption, SECONDARY, SEMIBOLD, f32::INFINITY)))
+        .collect();
+
+    // Across: the widest row, tile strip or title.
+    let mut inner = headers.iter().flatten().map(|h| h.size().x + ROW_PAD * 2.0).fold(0.0, f32::max);
+    let mut k = 0;
+    for s in sections {
+        let texts = &texts[k..k + s.items.len()];
+        k += s.items.len();
+        inner = inner.max(match s.tiles {
+            true => PAD * 2.0 + texts.iter().map(|t| t.size().x.max(CIRCLE)).sum::<f32>() + TILE_GAP * texts.len().saturating_sub(1) as f32,
+            false => texts.iter().map(|t| ROW_PAD * 2.0 + gutter + 6.0 + t.size().x + 16.0 + chevron).fold(0.0, f32::max),
+        });
+    }
+
+    // Down: sections parted by a line, each under its title.
+    let (mut rows, mut dividers, mut placed) = (Vec::new(), Vec::new(), Vec::new());
+    let mut y = PAD;
+    let mut k = 0;
+    for (si, s) in sections.iter().enumerate() {
+        if si > 0 {
+            dividers.push(y + 4.5);
+            y += 9.0;
+        }
+        if let Some(h) = &headers[si] {
+            placed.push((pos2(PAD + ROW_PAD, y + 3.0), h.clone()));
+            y += h.size().y + 6.0;
+        }
+        if s.tiles {
+            let tall = CIRCLE + 5.0 + texts[k..k + s.items.len()].iter().map(|t| t.size().y).fold(0.0, f32::max);
+            let mut x = PAD * 2.0;
+            for t in &texts[k..k + s.items.len()] {
+                let w = t.size().x.max(CIRCLE);
+                rows.push(Rect::from_min_size(pos2(x, y + PAD), vec2(w, tall)));
+                x += w + TILE_GAP;
+            }
+            y += tall + PAD * 2.0;
+        } else {
+            for _ in &s.items {
+                rows.push(Rect::from_min_size(pos2(PAD, y), vec2(inner, ROW)));
+                y += ROW;
+            }
+        }
+        k += s.items.len();
+    }
+    Laid { size: vec2(inner + PAD * 2.0, y + PAD), rows, dividers, headers: placed, texts, icons }
+}
+
+/// Draws a level at `frame`; `open` is its row whose submenu is open, lit with it. The row the
+/// pointer is over, and the one clicked, if any.
+#[allow(clippy::too_many_arguments)]
+fn draw_level(
+    ctx: &Context,
+    id: Id,
+    sections: &[Section],
+    laid: &Laid,
+    frame: Rect,
+    arrow: Option<(f32, Edge)>,
+    open: Option<usize>,
+    icons: &Icons,
+) -> (Option<usize>, Option<usize>) {
+    let (mut hovered, mut clicked) = (None, None);
+    Area::new(id).fixed_pos(frame.min).order(Order::Foreground).show(ctx, |ui| {
+        let rect = Rect::from_min_size(ui.max_rect().min, laid.size);
+        ui.allocate_exact_size(rect.size(), Sense::hover());
+        let at = rect.min.to_vec2();
+        let painter = ui.painter();
+        popover::chrome(painter, rect, arrow.map(|(x, edge)| (x + rect.left() - frame.left(), edge)));
+        for y in &laid.dividers {
+            painter.hline(rect.left() + PAD..=rect.right() - PAD, rect.top() + y, Stroke::new(1.0, Color32::from_white_alpha(25)));
+        }
+        for (p, g) in &laid.headers {
+            painter.galley(*p + at, g.clone(), SECONDARY);
+        }
+        let gutter = if laid.icons { ICON } else { CHECK };
+        for (k, (item, tile)) in items(sections).enumerate() {
+            let r = laid.rows[k].translate(at);
+            let response = ui.interact(r, id.with(k), Sense::click());
+            let lit = item.enabled && (response.hovered() || open == Some(k));
+            if item.enabled && response.hovered() {
+                hovered = Some(k);
+            }
+            if item.enabled && response.clicked() {
+                clicked = Some(k);
+            }
+            let text = &laid.texts[k];
+            if tile {
+                // `.white.opacity(lit ? 0.3 : 0.14)`, all at 0.4 when it can't be pressed.
+                let dim = if item.enabled { 1.0 } else { 0.4 };
+                let centre = pos2(r.center().x, r.top() + CIRCLE / 2.0);
+                painter.circle_filled(centre, CIRCLE / 2.0, Color32::from_white_alpha(if lit { 77 } else { 36 }).gamma_multiply(dim));
+                if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
+                    icon(painter, *tex, *g, centre, Color32::WHITE.gamma_multiply(dim));
+                }
+                let ink = if lit { Color32::WHITE } else { SECONDARY };
+                painter.galley_with_override_text_color(pos2(r.center().x - text.size().x / 2.0, r.top() + CIRCLE + 5.0), text.clone(), ink.gamma_multiply(dim));
+                continue;
+            }
+            if lit {
+                painter.rect_filled(r, 5, ACCENT);
+            }
+            let ink = if lit || item.enabled { Color32::WHITE } else { SECONDARY };
+            let column = pos2(r.left() + ROW_PAD + gutter / 2.0, r.center().y);
+            if laid.icons {
+                if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
+                    icon(painter, *tex, *g, column, ink);
+                }
+            } else if item.checked {
+                check(painter, column, ink);
+            }
+            painter.galley_with_override_text_color(pos2(r.left() + ROW_PAD + gutter + 6.0, r.center().y - text.size().y / 2.0), text.clone(), ink);
+            if !item.submenu.is_empty() {
+                chevron(painter, pos2(r.right() - ROW_PAD - 2.0, r.center().y), ink);
+            }
+        }
+    });
+    (hovered, clicked)
+}
+
+fn icon(painter: &Painter, texture: egui::TextureId, size: Vec2, centre: Pos2, tint: Color32) {
+    painter.image(texture, Rect::from_center_size(centre, size), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
+}
+
+/// A check mark, as SF's `checkmark` at the caption's size, bold.
+fn check(painter: &Painter, centre: Pos2, ink: Color32) {
+    let stroke = Stroke::new(1.6, ink);
+    let (a, b, c) = (centre + vec2(-4.0, 0.0), centre + vec2(-1.2, 3.0), centre + vec2(4.0, -3.5));
+    painter.line_segment([a, b], stroke);
+    painter.line_segment([b, c], stroke);
+}
+
+/// `chevron.right` at the caption's size, semibold, its point at `tip`.
+fn chevron(painter: &Painter, tip: Pos2, ink: Color32) {
+    let stroke = Stroke::new(1.4, ink);
+    painter.line_segment([tip + vec2(-3.5, -4.0), tip], stroke);
+    painter.line_segment([tip, tip + vec2(-3.5, 4.0)], stroke);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, title: &str) -> Item {
+        Item {
+            id: id.into(),
+            title: title.into(),
+            icon: None,
+            caption: None,
+            checked: false,
+            enabled: true,
+            keeps_open: false,
+            submenu: vec![],
+        }
+    }
+
+    fn rows(items: Vec<Item>) -> Section {
+        Section { title: None, tiles: false, items }
+    }
+
+    fn pass(ctx: &Context, time: f64, events: Vec<egui::Event>, draw: impl Fn(&Context) -> Outcome) -> Outcome {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(time), events, ..Default::default() };
+        let mut outcome = Outcome::default();
+        let mut out = ctx.run_ui(input, |ui| outcome = draw(ui.ctx()));
+        out.textures_delta.clear();
+        outcome
+    }
+
+    fn press(at: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn a_menu_row_clicked_is_chosen_and_a_press_elsewhere_dismisses() {
+        let ctx = Context::default();
+        let sections = vec![
+            rows(vec![item("mute", "静音")]),
+            Section { title: Some("音量".into()), tiles: false, items: vec![Item { checked: true, ..item("volume.0", "2.0x") }] },
+        ];
+        let anchor = Rect::from_min_size(pos2(484.0, 12.0), vec2(32.0, 32.0));
+        let id = Id::unique("test.menu");
+        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0), Edge::Below, &Icons::new());
+        pass(&ctx, 0.0, vec![], draw);
+        pass(&ctx, 0.1, vec![], draw);
+        let area = ctx.memory(|m| m.area_rect(id)).expect("the menu");
+        // The first row: 5 in from the menu's corner, 22 tall.
+        let row = pos2(area.center().x, area.top() + PAD + ROW / 2.0);
+        pass(&ctx, 0.2, vec![egui::Event::PointerMoved(row), press(row, true)], draw);
+        assert_eq!(pass(&ctx, 0.3, vec![press(row, false)], draw).chosen.as_deref(), Some("mute"));
+
+        let away = pos2(100.0, 500.0);
+        let outcome = pass(&ctx, 0.4, vec![egui::Event::PointerMoved(away), press(away, true)], draw);
+        assert!(outcome.dismissed && outcome.chosen.is_none());
+    }
+
+    #[test]
+    fn a_submenu_opens_beside_its_row_above_the_anchor_and_its_rows_are_chosen() {
+        let ctx = Context::default();
+        let quality = Item { submenu: vec![rows(vec![item("q.low", "流畅"), item("q.high", "清晰")])], ..item("quality", "画质") };
+        let sections = vec![rows(vec![quality, item("fit", "画面适配")])];
+        // At the bottom of the view, as the quick menu's Picture pill.
+        let anchor = Rect::from_min_size(pos2(450.0, 540.0), vec2(100.0, 36.0));
+        let id = Id::unique("test.submenu");
+        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0), Edge::Above, &Icons::new());
+        pass(&ctx, 0.0, vec![], draw);
+        pass(&ctx, 0.02, vec![], draw);
+        let area = ctx.memory(|m| m.area_rect(id)).expect("the menu");
+        assert!(area.bottom() <= anchor.top() - 9.0, "above the pill: {area:?}");
+
+        // The pointer on the first row: its submenu opens on the right, level with it.
+        let row = pos2(area.center().x, area.top() + PAD + ROW / 2.0);
+        pass(&ctx, 0.04, vec![egui::Event::PointerMoved(row)], draw);
+        pass(&ctx, 0.06, vec![], draw);
+        pass(&ctx, 0.08, vec![], draw);
+        let sub = ctx.memory(|m| m.area_rect(level_id(id, 1))).expect("the submenu");
+        assert!((sub.left() - (area.right() - OVERLAP)).abs() <= 1.0 && (sub.top() - area.top()).abs() <= 1.0, "{sub:?} beside {area:?}");
+
+        // Its second row, clicked: chosen, the menu then to close.
+        let high = pos2(sub.center().x, sub.top() + PAD + ROW * 1.5);
+        pass(&ctx, 0.1, vec![egui::Event::PointerMoved(high), press(high, true)], draw);
+        let outcome = pass(&ctx, 0.12, vec![press(high, false)], draw);
+        assert_eq!((outcome.chosen.as_deref(), outcome.keep_open, outcome.dismissed), (Some("q.high"), false, false));
+    }
+}

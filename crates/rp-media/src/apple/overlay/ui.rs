@@ -15,6 +15,9 @@ pub(super) struct State {
     pub monitor: Option<Monitor>,
     #[serde(default)]
     pub bar: Option<Bar>,
+    /// The quick menu, while it is open.
+    #[serde(default)]
+    pub quick: Option<super::quick::Quick>,
 }
 
 /// The stream bar at the top (`HUD` in StreamView.swift): kept while it slides away, `shown`
@@ -105,6 +108,19 @@ pub(super) enum Monitor {
 pub(super) const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
 /// SF's semibold on its weight axis.
 pub(super) const SEMIBOLD: f32 = 590.0;
+/// `.regularMaterial` in the dark, over its blurred backdrop.
+// ponytail: matched by eye to the popover's (2026-12-13); a closer match needs the material
+// measured over a flat colour.
+pub(super) const REGULAR: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 180);
+
+/// `.glass(.regular.tint(tint), in: shape)` before glass (`GlassCompat`): `.regularMaterial`
+/// over the blurred picture, the tint over that.
+pub(super) fn glass(rect: Rect, radius: impl Into<CornerRadius>, tint: Color32) -> [egui::Shape; 3] {
+    let radius = radius.into();
+    let backdrop = egui::epaint::RectShape::filled(rect, radius, Color32::WHITE)
+        .with_texture(super::paint::BACKDROP, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+    [backdrop.into(), egui::Shape::rect_filled(rect, radius, REGULAR), egui::Shape::rect_filled(rect, radius, tint)]
+}
 /// From the view's trailing edge, in points.
 const TRAILING: f32 = 12.0;
 
@@ -119,6 +135,10 @@ pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &I
     }
     if let Some(bar) = &state.bar {
         super::bar::draw(ui.ctx(), size, bar, icons, &mut actions);
+    }
+    match &state.quick {
+        Some(quick) => super::quick::draw(ui.ctx(), size, quick, icons, &mut actions),
+        None => super::quick::closed(ui.ctx()),
     }
     actions
 }
@@ -204,7 +224,7 @@ mod tests {
         let ctx = egui::Context::default();
         let state = State {
             monitor: Some(Monitor::Metal { top: 30.0, fps: 60, frame: "16.67 ms".into(), graph: vec![60; 60], rows: vec![["a".into(), "b".into()]; 8] }),
-            bar: None,
+            ..Default::default()
         };
         let size = vec2(1000.0, 600.0);
         let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| {

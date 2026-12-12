@@ -24,17 +24,44 @@ use super::ui::{Icons, SECONDARY, SEMIBOLD};
 pub(super) struct Section {
     #[serde(default)]
     pub title: Option<String>,
+    /// Laid out across, each a round icon over its caption, as the bar's buttons; else rows.
+    #[serde(default)]
+    pub tiles: bool,
     pub items: Vec<Item>,
 }
 
-/// A row of a menu: chosen, it sends `id`.
+/// A row of a menu: chosen, it sends `id`; with a submenu, it opens that beside it instead.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Item {
     pub id: String,
     pub title: String,
+    /// An SF Symbol: a row's in a gutter, a tile's in its circle.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Under a tile, as printed on what it presses; else its title.
+    #[serde(default)]
+    pub caption: Option<String>,
     #[serde(default)]
     pub checked: bool,
+    #[serde(default = "enabled")]
+    pub enabled: bool,
+    /// Choosing it leaves the menu open, for pressing again.
+    #[serde(default)]
+    pub keeps_open: bool,
+    #[serde(default)]
+    pub submenu: Vec<Section>,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+/// Which side of what opened it a popover opens on; its arrow points back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Edge {
+    Below,
+    Above,
 }
 
 /// Cards of rows and notes between them, 320 points wide.
@@ -70,10 +97,8 @@ pub(super) struct Span {
 /// The arrow's height, and its width at the panel.
 const ARROW: Vec2 = vec2(22.0, 10.0);
 const RADIUS: u8 = 12;
-/// The panel's material over its blurred backdrop.
-// ponytail: matched by eye to a screenshot (2026-12-13); a closer match needs the system's
-// popover material measured over a flat colour.
-const MATERIAL: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 180);
+/// The panel's material over its blurred backdrop: the regular one, as near as matched.
+const MATERIAL: Color32 = super::ui::REGULAR;
 const BORDER: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 /// The system's accent, blue.
 pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
@@ -81,9 +106,9 @@ pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 const TERTIARY: Color32 = Color32::from_rgba_premultiplied(66, 66, 66, 66);
 /// A card: `.white.opacity(0.06)` at 8 points (before glass).
 const CARD: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
-const BODY: f32 = 13.0;
+pub(super) const BODY: f32 = 13.0;
 /// `.footnote` and `.caption` on the Mac.
-const FOOTNOTE: f32 = 10.0;
+pub(super) const FOOTNOTE: f32 = 10.0;
 
 /// What the popover's frame does this pass.
 #[derive(Debug, Default, PartialEq)]
@@ -92,26 +117,36 @@ pub(super) struct Outcome {
     pub chosen: Option<String>,
     /// The pointer pressed outside the popover and what opened it: it should close.
     pub dismissed: bool,
+    /// What was chosen leaves the menu open.
+    pub keep_open: bool,
 }
 
-/// The popover's frame: under `anchor` (its arrow at its middle), kept inside `view`, `size`
-/// large. `t` fades it.
-fn frame(anchor: Rect, size: Vec2, view: Vec2) -> (Rect, f32) {
-    let top = anchor.bottom() + ARROW.y;
+/// The popover's frame, `size` large: on `edge` of `anchor` (its arrow at its middle), kept
+/// inside `view` across.
+pub(super) fn frame(anchor: Rect, size: Vec2, view: Vec2, edge: Edge) -> (Rect, f32) {
+    let top = match edge {
+        Edge::Below => anchor.bottom() + ARROW.y,
+        Edge::Above => anchor.top() - ARROW.y - size.y,
+    };
     let left = (anchor.center().x - size.x / 2.0).clamp(8.0, (view.x - 8.0 - size.x).max(8.0));
     let rect = Rect::from_min_size(pos2(left, top), size);
     let arrow_x = anchor.center().x.clamp(rect.left() + f32::from(RADIUS) + ARROW.x / 2.0, rect.right() - f32::from(RADIUS) - ARROW.x / 2.0);
     (rect, arrow_x)
 }
 
-/// The panel and its arrow: the blurred picture, the material, a hairline edge.
-fn chrome(painter: &Painter, rect: Rect, arrow_x: f32) {
+/// The panel and its arrow (`x` and the side it points from; a submenu has none): the blurred
+/// picture, the material, a hairline edge.
+pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) {
     // One outline, the arrow part of it, filled once: two shapes would overlap (and each
     // soften its edge) where the arrow meets the panel, drawing the translucent material twice
     // in a line there. The hairline over the outline keeps its edge smooth.
-    let outline = outline(rect, arrow_x);
-    // Every point of the outline is in plain sight from just under the arrow's base.
-    let centre = pos2(arrow_x, rect.top() + 1.0);
+    let outline = outline(rect, arrow);
+    // Every point of the outline is in plain sight from just inside the arrow's base.
+    let centre = match arrow {
+        Some((x, Edge::Below)) => pos2(x, rect.top() + 1.0),
+        Some((x, Edge::Above)) => pos2(x, rect.bottom() - 1.0),
+        None => rect.center(),
+    };
     let fan = |texture: egui::TextureId, color: Color32| {
         let mut mesh = Mesh::with_texture(texture);
         mesh.vertices.push(Vertex { pos: centre, uv: Pos2::ZERO, color });
@@ -125,9 +160,18 @@ fn chrome(painter: &Painter, rect: Rect, arrow_x: f32) {
     painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(0.5, BORDER)));
 }
 
-/// The panel's rounded rectangle with the arrow in its top edge at `arrow_x`, clockwise from
-/// the top left corner's start.
-fn outline(rect: Rect, arrow_x: f32) -> Vec<Pos2> {
+/// The panel's rounded rectangle with the arrow in its top edge at `x` (its bottom one when it
+/// opened above), clockwise from the top left corner's start.
+fn outline(rect: Rect, arrow: Option<(f32, Edge)>) -> Vec<Pos2> {
+    let points = outline_below(rect, arrow.map(|(x, _)| x));
+    match arrow {
+        // Upside down: the same outline turned over the rectangle's middle.
+        Some((_, Edge::Above)) => points.into_iter().map(|p| pos2(p.x, rect.top() + rect.bottom() - p.y)).collect(),
+        _ => points,
+    }
+}
+
+fn outline_below(rect: Rect, arrow_x: Option<f32>) -> Vec<Pos2> {
     let r = f32::from(RADIUS);
     let corner = |centre: Pos2, from: f32| {
         (0..=8).map(move |i| {
@@ -136,101 +180,30 @@ fn outline(rect: Rect, arrow_x: f32) -> Vec<Pos2> {
         })
     };
     let mut points: Vec<Pos2> = corner(pos2(rect.left() + r, rect.top() + r), 180.0).collect();
-    points.extend([
-        pos2(arrow_x - ARROW.x / 2.0, rect.top()),
-        pos2(arrow_x, rect.top() - ARROW.y),
-        pos2(arrow_x + ARROW.x / 2.0, rect.top()),
-    ]);
+    if let Some(arrow_x) = arrow_x {
+        points.extend([
+            pos2(arrow_x - ARROW.x / 2.0, rect.top()),
+            pos2(arrow_x, rect.top() - ARROW.y),
+            pos2(arrow_x + ARROW.x / 2.0, rect.top()),
+        ]);
+    }
     points.extend(corner(pos2(rect.right() - r, rect.top() + r), 270.0));
     points.extend(corner(pos2(rect.right() - r, rect.bottom() - r), 0.0));
     points.extend(corner(pos2(rect.left() + r, rect.bottom() - r), 90.0));
     points
 }
 
-/// Whether the pointer went down this pass outside `inside` and `anchor`.
-fn pressed_outside(ctx: &Context, inside: Rect, anchor: Rect) -> bool {
+/// Whether the pointer went down this pass outside every one of `inside` and `anchor`.
+pub(super) fn pressed_outside(ctx: &Context, inside: &[Rect], anchor: Rect) -> bool {
     ctx.input(|i| {
-        i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !inside.contains(p) && !anchor.contains(p))
+        i.pointer.any_pressed()
+            && i.pointer.interact_pos().is_some_and(|p| !anchor.contains(p) && !inside.iter().any(|r| r.contains(p)))
     })
 }
 
-// --- Menu -------------------------------------------------------------------------------------
-
-const ROW: f32 = 22.0;
-const MENU_PAD: f32 = 5.0;
-const ROW_PAD: f32 = 8.0;
-const CHECK: f32 = 12.0;
-
-/// A menu under `anchor`, as `PopMenu` lays one out; `id` keeps its hover apart from others'.
-pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], view: Vec2) -> Outcome {
-    let font = FontId::new(BODY, FontFamily::Proportional);
-    let caption = FontId::new(FOOTNOTE, FontFamily::Proportional);
-    let painter = ctx.layer_painter(egui::LayerId::new(Order::Foreground, id));
-    let titles: Vec<Vec<Arc<Galley>>> = sections
-        .iter()
-        .map(|s| s.items.iter().map(|i| painter.layout_no_wrap(i.title.clone(), font.clone(), Color32::WHITE)).collect())
-        .collect();
-    let headers: Vec<Option<Arc<Galley>>> =
-        sections.iter().map(|s| s.title.as_ref().map(|t| weighted(&painter, t, &caption, SECONDARY, SEMIBOLD, f32::INFINITY))).collect();
-    let widest = titles.iter().flatten().map(|g| g.size().x).fold(0.0, f32::max);
-    let row_width = ROW_PAD * 2.0 + CHECK + 6.0 + widest + 16.0;
-    let mut height = MENU_PAD * 2.0;
-    for (i, s) in sections.iter().enumerate() {
-        if i > 0 {
-            height += 9.0;
-        }
-        height += headers[i].as_ref().map_or(0.0, |h| h.size().y + 6.0) + ROW * s.items.len() as f32;
-    }
-    let width = row_width.max(headers.iter().flatten().map(|h| h.size().x + ROW_PAD * 2.0).fold(0.0, f32::max)) + MENU_PAD * 2.0;
-    let (rect, arrow_x) = frame(anchor, vec2(width, height), view);
-    let mut outcome = Outcome { dismissed: pressed_outside(ctx, rect.expand2(vec2(0.0, ARROW.y)), anchor), ..Default::default() };
-
-    Area::new(id).fixed_pos(rect.min).order(Order::Foreground).show(ctx, |ui| {
-        let rect = Rect::from_min_size(ui.max_rect().min, rect.size());
-        ui.allocate_exact_size(rect.size(), Sense::hover());
-        let painter = ui.painter();
-        chrome(painter, rect, arrow_x);
-        let mut y = rect.top() + MENU_PAD;
-        let left = rect.left() + MENU_PAD;
-        for (i, section) in sections.iter().enumerate() {
-            if i > 0 {
-                painter.hline(rect.left() + MENU_PAD..=rect.right() - MENU_PAD, y + 4.5, Stroke::new(1.0, Color32::from_white_alpha(25)));
-                y += 9.0;
-            }
-            if let Some(h) = &headers[i] {
-                painter.galley(pos2(left + ROW_PAD, y + 3.0), h.clone(), SECONDARY);
-                y += h.size().y + 6.0;
-            }
-            for (j, item) in section.items.iter().enumerate() {
-                let row = Rect::from_min_size(pos2(left, y), vec2(rect.width() - MENU_PAD * 2.0, ROW));
-                y += ROW;
-                let response = ui.interact(row, id.with((i, j)), Sense::click());
-                let lit = response.hovered();
-                if lit {
-                    painter.rect_filled(row, 5, ACCENT);
-                }
-                if item.checked {
-                    check(painter, pos2(row.left() + ROW_PAD + CHECK / 2.0, row.center().y));
-                }
-                let title = &titles[i][j];
-                painter.galley(pos2(row.left() + ROW_PAD + CHECK + 6.0, row.center().y - title.size().y / 2.0), title.clone(), Color32::WHITE);
-                if response.clicked() {
-                    outcome.chosen = Some(item.id.clone());
-                }
-            }
-        }
-    });
-    outcome
-}
-
-/// A check mark, as SF's `checkmark` at the caption's size, bold.
-fn check(painter: &Painter, center: Pos2) {
-    let stroke = Stroke::new(1.6, Color32::WHITE);
-    let a = center + vec2(-4.0, 0.0);
-    let b = center + vec2(-1.2, 3.0);
-    let c = center + vec2(4.0, -3.5);
-    painter.line_segment([a, b], stroke);
-    painter.line_segment([b, c], stroke);
+/// The frame with the arrow, for what a press inside counts.
+pub(super) fn with_arrow(rect: Rect) -> Rect {
+    rect.expand2(vec2(0.0, ARROW.y))
 }
 
 // --- Panel ------------------------------------------------------------------------------------
@@ -269,20 +242,19 @@ pub(super) fn panel(ctx: &Context, id: Id, anchor: Rect, blocks: &[Block], icons
             Block::Note { .. } => notes[i].as_ref().map_or(0.0, |g| g.size().y) + 6.0,
         };
     }
-    let (rect, arrow_x) = frame(anchor, vec2(PANEL_WIDTH, height), view);
+    let (rect, arrow_x) = frame(anchor, vec2(PANEL_WIDTH, height), view, Edge::Below);
     let open_choices = id.with("choices");
     let mut outcome = Outcome::default();
     // A press in the open choices' menu is inside too.
     let menu_open = ctx.data(|d| d.get_temp::<(usize, usize, Rect)>(open_choices));
-    outcome.dismissed = pressed_outside(ctx, rect.expand2(vec2(0.0, ARROW.y)), anchor)
-        && !ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| ctx.layer_id_at(p).is_some_and(|l| l.id == id.with("menu")));
+    outcome.dismissed = pressed_outside(ctx, &[with_arrow(rect)], anchor) && !super::menu::is_over(ctx, id.with("menu"));
 
     let mut asked_choices = None;
     Area::new(id).fixed_pos(rect.min).order(Order::Foreground).show(ctx, |ui| {
         let rect = Rect::from_min_size(ui.max_rect().min, rect.size());
         ui.allocate_exact_size(rect.size(), Sense::hover());
         let painter = ui.painter();
-        chrome(painter, rect, arrow_x);
+        chrome(painter, rect, Some((arrow_x, Edge::Below)));
         let left = rect.left() + PANEL_PAD;
         let mut y = rect.top() + PANEL_PAD;
         for (i, block) in blocks.iter().enumerate() {
@@ -336,7 +308,7 @@ pub(super) fn panel(ctx: &Context, id: Id, anchor: Rect, blocks: &[Block], icons
         && let Some(Block::Card { rows }) = blocks.get(i)
         && let Some(sections) = rows.get(j).and_then(|r| r.choices.as_ref())
     {
-        let menu = menu(ctx, id.with("menu"), button, sections, view);
+        let menu = super::menu::menu(ctx, id.with("menu"), button, sections, view, Edge::Below, icons);
         if menu.chosen.is_some() || (menu.dismissed && asked_choices.is_none()) {
             close_choices(ctx, open_choices);
         }
@@ -413,7 +385,7 @@ fn popup(painter: &Painter, value: &[Span], font: &FontId, right_mid: Pos2) -> R
 }
 
 /// `s` at `weight` on SF's weight axis, wrapped at `width`.
-fn weighted(painter: &Painter, s: &str, font: &FontId, color: Color32, weight: f32, width: f32) -> Arc<Galley> {
+pub(super) fn weighted(painter: &Painter, s: &str, font: &FontId, color: Color32, weight: f32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::default();
     job.append(s, 0.0, TextFormat { font_id: font.clone(), color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
     job.wrap = TextWrapping { max_width: width, ..Default::default() };
@@ -430,57 +402,34 @@ mod tests {
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 120.0));
         let r = f32::from(RADIUS) + ARROW.x / 2.0;
         for arrow_x in [rect.center().x, rect.left() + r, rect.right() - r] {
-            let points = outline(rect, arrow_x);
-            let centre = pos2(arrow_x, rect.top() + 1.0);
-            // Each slice of the fan turns the same way: none folds back over another.
-            for (i, a) in points.iter().enumerate() {
-                let b = points[(i + 1) % points.len()];
-                let turn = (*a - centre).x * (b - centre).y - (*a - centre).y * (b - centre).x;
-                assert!(turn >= 0.0, "slice {i} at arrow {arrow_x} folds back: {turn}");
+            for (edge, centre, tip_y, sign) in [
+                (Edge::Below, pos2(arrow_x, rect.top() + 1.0), rect.top() - ARROW.y, 1.0),
+                // Turned over, the outline runs the other way round.
+                (Edge::Above, pos2(arrow_x, rect.bottom() - 1.0), rect.bottom() + ARROW.y, -1.0),
+            ] {
+                let points = outline(rect, Some((arrow_x, edge)));
+                // Each slice of the fan turns the same way: none folds back over another.
+                for (i, a) in points.iter().enumerate() {
+                    let b = points[(i + 1) % points.len()];
+                    let turn = sign * ((*a - centre).x * (b - centre).y - (*a - centre).y * (b - centre).x);
+                    assert!(turn >= 0.0, "{edge:?}: slice {i} at arrow {arrow_x} folds back: {turn}");
+                }
+                assert!(points.iter().any(|p| (p.y - tip_y).abs() < 0.01), "{edge:?}: the tip is in it");
             }
-            assert!(points.iter().any(|p| (p.y - (rect.top() - ARROW.y)).abs() < 0.01), "the tip is in it");
         }
     }
 
     #[test]
     fn a_popover_stays_inside_the_view_with_its_arrow_at_what_opened_it() {
         let view = vec2(1000.0, 600.0);
-        let (rect, arrow) = frame(Rect::from_min_size(pos2(400.0, 12.0), vec2(200.0, 40.0)), vec2(320.0, 300.0), view);
+        let anchor = Rect::from_min_size(pos2(400.0, 12.0), vec2(200.0, 40.0));
+        let (rect, arrow) = frame(anchor, vec2(320.0, 300.0), view, Edge::Below);
         assert_eq!((rect.center().x, rect.top(), arrow), (500.0, 62.0, 500.0));
+        // Above: its bottom an arrow's height over the anchor.
+        let (rect, _) = frame(anchor, vec2(320.0, 300.0), view, Edge::Above);
+        assert_eq!(rect.bottom(), 2.0);
         // Near the right edge: moved in, the arrow still under the anchor's middle.
-        let (rect, arrow) = frame(Rect::from_min_size(pos2(940.0, 12.0), vec2(32.0, 40.0)), vec2(320.0, 300.0), view);
+        let (rect, arrow) = frame(Rect::from_min_size(pos2(940.0, 12.0), vec2(32.0, 40.0)), vec2(320.0, 300.0), view, Edge::Below);
         assert_eq!((rect.right(), arrow), (992.0, 956.0));
-    }
-
-    fn pass(ctx: &Context, time: f64, events: Vec<egui::Event>, draw: impl Fn(&Context) -> Outcome) -> Outcome {
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0))), time: Some(time), events, ..Default::default() };
-        let mut outcome = Outcome::default();
-        let mut out = ctx.run_ui(input, |ui| outcome = draw(ui.ctx()));
-        out.textures_delta.clear();
-        outcome
-    }
-
-    #[test]
-    fn a_menu_row_clicked_is_chosen_and_a_press_elsewhere_dismisses() {
-        let ctx = Context::default();
-        let sections = vec![
-            Section { title: None, items: vec![Item { id: "mute".into(), title: "静音".into(), checked: false }] },
-            Section { title: Some("音量".into()), items: vec![Item { id: "volume.0".into(), title: "2.0x".into(), checked: true }] },
-        ];
-        let anchor = Rect::from_min_size(pos2(484.0, 12.0), vec2(32.0, 32.0));
-        let id = Id::unique("test.menu");
-        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0));
-        pass(&ctx, 0.0, vec![], draw);
-        pass(&ctx, 0.1, vec![], draw);
-        let area = ctx.memory(|m| m.area_rect(id)).expect("the menu");
-        // The first row: 5 in from the menu's corner, 22 tall.
-        let row = pos2(area.center().x, area.top() + MENU_PAD + ROW / 2.0);
-        let press = |pressed| egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        pass(&ctx, 0.2, vec![egui::Event::PointerMoved(row), press(true)], draw);
-        assert_eq!(pass(&ctx, 0.3, vec![press(false)], draw).chosen.as_deref(), Some("mute"));
-
-        let away = pos2(100.0, 500.0);
-        let outcome = pass(&ctx, 0.4, vec![egui::Event::PointerMoved(away), egui::Event::PointerButton { pos: away, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], draw);
-        assert!(outcome.dismissed && outcome.chosen.is_none());
     }
 }

@@ -170,7 +170,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
     let outcome = match &open {
         Popped::Details(anchor) => super::popover::panel(ctx, id, *anchor, &bar.status.details, icons, size),
         Popped::Menu(button, anchor) => match bar.buttons.iter().find(|b| &b.id == button) {
-            Some(b) if !b.menu.is_empty() => super::popover::menu(ctx, id, *anchor, &b.menu, size),
+            Some(b) if !b.menu.is_empty() => super::menu::menu(ctx, id, *anchor, &b.menu, size, super::popover::Edge::Below, icons),
             _ => super::popover::Outcome { dismissed: true, ..Default::default() },
         },
     };
@@ -180,7 +180,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
     if let Some(chosen) = outcome.chosen {
         actions.push((chosen, anchor));
         // A menu closes on a choice; the details stay, as the system's popover does.
-        if matches!(open, Popped::Menu(..)) {
+        if matches!(open, Popped::Menu(..)) && !outcome.keep_open {
             set_popped(ctx, None, actions);
         }
     } else if outcome.dismissed {
@@ -220,9 +220,10 @@ fn swallow_press_outside_popover(ctx: &Context, actions: &mut Vec<(String, Rect)
         }
     }
     let swallowing = ctx.data(|d| d.get_temp::<bool>(swallow_id())).unwrap_or(false);
-    if swallowing && !down && !released && !pressed {
+    // Kept through the release (the click lands then), and no further: a click right after is
+    // its own.
+    if swallowing && (released || !down) {
         ctx.data_mut(|d| d.remove::<bool>(swallow_id()));
-        return false;
     }
     swallowing
 }
@@ -242,6 +243,10 @@ fn set_popped(ctx: &Context, to: Option<Popped>, actions: &mut Vec<(String, Rect
         }
         None => d.remove::<Popped>(key),
     });
+    if to.is_none() {
+        // Opened again, a menu starts with its submenus closed.
+        super::menu::reset(ctx, Id::unique("bar.popover"));
+    }
     match (was.is_some(), to.is_some()) {
         (false, true) => actions.push(("popover.open".into(), Rect::NOTHING)),
         (true, false) => actions.push(("popover.closed".into(), Rect::NOTHING)),
@@ -276,7 +281,7 @@ fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, f
 
 /// The system's tooltip, after the pointer rests on `response` for a second: below the pointer,
 /// kept inside the view.
-fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
+pub(super) fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
     let since = response.id.with("hover");
     if !response.hovered() || text.is_empty() {
         ctx.data_mut(|d| d.remove_temp::<f64>(since));
@@ -337,10 +342,9 @@ mod tests {
     use super::*;
 
     fn bar(shown: bool) -> Bar {
-        let volume = vec![super::super::popover::Section {
-            title: None,
-            items: vec![super::super::popover::Item { id: "mute".into(), title: "静音".into(), checked: false }],
-        }];
+        // As the app sends it.
+        let volume: Vec<super::super::popover::Section> =
+            serde_json::from_str(r#"[{"items": [{"id": "mute", "title": "静音"}]}]"#).expect("a menu");
         let button = |id: &str| Button {
             id: id.into(),
             icon: String::new(),
@@ -376,13 +380,13 @@ mod tests {
     fn everything_on_the_bar_fades_with_it_text_too() {
         let ctx = egui::Context::default();
         ctx.set_fonts(super::super::fonts::definitions());
-        let shown = State { monitor: None, bar: Some(bar(true)) };
+        let shown = State { monitor: None, bar: Some(bar(true)), ..Default::default() };
         pass(&ctx, &shown, 0.0, vec![]);
         // Frames a sixtieth apart: egui looks a frame ahead by the last one's length.
         let frame = 1.0 / 60.0;
         pass(&ctx, &shown, 1.0, vec![]);
         pass(&ctx, &shown, 2.0 - frame, vec![]);
-        let hidden = State { monitor: None, bar: Some(bar(false)) };
+        let hidden = State { monitor: None, bar: Some(bar(false)), ..Default::default() };
         let mut time = 2.0;
         while time < 2.13 {
             pass(&ctx, &hidden, time, vec![]);
@@ -405,7 +409,7 @@ mod tests {
     #[test]
     fn the_bar_sits_centred_at_the_top_and_its_buttons_answer() {
         let ctx = egui::Context::default();
-        let state = State { monitor: None, bar: Some(bar(true)) };
+        let state = State { monitor: None, bar: Some(bar(true)), ..Default::default() };
         // Fully in once its slide has run.
         pass(&ctx, &state, 0.0, vec![]);
         pass(&ctx, &state, 1.0, vec![]);
@@ -452,7 +456,7 @@ mod tests {
         assert!(!holds_pointer(&ctx) && popped(&ctx).is_none());
 
         // Away above the view once hidden; the pointer then goes to the game.
-        let hidden = State { monitor: None, bar: Some(bar(false)) };
+        let hidden = State { monitor: None, bar: Some(bar(false)), ..Default::default() };
         pass(&ctx, &hidden, 4.0, vec![]);
         pass(&ctx, &hidden, 5.0, vec![egui::Event::PointerMoved(plate.center())]);
         pass(&ctx, &hidden, 5.1, vec![]);

@@ -9,9 +9,11 @@
 mod bar;
 mod fonts;
 pub mod link;
+mod menu;
 mod monitor;
 mod paint;
 mod popover;
+mod quick;
 mod ui;
 
 use std::collections::HashMap;

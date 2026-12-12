@@ -399,6 +399,7 @@ enum StreamBitrate {
 struct OverlayState: Encodable, Equatable {
     var monitor: Monitor?
     var bar: Bar?
+    var quick: Quick?
 
     enum Monitor: Encodable, Equatable {
         /// The Metal-style performance monitor; `top` in points from the top of the view.
@@ -418,11 +419,61 @@ struct OverlayState: Encodable, Equatable {
         var headlines: [[String]]
         var timing: String
         var stages: [Stage]
+        /// The full detail's table.
+        var table: [TableRow] = []
 
         struct Stage: Encodable, Equatable {
             var name: String
             var ms: Double
             var text: String
+        }
+
+        /// A name, its reading, an icon before the reading (red when `alert`).
+        struct TableRow: Encodable, Equatable {
+            var label: String
+            var value: String
+            var icon: String?
+            var alert = false
+        }
+    }
+
+    /// The quick menu (`QuickMenu`): the readout, the key guide, the row of controls.
+    struct Quick: Encodable, Equatable {
+        var readout: Readout
+        var keys: Keys?
+        var controls: [Pill]
+
+        struct Keys: Encodable, Equatable {
+            var title: String
+            var subtitle: String
+            var rows: [KeyRow]
+            var footer: String
+        }
+
+        struct KeyRow: Encodable, Equatable {
+            var button: String
+            var icon: String?
+            var inputs: String
+        }
+
+        /// Clicked, rp-media sends `id`; with a menu, it opens that above it.
+        struct Pill: Encodable, Equatable {
+            var id: String
+            var title: String
+            var icon: String
+            /// The widest title it flips between, for its width to hold.
+            var widest: String?
+            /// White with black ink: Resume's.
+            var primary = false
+            var help: String
+            var menu: [Section] = []
+            /// Space before it in the row.
+            var lead: Double = 8
+        }
+
+        var symbols: [String] {
+            ["exclamationmark.triangle.fill"] + readout.table.compactMap(\.icon) + (keys?.rows.compactMap(\.icon) ?? [])
+                + controls.map(\.icon) + controls.flatMap { Section.symbols($0.menu) }
         }
     }
 
@@ -473,13 +524,28 @@ struct OverlayState: Encodable, Equatable {
     /// A menu's rows under an optional title (`PopMenu.Section`); a row chosen sends its id.
     struct Section: Encodable, Equatable {
         var title: String?
+        /// Round icons across over their captions, as the bar's buttons; else rows.
+        var tiles = false
         var items: [Item]
+
+        /// Every icon in `sections` and their submenus.
+        static func symbols(_ sections: [Section]) -> [String] {
+            sections.flatMap { $0.items.flatMap { [$0.icon].compactMap { $0 } + symbols($0.submenu) } }
+        }
     }
 
     struct Item: Encodable, Equatable {
         var id: String
         var title: String
+        var icon: String?
+        /// Under a tile; else its title.
+        var caption: String?
         var checked = false
+        var enabled = true
+        /// Choosing it leaves the menu open, for pressing again.
+        var keepsOpen = false
+        /// Opens beside the row instead of sending its id.
+        var submenu: [Section] = []
     }
 
     /// A panel's cards and the notes between them.
