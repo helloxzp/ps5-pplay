@@ -1,50 +1,50 @@
-# Takion transport and AV receive path
+# Takion 传输与音视频接收路径
 
-Scope: Takion UDP transport, AV packet formats, frame assembly, FEC, loss reporting, congestion and feedback packets, and every wait/buffer that adds latency. Session/ctrl handshake, crypto internals, PSN and decoding are out of scope.
+范围：Takion UDP 传输、音视频（AV）包（packet）格式、帧（frame）组装、前向纠错（FEC）、丢包（loss）上报、拥塞（congestion）与反馈包，以及每一处会增加延迟（latency）的等待/缓冲。会话/ctrl 握手（handshake）、加密内部细节、PSN 和解码不在本文范围内。
 
-Conventions
-- "INFERRED" marks conclusions that are not confirmed on hardware.
-- All multi-byte fields are big-endian (network order, `htons/htonl`) unless stated. Offsets are from byte 0 of the UDP datagram.
-- Sequence-number comparison is serial-number arithmetic : `lt(a,b)` is true when `b-a` (in the wider signed type) is in `(0, 2^(bits-1))`; the exact half-space is false for both lt and gt. Implement for u16 and u32.
+约定
+- "INFERRED"（推断）标记未在硬件上确认的结论。
+- 除非另有说明，所有多字节字段（field）都是大端（big-endian）（网络字节序，`htons/htonl`）。偏移（offset）从 UDP 数据报（datagram）的第 0 字节算起。
+- 序号（sequence number）比较采用序列号算术：当 `b-a`（在更宽的有符号类型中）落在 `(0, 2^(bits-1))` 内时 `lt(a,b)` 为真；恰好相差半个空间时 lt 和 gt 都为假。需为 u16 和 u32 各实现一份。
 
 ---------------------------------------------------------------------------------------------------
 
-## 1. Takion connection and control transport
+## 1. Takion 连接与控制传输
 
-### 1.1 Transport facts
-| Item | Value |
+### 1.1 传输基本事实
+| 项目 | 值 |
 |---|---|
-| Protocol | one UDP socket, `connect()`ed to the console |
-| Console port | 9296 |
-| Protocol version | 12 for PS5, 9 for PS4 (7 is legacy, still parseable) |
-| Receive buffer | per-datagram 1500 bytes; any larger datagram is truncated |
-| SO_RCVBUF | `0x19000` (102400) |
-| MTU | negotiated outside Takion (the network test, see feature-specs.md); fallback in=out=1454, rtt 1000 us, dontfrag off |
-| Big-message fragmentation MTU | `min(mtu_in, mtu_out) - 50`; first fragment `mtu-26`, later `mtu-25` payload bytes |
-| DF bit | optional (`ip_dontfrag`), set per platform |
-| Receiver window advertised | `a_rwnd = 0x19000` |
-| Streams | outbound 0x64, inbound 0x64 |
+| 协议 | 一个 UDP 套接字，`connect()` 到主机（console） |
+| 主机端口 | 9296 |
+| 协议版本 | PS5 为 12，PS4 为 9（7 为旧版，仍可解析） |
+| 接收缓冲区 | 每个数据报 1500 字节；更大的数据报会被截断 |
+| SO_RCVBUF | `0x19000`（102400） |
+| MTU | 在 Takion 之外协商（网络测试，见 feature-specs.md）；回退值 in=out=1454，rtt 1000 us，dontfrag 关闭 |
+| 大消息分片 MTU | `min(mtu_in, mtu_out) - 50`；第一个分片 `mtu-26`，之后的分片 `mtu-25` 个载荷（payload）字节 |
+| DF 位 | 可选（`ip_dontfrag`），按平台设置 |
+| 通告的接收窗口 | `a_rwnd = 0x19000` |
+| 流 | 出站 0x64，入站 0x64 |
 
-The design is "VERY similar to SCTP, see RFC 4960". Terms (tag, cookie, TSN, cumulative ack, gap ack blocks, a_rwnd) are SCTP's.
+其设计“与 SCTP 非常相似，见 RFC 4960”（"VERY similar to SCTP, see RFC 4960"）。术语（tag、cookie、TSN、cumulative ack、gap ack blocks、a_rwnd）沿用 SCTP 的。
 
-### 1.2 Packet base types (low nibble of byte 0, mask 0x0f)
-Bit 4 (0x10) of byte 0 on AV packets = `uses_nalu_info_structs`.
+### 1.2 包基本类型（第 0 字节的低半字节，掩码 0x0f）
+音视频包第 0 字节的第 4 位（0x10）= `uses_nalu_info_structs`。
 
-| Id | Name | Direction | MAC offset | key_pos offset |
+| Id | 名称 | 方向 | MAC 偏移 | key_pos 偏移 |
 |---|---|---|---|---|
-| 0 | CONTROL (SCTP-like chunks) | both | 5 | 9 |
-| 1 | FEEDBACK_HISTORY | client->console | 8 (see 5.2) | 4 |
-| 2 | VIDEO | console->client | 0xa | 0xe |
-| 3 | AUDIO (and haptics, v12) | console->client | 0xa | 0xe |
-| 4 | HANDSHAKE | unused in code | - | - |
-| 5 | CONGESTION | client->console | 7 | 0xb |
-| 6 | FEEDBACK_STATE | client->console | 8 | 4 |
-| 8 | CLIENT_INFO | unused in code | - | - |
+| 0 | CONTROL（类似 SCTP 的块（chunk）） | 双向 | 5 | 9 |
+| 1 | FEEDBACK_HISTORY | 客户端->主机 | 8（见 5.2） | 4 |
+| 2 | VIDEO | 主机->客户端 | 0xa | 0xe |
+| 3 | AUDIO（以及触觉反馈，v12） | 主机->客户端 | 0xa | 0xe |
+| 4 | HANDSHAKE | 代码中未使用 | - | - |
+| 5 | CONGESTION | 客户端->主机 | 7 | 0xb |
+| 6 | FEEDBACK_STATE | 客户端->主机 | 8 | 4 |
+| 8 | CLIENT_INFO | 代码中未使用 | - | - |
 
-GMAC size is 4 bytes, crypto block 16. Received packets of any other type are logged and dropped. FEEDBACK_* are only sent, never parsed.
+GMAC 大小为 4 字节，加密块大小 16。收到其他任何类型的包都会记录日志并丢弃。FEEDBACK_* 只发送，从不解析。
 
-### 1.3 CONTROL packet layout (byte 0 = 0x00)
-Built by `takion_write_message_header`, the leading type byte is added by callers.
+### 1.3 CONTROL 包布局（第 0 字节 = 0x00）
+由 `takion_write_message_header` 构造，开头的类型字节由调用方添加。
 
 ```
 off  size  field
@@ -57,29 +57,29 @@ off  size  field
 0x0f 2     length = payload_len + 4      (SCTP-style: includes the 4 chunk-header bytes)
 0x11 ...   chunk payload (payload_len bytes)
 ```
-Parse checks: datagram-1 >= 0x10; `tag == tag_local`; `(datagram_len - 1) == length + 0xc` i.e. `datagram_len == length + 0xd`; `payload_len = length - 4`.
+解析检查：datagram-1 >= 0x10；`tag == tag_local`；`(datagram_len - 1) == length + 0xc`，即 `datagram_len == length + 0xd`；`payload_len = length - 4`。
 
-GMAC key_pos handling: for CONTROL and CONGESTION the 4-byte key_pos field is zeroed while the GMAC is computed and restored afterward; for VIDEO/AUDIO it is not zeroed. The send path computes the GMAC just before sending; the receive path recomputes the packet MAC and compares 4 bytes; on mismatch the datagram is dropped and logged. If `gkcrypt_remote == NULL` the MAC is NOT checked; video/audio are then "postponed" (up to 32 packets) until crypt is set.
-`key_pos` is reconstructed to 64 bits from the 32-bit field by a key-state request. AV payload is decrypted at `key_pos + 16`, i.e. after reorder-queue dispatch.
+GMAC 的 key_pos 处理：对 CONTROL 和 CONGESTION，计算 GMAC 时把 4 字节的 key_pos 字段清零，算完后再恢复；对 VIDEO/AUDIO 则不清零。发送路径在发送前一刻计算 GMAC；接收路径重新计算包的消息认证码（MAC）并比较 4 个字节；不匹配时丢弃该数据报并记录日志。若 `gkcrypt_remote == NULL`，则**不**检查 MAC；此时视频/音频会被“推迟”（最多 32 个包），直到设置好加密。
+`key_pos` 通过一次密钥（key）状态请求（request），从 32 位字段重建为 64 位。音视频载荷在 `key_pos + 16` 处解密（decryption），即在重排队列分发之后。
 
-### 1.4 Chunk types
+### 1.4 块类型
 
 
-| Id | Name | Payload |
+| Id | 名称 | 载荷 |
 |---|---|---|
 | 0 | DATA | seq(4) channel(2) zero(2) [data_type(1)] user_data |
-| 1 | INIT | 0x10 bytes |
-| 2 | INIT_ACK | 0x10 + 0x20 bytes |
+| 1 | INIT | 0x10 字节 |
+| 2 | INIT_ACK | 0x10 + 0x20 字节 |
 | 3 | DATA_ACK | 0x0c + 4*gap_blocks |
-| 0xa | COOKIE | 0x20 bytes |
-| 0xb | COOKIE_ACK | empty |
+| 0xa | COOKIE | 0x20 字节 |
+| 0xb | COOKIE_ACK | 空 |
 
-### 1.5 Handshake (INIT / INIT_ACK / COOKIE / COOKIE_ACK)
-Runs on the Takion thread before anything else (thread entry 1097-1108).
+### 1.5 握手（INIT / INIT_ACK / COOKIE / COOKIE_ACK）
+在 Takion 线程上先于其他一切运行（线程入口 1097-1108）。
 
-Local state before: `tag_local = random32`, `seq_num_local = tag_local`, `tag_remote = 0`.
+之前的本地状态：`tag_local = random32`，`seq_num_local = tag_local`，`tag_remote = 0`。
 
-1. **INIT** (client->console), total 0x21 bytes (`1 + 0x10 + 0x10`). Header: tag field = `tag_remote` = **0**, key_pos 0, chunk_type 1, flags 0, length 0x14. Payload:
+1. **INIT**（客户端（client）->主机），共 0x21 字节（`1 + 0x10 + 0x10`）。头部（header）：tag 字段 = `tag_remote` = **0**，key_pos 0，chunk_type 1，flags 0，length 0x14。载荷：
    ```
    0x11 4  tag            = tag_local
    0x15 4  a_rwnd         = 0x19000
@@ -87,22 +87,22 @@ Local state before: `tag_local = random32`, `seq_num_local = tag_local`, `tag_re
    0x1b 2  inbound_streams  = 0x64
    0x1d 4  initial_seq_num  = seq_num_local (= tag_local)
    ```
-   Sent raw (no MAC). Test confirms the datagram size `1+0x10+0x10` and tag at offset `1+0x10`.
-2. **INIT_ACK** (console->client): expect exactly a datagram of >= 0x41 bytes (`1+0x10+0x10+0x20`); the receive buffer is that size so larger datagrams are truncated. Header tag must equal `tag_local`. Requires chunk_type 2 and chunk_flags 0. Payload: `tag(4) a_rwnd(4) outbound(2) inbound(2) initial_seq_num(4) cookie[0x20]`.
-   - Reject if remote `tag == 0`.
-   - Reject if `outbound==0 || inbound==0 || outbound > 0x64 || inbound < 0x64`.
-   - `tag_remote = init_ack.tag` and **the initial expected data seq_num is `tag_remote`, not `initial_seq_num`** (commented-out alternative on 909).
-   - The data reorder queue is created with 16 entries starting at that value.
-3. **COOKIE** (client->console): 0x31 bytes: header tag = `tag_remote`, chunk_type 0xa, flags 0, length 0x24, payload = the 32 cookie bytes verbatim. Raw send.
-4. **COOKIE_ACK**: datagram buffer is `1+0x10`=0x11 bytes. If byte 0xd (the chunk type) is INIT_ACK (a duplicate), read the next datagram instead. Require CONTROL, tag match, chunk_type 0xb, flags 0, empty payload.
-5. `CONNECTED` event is emitted after the send buffer thread is started.
+   原样发送（无 MAC）。测试确认了数据报大小 `1+0x10+0x10` 以及位于偏移 `1+0x10` 的 tag。
+2. **INIT_ACK**（主机->客户端）：期望恰好一个 >= 0x41 字节（`1+0x10+0x10+0x20`）的数据报；接收缓冲区就是这么大，所以更大的数据报会被截断。头部 tag 必须等于 `tag_local`。要求 chunk_type 2 且 chunk_flags 0。载荷：`tag(4) a_rwnd(4) outbound(2) inbound(2) initial_seq_num(4) cookie[0x20]`。
+   - 若远端 `tag == 0` 则拒绝。
+   - 若 `outbound==0 || inbound==0 || outbound > 0x64 || inbound < 0x64` 则拒绝。
+   - `tag_remote = init_ack.tag`，并且**初始期望的数据 seq_num 是 `tag_remote`，而不是 `initial_seq_num`**（909 行有被注释掉的另一种写法）。
+   - 数据重排队列以该值为起点创建，共 16 个条目。
+3. **COOKIE**（客户端->主机）：0x31 字节：头部 tag = `tag_remote`，chunk_type 0xa，flags 0，length 0x24，载荷 = 原样的 32 个 cookie 字节。原样发送。
+4. **COOKIE_ACK**：数据报缓冲区为 `1+0x10`=0x11 字节。若字节 0xd（块类型）是 INIT_ACK（重复包），则改为读取下一个数据报。要求 CONTROL、tag 匹配、chunk_type 0xb、flags 0、载荷为空。
+5. 发送缓冲区线程启动后发出 `CONNECTED` 事件。
 
-Retry/timeout: each wait for INIT_ACK and for COOKIE_ACK is `TAKION_EXPECT_TIMEOUT_MS = 5000`; up to `MAX_CONNECT_RESEND_TRIES = 3` resends of INIT and of COOKIE. Worst case ~15 s per phase. A stale/wrong datagram aborts the try with an error (no skipping), except the duplicate-INIT_ACK case above.
+重试/超时（timeout）：每次等待 INIT_ACK 和 COOKIE_ACK 的时长为 `TAKION_EXPECT_TIMEOUT_MS = 5000`；INIT 和 COOKIE 各最多重发 `MAX_CONNECT_RESEND_TRIES = 3` 次。最坏情况每个阶段约 15 s。过期/错误的数据报会以错误中止本次尝试（不跳过），上面的重复 INIT_ACK 情况除外。
 
-Optional PSN-socket prelude: `takion_read_extra_sock_messages` drains the shared socket for up to 1000 ms with 200 ms select slices before the handshake.
+可选的 PSN 套接字前置步骤：`takion_read_extra_sock_messages` 在握手前排空共享套接字，最长 1000 ms，以 200 ms 为一个 select 时间片。
 
-### 1.6 DATA chunk (reliable control messages, chunk_type 0)
-Header flags: sender passes `chunk_flags` (1 for normal protobuf messages, 0 for the first fragment of the "big" message). Receiver only warns if flags != 1.
+### 1.6 DATA 块（可靠的控制消息（message），chunk_type 0）
+头部标志：发送方传入 `chunk_flags`（普通 protobuf 消息为 1，“大”消息的第一个分片为 0）。接收方在 flags != 1 时只发出警告。
 
 ```
 0x00 1  base type 0
@@ -118,48 +118,48 @@ Header flags: sender passes `chunk_flags` (1 for normal protobuf messages, 0 for
 0x19 1  data_type          0=protobuf, 7=rumble, 9=pad info, 11=trigger effects
 0x1a .. user data
 ```
-`send_message_data_cont` (continuation fragments) omits the data_type byte: payload header is 8 bytes and `length = 8 + data_len + 4`. Sender: key_pos advance, seq_num from a mutex-guarded counter, the send path computes the GMAC, then the exact sent bytes are pushed to the send buffer.
-Note the key_pos advance for a DATA send is `data_size + (data_size % 16)` which is not a round-up; reproduce only if you need byte-compatible key positions. INFERRED to be a protocol quirk.
+`send_message_data_cont`（后续分片）省略 data_type 字节：载荷头部为 8 字节，`length = 8 + data_len + 4`。发送方：推进 key_pos，从一个互斥锁保护的计数器取 seq_num，发送路径计算 GMAC，然后把实际发送的字节原样推入发送缓冲区。
+注意一次 DATA 发送的 key_pos 推进量是 `data_size + (data_size % 16)`，这并不是向上取整；只有在需要逐字节兼容的密钥位置时才需复现。INFERRED：是协议的一个怪癖。
 
-Receive:
-- Reject payload < 9 bytes. `seq_num = u32 @ payload+0`, `channel = u16 @ payload+4`, `zero_a = u16 @ payload+6` (warns if nonzero), `data_type = payload[8]`.
-- Packet pushed into `data_queue` (u32 reorder queue, 16 entries, drop strategy END). Then `takion_flush_data_queue` pulls all in-order entries, delivers `DATA` events (unknown data_type: logged and dropped, 1410-1417), and **sends one DATA_ACK for the last pulled seq immediately** if any were pulled. No delayed-ack timer exists.
-- Out-of-window packets (>= 16 ahead of head) are dropped (END strategy), relying on console retransmission. Old/duplicate packets are dropped.
+接收：
+- 载荷 < 9 字节则拒绝。`seq_num = u32 @ payload+0`，`channel = u16 @ payload+4`，`zero_a = u16 @ payload+6`（非零时警告），`data_type = payload[8]`。
+- 包被推入 `data_queue`（u32 重排队列，16 个条目，丢弃策略 END）。然后 `takion_flush_data_queue` 取出所有按序的条目，发出 `DATA` 事件（未知 data_type：记录日志并丢弃，1410-1417），如果取出了任何条目，就**立即为最后取出的 seq 发送一个 DATA_ACK**。不存在延迟确认（ACK）定时器。
+- 窗口外的包（超前队首 >= 16）被丢弃（END 策略），依赖主机重传（retransmission）。旧包/重复包被丢弃。
 
-### 1.7 DATA_ACK chunk (chunk_type 3)
-Sent: control packet, flags 0, payload 0xc, length 0x10. The packet is a full control datagram of `1+0x10+0xc` = 0x1d bytes:
+### 1.7 DATA_ACK 块（chunk_type 3）
+发送：控制包，flags 0，载荷 0xc，length 0x10。该包是一个完整的 `1+0x10+0xc` = 0x1d 字节控制数据报：
 ```
 0x11 4  cumulative_seq_num  = last in-order DATA seq pulled
 0x15 4  a_rwnd              = 0x19000
 0x19 2  gap_ack_blocks = 0
 0x1b 2  dup_tsns       = 0
 ```
-Received: requires payload exactly `0xc + 4*gap_ack_blocks` (in practice a buffer of exactly 0xc is required, so only gap_blocks=0 passes; INFERRED); `dup_tsns != 0` only warns. Then the send buffer removes every send-buffer entry with `seq <= cumulative` (serial compare). Gap-ack blocks are not used for selective ack. A `DATA_ACK` event is emitted per acked seq.
+接收：要求载荷恰好为 `0xc + 4*gap_ack_blocks`（实际上要求缓冲区恰好为 0xc，所以只有 gap_blocks=0 能通过；INFERRED）；`dup_tsns != 0` 只发出警告。然后发送缓冲区移除所有 `seq <= cumulative`（序列号比较）的条目。gap-ack 块不用于选择性确认。每个被确认的 seq 发出一个 `DATA_ACK` 事件。
 
-### 1.8 Reliable send buffer and retransmit timing
+### 1.8 可靠发送缓冲区与重传时序
 
-| Constant | Value |
+| 常量 | 值 |
 |---|---|
-| Resend timeout | 200 ms since last send |
-| Wakeup period when non-empty | 100 ms (`RESEND_TIMEOUT/2`) |
-| Max resends per packet | 25, then give up and drop the packet (acks it locally, which also drops all lower seqs) |
-| Capacity | 1024 packets; push beyond that fails with OVERFLOW (packet freed) |
-| Duplicate seq push | rejected |
+| 重传（resend）超时 | 距上次发送 200 ms |
+| 非空时的唤醒周期 | 100 ms（`RESEND_TIMEOUT/2`） |
+| 每个包的最大重传次数 | 25，之后放弃并丢弃该包（在本地确认它，这也会丢弃所有更小的 seq） |
+| 容量 | 1024 个包；超出后推入失败，返回 OVERFLOW（包被释放） |
+| 推入重复 seq | 拒绝 |
 
-Mechanics: dedicated thread; waits without timeout when empty and is signaled when the first packet is pushed; when non-empty it wakes every 100 ms and resends any packet with `now - last_send_ms > 200` using the exact stored (already MAC'ed) bytes via a raw send. Effective retransmit delay is therefore 200 to ~300 ms (resolution 100 ms), a fixed RTO with no backoff and no RTT estimation (INFERRED from absence).
-Only DATA chunks are buffered; congestion, feedback, AV, and DATA_ACK packets are fire-and-forget.
-The buffer exists only after the handshake until the receive loop exits; senders race-guard via `send_buffer_active`; send after that returns `DISCONNECTED`.
+机制：专用线程；为空时无超时等待，在推入第一个包时被唤醒；非空时每 100 ms 唤醒一次，对任何 `now - last_send_ms > 200` 的包，用保存的原样字节（已计算过 MAC）通过原始发送进行重传。因此实际重传延迟为 200 到约 300 ms（分辨率 100 ms），是固定的 RTO，没有退避，也没有 RTT 估计（INFERRED，依据是没有相关代码）。
+只有 DATA 块会被缓冲；拥塞、反馈、音视频和 DATA_ACK 包都是发出即不管。
+该缓冲区只在握手之后、接收循环退出之前存在；发送方通过 `send_buffer_active` 防止竞争；此后的发送返回 `DISCONNECTED`。
 
-### 1.9 Receive loop (Takion thread)
-Single thread does: socket read, MAC verify, control handling, **video reorder/dispatch, and (via callbacks) decrypt, frame assembly, FEC, decode callback** (INFERRED). `select()` on socket + stop pipe with a timeout derived from the video reorder head wait; malloc per datagram then `realloc` to size.
+### 1.9 接收循环（Takion 线程）
+单个线程负责：套接字读取、MAC 校验、控制处理、**视频重排/分发，以及（通过回调）解密、帧组装、FEC、解码回调**（INFERRED）。对套接字 + 停止管道做 `select()`，超时由视频重排队首等待时间推出；每个数据报先 malloc，再 `realloc` 到实际大小。
 
 ---------------------------------------------------------------------------------------------------
 
-## 2. AV packet header (video and audio)
+## 2. 音视频包头部（视频和音频）
 
-Parsed by `av_packet_parse(v12, ...)` for v9/v12; v7 variant has the same fixed offsets.
+v9/v12 由 `av_packet_parse(v12, ...)` 解析；v7 变体的固定偏移相同。
 
-### 2.1 Common header (offsets from datagram byte 0)
+### 2.1 公共头部（偏移从数据报第 0 字节算起）
 ```
 0x00 1  type|flags: low nibble 2=video 3=audio; bit4 (0x10) = uses_nalu_info_structs
 0x01 2  packet_index   (u16, increments per AV packet of that stream; used by the reorder queue)
@@ -169,118 +169,118 @@ Parsed by `av_packet_parse(v12, ...)` for v9/v12; v7 variant has the same fixed 
 0x0a 4  GMAC           (zeroed when MAC computed)
 0x0e 4  key_pos (low 32)
 ```
-`dword_2`, big-endian u32:
+`dword_2`，大端 u32：
 
-| Field | Video | Audio |
+| 字段 | 视频 | 音频 |
 |---|---|---|
-| unit_index | bits 31..21 (`>>0x15 & 0x7ff`, 11 bits) | bits 31..24 (`>>0x18 & 0xff`) |
-| units_in_frame_total | bits 20..10 (`>>0xa & 0x7ff`) + 1 | bits 23..16 (`>>0x10 & 0xff`) + 1 |
-| units_in_frame_fec | bits 9..0 (`& 0x3ff`) | bits 15..0 (`& 0xffff`, packed, see 2.3) |
-(v7 has the same video layout.) `units_in_frame_total` includes FEC units: source = total - fec.
+| unit_index | 位 31..21（`>>0x15 & 0x7ff`，11 位） | 位 31..24（`>>0x18 & 0xff`） |
+| units_in_frame_total | 位 20..10（`>>0xa & 0x7ff`）+ 1 | 位 23..16（`>>0x10 & 0xff`）+ 1 |
+| units_in_frame_fec | 位 9..0（`& 0x3ff`） | 位 15..0（`& 0xffff`，打包格式，见 2.3） |
+（v7 的视频布局相同。）`units_in_frame_total` 包含 FEC 分片（unit）：源分片数 = total - fec。
 
-### 2.2 Video-specific tail
+### 2.2 视频专用尾部
 ```
 0x12 2  word_at_0x18        (u16, unknown; stored only; test has the assert commented out)
 0x14 1  adaptive_stream_index = byte >> 5   (profile index into the stream-info profile table; low 5 bits unknown)
 0x15 .. (if bit4 set: 3 bytes of nalu-info structs, skipped) then payload
 ```
-So payload starts at `0x15` (no nalu flag; verified by a 174-byte test packet whose data is packet+0x15 with size 0x99) or `0x18` (flag set; INFERRED then verified by real-video packet 2: 1424-byte packet, 1400-byte payload). The code also reads `byte_at_0x2c = data[0]` without consuming: ignore it. Minimum accepted video datagram: `datagram-1 >= 0x17+1` (the video header size is 0x17).
+所以载荷从 `0x15` 开始（无 nalu 标志；由一个 174 字节测试包验证，其数据为 packet+0x15，大小 0x99），或从 `0x18` 开始（设置了标志；先是 INFERRED，后由真实视频包 2 验证：1424 字节的包，1400 字节的载荷）。代码还会读取 `byte_at_0x2c = data[0]` 但不消费它：忽略即可。可接受的最小视频数据报：`datagram-1 >= 0x17+1`（视频头部大小为 0x17）。
 
-### 2.3 Audio-specific tail
+### 2.3 音频专用尾部
 ```
 0x12 1  unknown
 (if bit4: +3 bytes nalu-info, skipped)
 v9 : payload starts right after   (0x13, or 0x16 with the flag)
 v12: 1 byte is_haptics = (value == 0x02), then payload
 ```
-Min size: `datagram-1 >= 0x12+1` (v9) or `0x13+1` (v12).
-`units_in_frame_fec` for audio is a packed word:
-- `unit_size = word >> 8` (bytes per unit)
+最小大小：`datagram-1 >= 0x12+1`（v9）或 `0x13+1`（v12）。
+音频的 `units_in_frame_fec` 是一个打包字：
+- `unit_size = word >> 8`（每个分片的字节数）
 - `fec_units = (word >> 4) & 0xf`
 - `source_units = word & 0xf`
-Checks: `fec + source == units_in_frame_total` and `data_size == unit_size * units_in_frame_total`.
+检查：`fec + source == units_in_frame_total` 且 `data_size == unit_size * units_in_frame_total`。
 
-### 2.4 Dispatch
-- Video/audio disabled flags drop packets before reorder.
-- **Audio and haptics bypass the reorder queue** and are delivered immediately.
-- **Video goes through a 64-entry u16 reorder queue** keyed by `packet_index` (see 6.1). Queue start = `packet_index - unit_index` of the first video packet seen and strategy DROP_BEGIN (oldest dropped when full, and empty-queue rebase on a far jump).
-- v12 haptics (is_haptics) use a separate receiver instance, own stats NULL.
+### 2.4 分发
+- 视频/音频禁用标志会在重排前丢弃包。
+- **音频和触觉反馈绕过重排队列**，立即交付。
+- **视频经过一个 64 条目的 u16 重排队列**，以 `packet_index` 为键（见 6.1）。队列起点 = 首个见到的视频包的 `packet_index - unit_index`，策略为 DROP_BEGIN（满时丢弃最旧的，大幅跳变时对空队列重新定基）。
+- v12 触觉反馈（is_haptics）使用单独的接收器实例，自己的统计为 NULL。
 
-### 2.5 Video profiles / adaptive stream index
-`adaptive_stream_index` selects `profiles[idx]` (width, height, codec header bytes) received in stream info. On change (or first packet) the receiver switches profile and re-emits the header through the video sample callback with size and zero lost frames. Index >= profile count: packet dropped. Max 8 profiles.
-
----------------------------------------------------------------------------------------------------
-
-## 3. Frame assembly and Reed-Solomon FEC (video)
-
-### 3.1 FEC algorithm
-- Code: Cauchy Reed-Solomon over GF(2^8) (INFERRED).
-- Code: systematic Cauchy RS over GF(2^8): `matrix = cauchy_original_coding_matrix(k, m, w=8)`, word size 8.
-- Decode: matrix decode with k, m, w=8, the Cauchy matrix, the erasure list and `size=unit_size`; erasures array is the list of missing unit indices, terminated by -1; indices 0..k-1 are data, k..k+m-1 are parity. On `res < 0` -> FEC_FAILED.
-- Encode (for tests): matrix encode with the same matrix.
-- Memory layout: units live at `frame_buf + unit_index * stride`, `stride = ceil16(unit_size)`. The coder sees `unit_size` bytes per unit. Rust: use any GF(2^8) Cauchy RS built on the original Cauchy coding matrix (matrix entry (i,j) = inverse of `i XOR (m+j)` in GF; INFERRED; check against the FEC vectors, see section 7).
-- Equivalent notation: k = source units, m = fec units (`units_in_frame_fec`).
-
-### 3.2 Unit size rules
-Frame allocation is called with the first received packet of a new frame:
-- Reject if `units_in_frame_total < units_in_frame_fec`.
-- `units_source_expected = total - fec`; `units_fec_expected = max(fec, 1)`.
-- `buf_size_per_unit = data_size` (this packet's decrypted payload length).
-- For a video **source** unit (`unit_index < units_source_expected`): additionally `buf_size_per_unit += ntohs(first 2 bytes of payload)`. The first two bytes of every source unit are a big-endian "padding" count; the last source unit is shorter on the wire by exactly that padding, so `wire_len + padding = full unit_size`. FEC units are always full size.
-- `stride = ceil16(buf_size_per_unit)`; reject zero size; reject `source+fec > UNIT_SLOTS_MAX = 512`.
-- Whole frame buffer (`slots * stride + 64` padding) is `memset` to zero for every frame. That zero-fill is what makes short last-unit padding zero for FEC.
-
-`put_unit` rejects: `unit_index >= total`, unit index >= slot count, empty payload, payload larger than `buf_size_per_unit`, duplicate unit; otherwise copies the payload to `unit_index*stride`, counts source vs fec received by `unit_index < source_expected`.
-
-Frame payload extraction in `flush`: for each source unit in order, skip if missing, then `memmove` its bytes after the 2-byte padding header (`part = data_size - 2`) into a contiguous output; `data_size` of a unit received intact is its wire length; of a FEC-recovered unit it is `unit_size - padding_word` (padding >= unit_size is rejected and that unit is treated as missing).
-
-### 3.3 When FEC is attempted and when a frame is abandoned
-- Attempt: only at flush time and only if `units_source_received < units_source_expected`. Needs at least k total units (source + fec) which `flush_possible` guarantees.
-- Flush triggers in the video receiver:
-  1. After each `put_unit` of the current frame, if `flush_possible` (received source+fec >= source_expected) **or** the packet has `unit_index == total - 1`. Because the queue delivers in order and FEC units sit at the highest indices, this normally fires on the last packet of the frame (or earlier once any k units are present).
-  2. When the first packet of a **newer frame_index** arrives and the previous frame was not flushed.
-- A frame is "given up" when: (a) flush returns FEC_FAILED (not enough units, or decoder error) -> frame dropped (not decoded), see 4; (b) `alloc_frame`/`put_unit` errors (logged only); (c) flush FAILED result (no source units expected or already handled) -> dropped silently; (d) packets for frames older than `frame_index_cur` are discarded on arrival.
-- **There is no timer** to abandon a stalled frame. A frame missing its last packet (and not recoverable earlier) is only flushed when the next frame's first packet arrives (INFERRED; costs up to one frame interval).
-- Late units arriving after a flush are still `memcpy`ed and counted but never re-flushed (`frame_index_cur == frame_index_prev` guard). The `flushed` flag in the frame processor is never set to true after init, so it is effectively dead (INFERRED).
-- Stats: at each new frame, the previous frame's `received` and `expected - received` unit counts are pushed into packet stats; these feed congestion reports (section 5.1).
-
-### 3.4 Delivery and reference-frame logic (after flush)
-
-- Slice parse (bitstream): if waiting for IDR: only an I slice clears the wait; P slices are skipped (not decoded, `frame_index_prev` advanced, IDR re-request rate-limited).
-- P slice with reference frame `ref = cur - slice.reference_frame - 1` not in a 16-entry history: search older references (`i = reference_frame+1 .. 15`), patch the slice header reference by rewriting the slice's reference frame field, else count a lost frame and skip delivery. `0xff` means "no reference".
-- Deliver through `video_sample_cb(frame, size, frames_lost, recovered)`; on success push frame index into the reference list.
-- `frame_index_prev_complete` only advances on success; this value drives corrupt-frame ranges.
-
-### 3.5 Audio "FEC"
-Audio does not use Reed-Solomon in the receiver. Units are whole audio frames: source units are frames `frame_index + i`; FEC units are **redundant copies of earlier frames** with index `frame_index - fec_count + j`, delivered into the same jitter buffer and de-duplicated. At stream start (`frame_index_startup`, cleared once `frame_index > 0x8000`) redundant copies that would map below frame 0 are skipped. INFERRED; audio has no Reed-Solomon decode.
+### 2.5 视频配置档 / 自适应流索引
+`adaptive_stream_index` 选择在 stream info 中收到的 `profiles[idx]`（宽、高、编解码器头部字节）。变化时（或第一个包时），接收器切换配置档，并通过视频样本回调重新发出该头部，带上大小，丢失帧数为零。索引 >= 配置档数量：丢弃该包。最多 8 个配置档。
 
 ---------------------------------------------------------------------------------------------------
 
-## 4. Corrupt-frame reporting and IDR request
+## 3. 帧组装与 Reed-Solomon 前向纠错（视频）
 
-Both are protobuf `tkproto.TakionMessage` sent as DATA chunks with `chunk_flags = 1`, `channel = 2`, data_type byte 0. Max 0x10 bytes encoded.
+### 3.1 FEC 算法
+- 编码：GF(2^8) 上的 Cauchy Reed-Solomon（INFERRED）。
+- 编码：GF(2^8) 上的系统 Cauchy RS：`matrix = cauchy_original_coding_matrix(k, m, w=8)`，字长 8。
+- 解码：用 k、m、w=8、Cauchy 矩阵、擦除列表和 `size=unit_size` 做矩阵解码；擦除数组是缺失分片索引的列表，以 -1 结尾；索引 0..k-1 为数据，k..k+m-1 为校验。`res < 0` 时 -> FEC_FAILED。
+- 编码（用于测试）：用同一个矩阵做矩阵编码。
+- 内存布局：分片位于 `frame_buf + unit_index * stride`，`stride = ceil16(unit_size)`。编码器对每个分片看到 `unit_size` 个字节。Rust：使用任何基于原始 Cauchy 编码矩阵构建的 GF(2^8) Cauchy RS（矩阵条目 (i,j) = GF 中 `i XOR (m+j)` 的逆元；INFERRED；需用 FEC 向量核对，见第 7 节）。
+- 等价记法：k = 源分片数，m = fec 分片数（`units_in_frame_fec`）。
 
-### 4.1 Corrupt frame
-Message: `type = CORRUPTFRAME (5)`, `corrupt_payload` (field 6) `{ start: uint32 (field 1), end: uint32 (field 2) }`, frame indices are the 16-bit values zero-extended.
-Wire bytes (INFERRED from proto2 encoding, nanopb emits in field order): `08 05 32 <len> 08 <varint start> 10 <varint end>`. Example start=5,end=7: `08 05 32 04 08 05 10 07`.
+### 3.2 分片大小规则
+帧分配在收到新帧的第一个包时调用：
+- 若 `units_in_frame_total < units_in_frame_fec` 则拒绝。
+- `units_source_expected = total - fec`；`units_fec_expected = max(fec, 1)`。
+- `buf_size_per_unit = data_size`（本包解密后的载荷长度）。
+- 对视频**源**分片（`unit_index < units_source_expected`）：另外 `buf_size_per_unit += ntohs(first 2 bytes of payload)`。每个源分片的前两个字节是大端的“填充”计数；最后一个源分片在线路上恰好短这么多填充，所以 `wire_len + padding = full unit_size`。FEC 分片始终是完整大小。
+- `stride = ceil16(buf_size_per_unit)`；大小为零则拒绝；`source+fec > UNIT_SLOTS_MAX = 512` 则拒绝。
+- 每一帧都会把整个帧缓冲区（`slots * stride + 64` 填充）`memset` 为零。正是这个零填充让较短的最后分片的填充部分对 FEC 而言为零。
 
-Triggers (both in the video receiver):
-1. **Gap on new frame**: when frame N arrives that is newer than `frame_index_cur`, compute `next_expected = frame_index_prev_complete + 1`; if `N > next_expected` (serial compare) and not the special "frame 1 as the very first frame" case, send `(next_expected, N-1)`. This also fires for frames that were received but failed FEC earlier because `prev_complete` did not advance (INFERRED: a second report for the same range after an FEC failure).
-2. **FEC failure at flush**: send `(prev_complete + 1, frame_index_cur)` unconditionally on FEC_FAILED.
-Not reported: a missing reference frame (only counted in frames_lost, 315-323).
+`put_unit` 拒绝以下情况：`unit_index >= total`、分片索引 >= 槽位数、载荷为空、载荷大于 `buf_size_per_unit`、重复分片；否则把载荷复制到 `unit_index*stride`，并按 `unit_index < source_expected` 分别统计收到的源分片与 fec 分片。
 
-### 4.2 IDR request
-Message: `type = IDRREQUEST (25)`, no other fields -> wire bytes `08 19` (INFERRED encoding). Same DATA chunk/channel as above.
-Triggers: on FEC_FAILED **only if** `connect_info.enable_idr_on_fec_failure`: if not already waiting, send IDR request, set `waiting_for_idr`, stamp request time; otherwise rate-limited retry. A session-level API can also request an IDR.
-Retry policy: while waiting, each time a frame is flushed or a P frame is skipped, `video_receiver_retry_idr_request` resends if `now - last_request >= VIDEO_IDR_RETRY_INTERVAL_MS = 1000`. It is not on a timer; it only runs when frames flush (INFERRED: if no frames arrive, no retries). While waiting, P frames are discarded, so display freezes until an I slice arrives.
-Takion has no retransmit of lost video; the DATA chunk carrying the request is covered by the reliable send buffer (section 1.8).
+`flush` 中的帧载荷提取：按顺序遍历每个源分片，缺失则跳过，否则把 2 字节填充头部之后的字节（`part = data_size - 2`）`memmove` 到连续的输出中；完整收到的分片的 `data_size` 是其线路长度；由 FEC 恢复的分片则为 `unit_size - padding_word`（padding >= unit_size 会被拒绝，该分片按缺失处理）。
+
+### 3.3 何时尝试 FEC，何时放弃一帧
+- 尝试：只在 flush 时，且只在 `units_source_received < units_source_expected` 时。至少需要 k 个分片（源 + fec），`flush_possible` 保证了这一点。
+- 视频接收器中的 flush 触发条件：
+  1. 当前帧每次 `put_unit` 之后，如果 `flush_possible`（收到的源+fec >= source_expected）**或者**该包的 `unit_index == total - 1`。由于队列按序交付且 FEC 分片位于最高索引，这通常在帧的最后一个包时触发（或者一旦有任意 k 个分片就更早触发）。
+  2. 当**更新的 frame_index** 的第一个包到达且上一帧尚未 flush 时。
+- 一帧在以下情况被“放弃”：(a) flush 返回 FEC_FAILED（分片不够或解码器错误）-> 丢弃该帧（不解码），见第 4 节；(b) `alloc_frame`/`put_unit` 出错（只记录日志）；(c) flush 结果为 FAILED（没有期望的源分片，或已处理过）-> 静默丢弃；(d) 比 `frame_index_cur` 更旧的帧的包在到达时被丢弃。
+- **没有定时器**用于放弃停滞的帧。缺少最后一个包（且无法更早恢复）的帧，只在下一帧的第一个包到达时才被 flush（INFERRED；最多耗费一个帧间隔）。
+- flush 之后才到达的迟到分片仍会被 `memcpy` 并计数，但永远不会再次 flush（`frame_index_cur == frame_index_prev` 保护）。帧处理器中的 `flushed` 标志在初始化后从不会被设为 true，因此实际上是死代码（INFERRED）。
+- 统计：每遇到新帧，就把上一帧的 `received` 和 `expected - received` 分片数推入包统计；这些数据用于拥塞报告（第 5.1 节）。
+
+### 3.4 交付与参考帧逻辑（flush 之后）
+
+- 切片解析（码流）：若在等待关键帧（IDR）：只有 I 切片能解除等待；P 切片被跳过（不解码，推进 `frame_index_prev`，IDR 重新请求受速率限制）。
+- 参考帧 `ref = cur - slice.reference_frame - 1` 不在 16 条目历史中的 P 切片：搜索更旧的参考（`i = reference_frame+1 .. 15`），通过改写切片的参考帧字段来修补切片头部中的参考，否则计为一个丢失帧并跳过交付。`0xff` 表示“无参考”。
+- 通过 `video_sample_cb(frame, size, frames_lost, recovered)` 交付；成功时把帧索引推入参考列表。
+- `frame_index_prev_complete` 只在成功时推进；该值决定损坏帧的范围。
+
+### 3.5 音频 “FEC”
+音频在接收器中不使用 Reed-Solomon。分片是完整的音频帧：源分片是帧 `frame_index + i`；FEC 分片是**较早帧的冗余副本**，索引为 `frame_index - fec_count + j`，交付到同一个抖动缓冲区并去重。在串流（stream）开始时（`frame_index_startup`，一旦 `frame_index > 0x8000` 即清除），会映射到第 0 帧之前的冗余副本被跳过。INFERRED；音频没有 Reed-Solomon 解码。
 
 ---------------------------------------------------------------------------------------------------
 
-## 5. Congestion, feedback state, feedback history packets
+## 4. 损坏帧上报与关键帧请求
 
-### 5.1 Congestion packet (type 5), 15 bytes, every 200 ms
-Format:
+二者都是 protobuf `tkproto.TakionMessage`，作为 DATA 块发送，`chunk_flags = 1`，`channel = 2`，data_type 字节为 0。编码后最多 0x10 字节。
+
+### 4.1 损坏帧
+消息：`type = CORRUPTFRAME (5)`，`corrupt_payload`（字段 6）`{ start: uint32 (field 1), end: uint32 (field 2) }`，帧索引是零扩展的 16 位值。
+线路字节（INFERRED，依据 proto2 编码，nanopb 按字段顺序输出）：`08 05 32 <len> 08 <varint start> 10 <varint end>`。示例 start=5,end=7：`08 05 32 04 08 05 10 07`。
+
+触发条件（都在视频接收器中）：
+1. **新帧出现间隙**：当比 `frame_index_cur` 更新的帧 N 到达时，计算 `next_expected = frame_index_prev_complete + 1`；若 `N > next_expected`（序列号比较）且不是“第 1 帧作为最初一帧”的特殊情况，则发送 `(next_expected, N-1)`。对于收到了但之前 FEC 失败的帧，因为 `prev_complete` 没有推进，这也会触发（INFERRED：FEC 失败后对同一范围会有第二次上报）。
+2. **flush 时 FEC 失败**：在 FEC_FAILED 时无条件发送 `(prev_complete + 1, frame_index_cur)`。
+不上报：缺失的参考帧（只计入 frames_lost，315-323）。
+
+### 4.2 关键帧请求
+消息：`type = IDRREQUEST (25)`，无其他字段 -> 线路字节 `08 19`（INFERRED 编码）。DATA 块/通道与上面相同。
+触发条件：FEC_FAILED 时，**仅当** `connect_info.enable_idr_on_fec_failure`：如果尚未在等待，则发送关键帧请求，设置 `waiting_for_idr`，记录请求时间；否则按速率限制重试。会话（session）级 API 也可以请求关键帧。
+重试策略：等待期间，每当 flush 一帧或跳过一个 P 帧时，如果 `now - last_request >= VIDEO_IDR_RETRY_INTERVAL_MS = 1000`，`video_receiver_retry_idr_request` 就重发。它不靠定时器；只在帧 flush 时运行（INFERRED：如果没有帧到达，就不会重试）。等待期间 P 帧被丢弃，所以画面会冻结，直到 I 切片到达。
+Takion 不重传丢失的视频；携带该请求的 DATA 块由可靠发送缓冲区覆盖（第 1.8 节）。
+
+---------------------------------------------------------------------------------------------------
+
+## 5. 拥塞、反馈状态、反馈历史包
+
+### 5.1 拥塞包（类型 5），15 字节，每 200 ms 一次
+格式：
 ```
 0x00 1  0x05
 0x01 2  word_0   (always 0)
@@ -289,12 +289,12 @@ Format:
 0x07 4  GMAC (zero before MAC)
 0x0b 4  key_pos (low 32)
 ```
-MAC computed with the key_pos field zeroed. Test vector in section 7.3.
-Cadence: dedicated thread, a 200 ms timed wait; on each timeout read-and-reset stats and send. The wait is a plain 200 ms period (no jitter compensation).
-Contents: `received/lost` are the sum of (a) per-video-frame unit counts pushed at frame boundaries and (b) audio `frame_index` sequence-gap accounting (`seq_received`, `seq_max - seq_min`). If `lost/total > packet_loss_max` the report is clamped so reported loss = `packet_loss_max`. Values are truncated to u16.
+计算 MAC 时 key_pos 字段清零。测试向量见第 7.3 节。
+节奏：专用线程，200 ms 定时等待；每次超时读取并重置统计，然后发送。该等待是单纯的 200 ms 周期（没有抖动补偿）。
+内容：`received/lost` 是以下两者之和：(a) 在帧边界推入的每个视频帧的分片计数，以及 (b) 音频 `frame_index` 序列间隙统计（`seq_received`、`seq_max - seq_min`）。若 `lost/total > packet_loss_max`，报告会被钳制，使上报的丢包 = `packet_loss_max`。数值截断为 u16。
 
-### 5.2 Feedback state packet (type 6), controller sticks + motion
-Format:
+### 5.2 反馈状态包（类型 6），手柄摇杆 + 体感
+格式：
 ```
 0x00 1  0x06
 0x01 2  state seq_num (u16, incremented per packet sent)
@@ -303,7 +303,7 @@ Format:
 0x08 4  GMAC (over the whole packet with key_pos filled in)
 0x0c .. payload (encrypted in place with keystream at key_pos+16)
 ```
-Payload (plaintext): v9 = 0x19 bytes, v12 = 0x1c (version <=9 selects v9):
+载荷（明文）：v9 = 0x19 字节，v12 = 0x1c（版本 <=9 时选择 v9）：
 ```
 0x00 1  0xa0
 0x01 6  gyro x,y,z      u16 LE each = 0xffff*(v-(-30))/60
@@ -315,9 +315,9 @@ Payload (plaintext): v9 = 0x19 bytes, v12 = 0x1c (version <=9 selects v9):
 0x17 2  right_y
 v12 only: 0x19 0x00, 0x1a 0x00, 0x1b 0x01
 ```
-Cadence: sent when `controller_state_changed` and the sticks or motion differ from the last-sent state (button/trigger-only changes do not trigger a state packet; function `controller_state_equals_for_feedback_state`, 121-141, 299-300), **immediately on change** (the intended 8 ms minimum spacing `FEEDBACK_STATE_TIMEOUT_MIN_MS` is declared at 8 but never enforced, TODO at line 294); otherwise as a keepalive every `FEEDBACK_STATE_TIMEOUT_MAX_MS = 200 ms`.
+节奏：当 `controller_state_changed` 且摇杆或体感与上次发送的状态不同时发送（仅按键/扳机的变化不会触发状态包；函数 `controller_state_equals_for_feedback_state`，121-141，299-300），**变化时立即发送**（预期的 8 ms 最小间隔 `FEEDBACK_STATE_TIMEOUT_MIN_MS` 声明为 8 但从未生效，第 294 行有 TODO）；否则每 `FEEDBACK_STATE_TIMEOUT_MAX_MS = 200 ms` 发送一次作为保活。
 
-### 5.3 Feedback history packet (type 1), button/touch events
+### 5.3 反馈历史包（类型 1），按键/触摸事件
 ```
 0x00 1  0x01
 0x01 2  history seq_num (u16 = number of the NEWEST event in the packet)
@@ -327,58 +327,58 @@ Cadence: sent when `controller_state_changed` and the sticks or motion differ fr
 0x0c .. events (encrypted like state)
 ```
 
-Events, newest first (buffer pushes at the front):
-- Button: `0x80, id, [state]` (2 or 3 bytes) with ids: dpad up 0x80, down 0x81, left 0x82, right 0x83, L1 0x84, R1 0x85, L2 0x86 (3rd byte = analog value), R2 0x87 (analog), cross 0x88, moon 0x89, box 0x8a, pyramid 0x8b, for 3-byte ones state is 0xff down / 0 up; no third byte for: options 0x8c/0xac, share 0x8d/0xad, PS 0x8e/0xae, L3 0x8f/0xaf, R3 0x90/0xb0, touchpad 0x91/0xb1 (id with bit 5 (0x20) set = pressed).
-- Touchpad: 5 bytes `0xd0|0xc0 (down|up), pointer_id&0x7f, x>>4, ((x&0xf)<<4)|(y>>8), y&0xff`.
-Send policy: each event bumps the history seq; each event formats a packet with the new event plus up to the `FEEDBACK_HISTORY_RESEND_EVENT_COUNT = 8` before it, so 9 at most (buffer capacity 0x10), queued (max 0x40 packets) and sent as soon as the thread wakes. After the newest history packet, if nothing newer is queued, the same bytes are **re-sent with the same seq** at +20, +50, +100, +200 ms (`feedback_history_tail_ms`). Console applies only the delta by seq so duplicates are harmless. Not retransmitted via the Takion send buffer (UDP, one-shot plus the tail schedule).
+事件，最新的在前（缓冲区在前端推入）：
+- 按键：`0x80, id, [state]`（2 或 3 字节），id 如下：方向键上 0x80，下 0x81，左 0x82，右 0x83，L1 0x84，R1 0x85，L2 0x86（第 3 字节 = 模拟量），R2 0x87（模拟量），叉 0x88，圆 0x89，方 0x8a，三角 0x8b，3 字节的按键 state 为 0xff 按下 / 0 松开；以下没有第三个字节：options 0x8c/0xac，share 0x8d/0xad，PS 0x8e/0xae，L3 0x8f/0xaf，R3 0x90/0xb0，触摸板 0x91/0xb1（id 的第 5 位（0x20）置位 = 按下）。
+- 触摸板：5 字节 `0xd0|0xc0 (down|up), pointer_id&0x7f, x>>4, ((x&0xf)<<4)|(y>>8), y&0xff`。
+发送策略：每个事件使历史 seq 加一；每个事件生成一个包，包含新事件以及它之前最多 `FEEDBACK_HISTORY_RESEND_EVENT_COUNT = 8` 个事件，所以最多 9 个（缓冲区容量 0x10），放入队列（最多 0x40 个包），线程一被唤醒就发送。在最新的历史包之后，如果队列中没有更新的包，就在 +20、+50、+100、+200 ms（`feedback_history_tail_ms`）**用相同的 seq 重发**相同的字节。主机按 seq 只应用增量，所以重复包无害。不通过 Takion 发送缓冲区重传（UDP，单次发送加上尾部重发计划）。
 
 ---------------------------------------------------------------------------------------------------
 
-## 6. Every wait, sleep, timer and buffer (latency-opportunity list)
+## 6. 所有等待、休眠、定时器和缓冲区（延迟优化机会清单）
 
-### 6.1 Receive-path buffering and stalls (highest impact for video latency)
-| # | Component | What | Duration/size | Notes |
+### 6.1 接收路径的缓冲与停顿（对视频延迟影响最大）
+| # | 组件 | 内容 | 时长/大小 | 备注 |
 |---|---|---|---|---|
-| 1 | Takion | Video head-of-line wait: when the head packet_index is missing, ALL later video packets are held up to 16 ms (comment: "~1 frame at 60fps") before the gap is skipped | up to **16 ms per loss event**, starts when a gap is first seen and is not reset by later arrivals in the same burst | Biggest avoidable stall. INFERRED mitigation: do not reorder at the transport; place units by `unit_index` and let FEC decide. |
-| 2 | Takion | `select` timeout equals remaining head wait, **rounded up to whole ms** | 0-1 ms extra | Use a monotonic timer with sub-ms precision |
-| 3 | Takion | Video reorder queue 64 entries (DROP_BEGIN) | 64 packets | Larger than needed; bounds reorder depth |
-| 4 | Takion | Data reorder queue 16 entries (DROP_END) | 16 | control path |
-| 5 | Video receiver | No frame timeout: incomplete frame is flushed only on next frame's first packet | up to ~1 frame interval (INFERRED) | Add a deadline-based flush |
-| 6 | Video receiver | Early flush when k of n units present or last unit index arrives | 0 | already good; FEC units are last, so with in-order data decode starts at the last source unit if no loss |
-| 7 | Frame processor | Per-frame `memset` of whole frame buffer + `memmove` compaction at flush | CPU, O(frame) | Avoid zero-fill when no FEC needed |
-| 8 | Takion | malloc+realloc per packet; queue entries heap-allocated | alloc | Pool buffers |
-| 9 | Stream connection | Decrypt, assemble, FEC, **video sample callback on the Takion socket thread** | blocks socket reads while the callback runs (INFERRED) | Hand frames to another thread |
-| 10 | Takion | SO_RCVBUF 102400 | kernel buffer | |
-| 11 | Audio receiver | Audio waits for 3 frames before starting playback; buffers up to 8 | 3 frames x frame duration (frame_size from audio header; INFERRED 5-10 ms each) | Lower prefill reduces audio delay, trades glitches |
-| 12 | Audio receiver | Loss concealment only when a newer frame is buffered, and if buffer holds >= 3 frames, only when the newest is >= 3 frames ahead | adds up to 3 frames when a frame is missing | tuning point |
-| 13 | Audio receiver | Redundant copies delivered for loss recovery | none | no RS needed |
+| 1 | Takion | 视频队头阻塞等待：当队首 packet_index 缺失时，所有后续视频包最多被扣留 16 ms（注释："~1 frame at 60fps"），然后才跳过该间隙 | **每次丢包事件**最多 **16 ms**，从首次发现间隙时开始计时，同一突发中后来到达的包不会重置它 | 最大的可避免停顿。INFERRED 缓解办法：不要在传输层重排；按 `unit_index` 放置分片，让 FEC 来决定。 |
+| 2 | Takion | `select` 超时等于剩余的队首等待时间，**向上取整到整毫秒** | 额外 0-1 ms | 使用亚毫秒精度的单调计时器 |
+| 3 | Takion | 视频重排队列 64 条目（DROP_BEGIN） | 64 个包 | 比需要的大；限定了重排深度 |
+| 4 | Takion | 数据重排队列 16 条目（DROP_END） | 16 | 控制路径 |
+| 5 | 视频接收器 | 没有帧超时：不完整的帧只在下一帧的第一个包到达时被 flush | 最多约 1 个帧间隔（INFERRED） | 增加基于截止时间（deadline）的 flush |
+| 6 | 视频接收器 | n 个分片中已有 k 个，或最后一个分片索引到达时提前 flush | 0 | 已经很好；FEC 分片在最后，所以按序数据在无丢包时从最后一个源分片开始解码 |
+| 7 | 帧处理器 | 每帧对整个帧缓冲区 `memset`，并在 flush 时 `memmove` 压缩 | CPU，O(帧) | 不需要 FEC 时避免零填充 |
+| 8 | Takion | 每个包 malloc+realloc；队列条目在堆上分配 | 分配 | 使用缓冲池 |
+| 9 | 串流连接 | 解密、组装、FEC、**视频样本回调都在 Takion 套接字线程上** | 回调运行时阻塞套接字读取（INFERRED） | 把帧交给另一个线程 |
+| 10 | Takion | SO_RCVBUF 102400 | 内核缓冲区 | |
+| 11 | 音频接收器 | 音频在开始播放前等待 3 帧；最多缓冲 8 帧 | 3 帧 x 帧时长（frame_size 来自音频头部；INFERRED 每帧 5-10 ms） | 降低预填充可减少音频延迟，代价是可能出现爆音 |
+| 12 | 音频接收器 | 只有缓冲了更新的帧时才做丢包隐藏，且若缓冲区有 >= 3 帧，只在最新帧超前 >= 3 帧时才做 | 缺一帧时最多增加 3 帧 | 调优点 |
+| 13 | 音频接收器 | 交付冗余副本用于丢包恢复 | 无 | 不需要 RS |
 
-### 6.2 Timers and periodic senders
-| # | Component | Interval | Purpose |
+### 6.2 定时器与周期性发送方
+| # | 组件 | 间隔 | 用途 |
 |---|---|---|---|
-| 14 | Congestion | 200 ms | congestion report |
-| 15 | Feedback sender | 200 ms max | feedback state keepalive |
-| 16 | Feedback sender | 8 ms min spacing is NOT implemented | state sent immediately on change |
-| 17 | Feedback sender | +20/+50/+100/+200 ms | history tail resends |
-| 18 | Send buffer | 200 ms RTO, 100 ms wakeup, 25 tries | reliable DATA retransmit |
-| 19 | Video receiver | 1000 ms | IDR re-request (only evaluated on frame flush) |
-| 20 | Stream connection | 1000 ms | heartbeat protobuf (out-of-scope file, listed for completeness) |
-| 21 | Takion | immediate | DATA_ACK, no delay timer |
+| 14 | 拥塞 | 200 ms | 拥塞报告 |
+| 15 | 反馈发送方 | 最长 200 ms | 反馈状态保活 |
+| 16 | 反馈发送方 | 8 ms 最小间隔**未**实现 | 状态变化时立即发送 |
+| 17 | 反馈发送方 | +20/+50/+100/+200 ms | 历史尾部重发 |
+| 18 | 发送缓冲区 | 200 ms RTO，100 ms 唤醒，25 次尝试 | 可靠 DATA 重传 |
+| 19 | 视频接收器 | 1000 ms | 关键帧重新请求（只在帧 flush 时评估） |
+| 20 | 串流连接 | 1000 ms | 心跳（heartbeat）protobuf（范围外的文件，为完整起见列出） |
+| 21 | Takion | 立即 | DATA_ACK，没有延迟定时器 |
 
-### 6.3 Connection-time waits (not steady-state latency)
-| # | Component | Duration |
+### 6.3 连接阶段的等待（不属于稳态延迟）
+| # | 组件 | 时长 |
 |---|---|---|
-| 22 | Takion | 5000 ms wait per INIT_ACK / COOKIE_ACK, 3 tries |
-| 23 | Stream connection | 5000 ms state waits |
-| 24 | Takion | up to 1000 ms drain of the PSN socket in 200 ms slices |
-| 25 | Session | MTU fallback if the network test fails |
+| 22 | Takion | 每个 INIT_ACK / COOKIE_ACK 等待 5000 ms，3 次尝试 |
+| 23 | 串流连接 | 5000 ms 状态等待 |
+| 24 | Takion | 最多 1000 ms 排空 PSN 套接字，以 200 ms 为时间片 |
+| 25 | 会话 | 网络测试失败时回退 MTU |
 
 ---------------------------------------------------------------------------------------------------
 
-## 7. Test vectors
+## 7. 测试向量
 
-### 7.1 AV packet parse (v9 video)
-Bytes (174; first 0x15 bytes are header):
+### 7.1 音视频包解析（v9 视频）
+字节（174 个；前 0x15 字节为头部）：
 ```
 02 00 2d 00 05 00 c0 1c 01 03 00 00 00 00 00 00
 e4 10 03 67 00 29 f3 2f 98 f6 99 82 83 78 db 29
@@ -392,48 +392,48 @@ d9 2d 8e a1 b9 e2 b3 ca b2 7d a3 31 f0 42 b7 b6
 a3 df 3f 44 8f ad 64 09 fc 7a e7 24 f0 d2 42 d3
 57 5a 76 00 c5 e0 93 a9 f5 32 5d ee f7 9d
 ```
-Expected: is_video; packet_index 45 (`00 2d`); frame_index 5; unit_index 6; units_in_frame_total 8; units_in_frame_fec 1; codec 3; adaptive_stream_index 0; data = packet+0x15; data_size 0x99. dword_2 = `00 c0 1c 01` = unit 6<<21 | (7)<<10 | 1.
+预期：is_video；packet_index 45（`00 2d`）；frame_index 5；unit_index 6；units_in_frame_total 8；units_in_frame_fec 1；codec 3；adaptive_stream_index 0；data = packet+0x15；data_size 0x99。dword_2 = `00 c0 1c 01` = unit 6<<21 | (7)<<10 | 1。
 
-### 7.2 Real video capture
-A capture of 24 video packets (index 0..23). Each packet pairs the on-wire (encrypted) datagram with the expected decrypted payload. The checks: parse the AV header, assert `is_video`, assert `data_size` equals the expected payload length, decrypt at `key_pos + 16` (block size 16) and compare. Crypto setup for the capture: `handshake_key` `b3 14 88 57 b0 46 05 96 62 37 e0 55 b5 60 c4 06`, ecdh secret starting `aa bc 10 46 0d 6d ed 4b` and ending `5e 82 b4`, `crypt_index = 3`.
-Decoded headers (first 0x18 bytes shown):
-- pkt0 (126 B): `02 00 00 00 01 00 00 04 01 03 09 42 23 ba 00 00 00 80 03 98 00 84 94 fb` -> pidx 0, frame 1, unit 0 of 2 total (1 fec), codec 3, key_pos 0x80, payload at 0x15.
-- pkt1 (129 B): `02 00 01 00 01 00 20 04 01 03 5a 8b 07 c4 00 00 01 00 00 00 00 23 ac 95` -> pidx 1, frame 1, unit 1 of 2, key_pos 0x100.
-- pkt2 (1424 B): `12 00 02 00 02 00 00 44 01 03 c7 d7 ea d3 00 00 05 80 00 5e 00 00 00 32` -> flag 0x10 set (nalu info), frame 2, unit 0 of 18 (1 fec), key_pos 0x580, payload starts at 0x18.
-- pkt3 (36 B) `12 00 03 00 02 00 20 44 ...` unit 1; pkt4 (1424 B) unit 2; pkt5 (163 B) unit 3 (all frame 2, key_pos 0xb10, 0xb30, 0x10c0).
-Useful as an end-to-end check of: header offsets, key_pos high-word reconstruction, AES-CTR decrypt at `key_pos + 16`, and the 0x15 / 0x18 payload offset.
+### 7.2 真实视频抓包
+一份包含 24 个视频包（索引 0..23）的抓包。每个包都把线路上的（加密的）数据报与预期的解密后载荷配对。检查项：解析音视频头部，断言 `is_video`，断言 `data_size` 等于预期载荷长度，在 `key_pos + 16` 处解密（块大小 16）并比较。该抓包的加密设置：`handshake_key` `b3 14 88 57 b0 46 05 96 62 37 e0 55 b5 60 c4 06`，ecdh secret 以 `aa bc 10 46 0d 6d ed 4b` 开头、以 `5e 82 b4` 结尾，`crypt_index = 3`。
+解码后的头部（显示前 0x18 字节）：
+- pkt0 (126 B): `02 00 00 00 01 00 00 04 01 03 09 42 23 ba 00 00 00 80 03 98 00 84 94 fb` -> pidx 0，帧 1，共 2 个分片中的分片 0（1 个 fec），codec 3，key_pos 0x80，载荷位于 0x15。
+- pkt1 (129 B): `02 00 01 00 01 00 20 04 01 03 5a 8b 07 c4 00 00 01 00 00 00 00 23 ac 95` -> pidx 1，帧 1，共 2 个中的分片 1，key_pos 0x100。
+- pkt2 (1424 B): `12 00 02 00 02 00 00 44 01 03 c7 d7 ea d3 00 00 05 80 00 5e 00 00 00 32` -> 设置了标志 0x10（nalu info），帧 2，共 18 个中的分片 0（1 个 fec），key_pos 0x580，载荷从 0x18 开始。
+- pkt3（36 B）`12 00 03 00 02 00 20 44 ...` 分片 1；pkt4（1424 B）分片 2；pkt5（163 B）分片 3（都属于帧 2，key_pos 分别为 0xb10、0xb30、0x10c0）。
+可用作以下各项的端到端检查：头部偏移、key_pos 高位字重建、在 `key_pos + 16` 处的 AES-CTR 解密，以及 0x15 / 0x18 载荷偏移。
 
-### 7.3 Congestion packet
-Inputs `word_0=0x42, received=26, lost=10, key_pos=0x1e5`. Plain format:
+### 7.3 拥塞包
+输入 `word_0=0x42, received=26, lost=10, key_pos=0x1e5`。明文格式：
 `05 00 42 00 1a 00 0a 00 00 00 00 00 00 01 e5`
-After GMAC (uses handshake key `54 65 4c 34 5c ac 56 b8 ea e6 15 2a de 1c e2 e8`, ecdh secret `00 34 f8 21 c7 d9 de a9 e9 11 ca 5a d6 7d 11 ce 4f 02 b1 ce 1e e7 c3 8d 54 39 fa 64 e3 db d8 0d`, crypt_index 2):
-`05 00 42 00 1a 00 0a 64 8a 7c 74 00 00 01 e5` (GMAC = `64 8a 7c 74`).
+计算 GMAC 之后（使用握手密钥 `54 65 4c 34 5c ac 56 b8 ea e6 15 2a de 1c e2 e8`，ecdh secret `00 34 f8 21 c7 d9 de a9 e9 11 ca 5a d6 7d 11 ce 4f 02 b1 ce 1e e7 c3 8d 54 39 fa 64 e3 db d8 0d`，crypt_index 2）：
+`05 00 42 00 1a 00 0a 64 8a 7c 74 00 00 01 e5`（GMAC = `64 8a 7c 74`）。
 
-### 7.4 Handshake as seen by a fake console
-Datagram sizes: INIT = 0x21, COOKIE = 0x31. Fake INIT_ACK: a header with the client's `tag_local`, chunk 2, payload 0x30; payload `tag=0x1337, a_rwnd=0x19000, outbound=0x64, inbound=0x64, initial_seq=0x1337, cookie = 32 zero bytes`; total 0x41 bytes. Fake COOKIE_ACK: header with chunk 0xb, payload 0, 0x11 bytes. `protocol_version = 12`, crypt disabled. An empty datagram ends the receive loop; later `send_message_data` returns DISCONNECTED.
+### 7.4 假主机看到的握手
+数据报大小：INIT = 0x21，COOKIE = 0x31。假 INIT_ACK：头部带客户端的 `tag_local`，chunk 2，载荷 0x30；载荷 `tag=0x1337, a_rwnd=0x19000, outbound=0x64, inbound=0x64, initial_seq=0x1337, cookie = 32 zero bytes`；共 0x41 字节。假 COOKIE_ACK：头部 chunk 0xb，载荷 0，0x11 字节。`protocol_version = 12`，禁用加密。一个空数据报结束接收循环；之后 `send_message_data` 返回 DISCONNECTED。
 
-### 7.5 Send buffer
-Capacity 0x30; random seq nums; 0x30 pushes succeed, the 0x31st returns OVERFLOW; random cumulative acks `ack = seq +/- [1..32]` removing all `seq <= ack` in serial order.
+### 7.5 发送缓冲区
+容量 0x30；随机 seq 号；0x30 次推入成功，第 0x31 次返回 OVERFLOW；随机累积确认 `ack = seq +/- [1..32]`，按序列号顺序移除所有 `seq <= ack`。
 
-### 7.6 Sequence numbers
-- u16: for every a, `b = a+1` gives `gt(b,a)`, `lt(a,b)`, not reverse; `b = a + 0xfff` likewise for all a; `gt(1, 0xfff5)` true, `gt(0xfff5, 1)` false.
-- u32: `gt(1,0)`, `lt(0,1)`, `gt(1, 0xfffffff5)` true, reverse false.
+### 7.6 序号
+- u16：对每个 a，`b = a+1` 得到 `gt(b,a)`、`lt(a,b)`，反之不成立；对所有 a，`b = a + 0xfff` 同理；`gt(1, 0xfff5)` 为真，`gt(0xfff5, 1)` 为假。
+- u32：`gt(1,0)`、`lt(0,1)`、`gt(1, 0xfffffff5)` 为真，反之为假。
 
-### 7.7 Reorder queue
-- Basic: size_exp 2 (4 slots), start 42, drop strategy END. Sequence: push 42, pull -> (42); push 42 again -> dropped via callback; push 46,45,44 then 43: pull fails until 43 arrives; push 47 into a full queue is dropped under END; switch to BEGIN, push 47: 43 is dropped, queue delivers 44,45,46,47 in order; then push 1337 into the now-empty queue: queue rebases; push 1338 then 2000 under BEGIN: 1338 is dropped, 2000 delivered.
-- Drop: push 42,43,44; `drop(index 0)` fires callback once, head slot then not peekable/pullable; second drop no-op; `drop(2)` shrinks count to 2; push 42 again refills head and 42 then 43 are pulled.
-Implementation notes: `pull` does not clear the `set` flag but new slots are cleared when the window extends; entries are indexed by `seq & (size-1)`.
+### 7.7 重排队列
+- 基本：size_exp 2（4 个槽位），起点 42，丢弃策略 END。序列：推入 42，取出 -> (42)；再次推入 42 -> 通过回调丢弃；推入 46、45、44，然后 43：在 43 到达之前取出都失败；在 END 下向满队列推入 47 会被丢弃；切换到 BEGIN，推入 47：43 被丢弃，队列按序交付 44、45、46、47；然后向此时为空的队列推入 1337：队列重新定基；在 BEGIN 下推入 1338 再推入 2000：1338 被丢弃，2000 被交付。
+- 丢弃：推入 42、43、44；`drop(index 0)` 触发一次回调，之后队首槽位不可 peek/pull；第二次 drop 无操作；`drop(2)` 把计数缩减为 2；再次推入 42 重新填充队首，然后依次取出 42、43。
+实现说明：`pull` 不清除 `set` 标志，但窗口扩展时会清除新槽位；条目按 `seq & (size-1)` 索引。
 
 ### 7.8 FEC
-- Harness: for each case, `stride = ceil16(unit_size)`, unit i copied to `buf + i*stride`, erased units overwritten with 0x42, FEC decode over `(frame_buffer, unit_size, stride, k, m, erasures, count)` must succeed and all k source units equal the reference.
-- Case set: 64 cases of `{ k, m, erasures, units, unit_size }`. Distribution: (k=4,m=2,1400) x20, (5,2,1400) x4, (8,1,1400) x2, (3,2, unit sizes 1328..1400 in steps of 4) x ~30, and single cases (6,1), (7,2), (6,2), (6,4), (5,3), (4,3), (4,4) all at 1400. 57 cases have 2 erasures, 3 have 1, 2 have 3, 2 have 4. Unit sizes are multiples of 4 (INFERRED, may be required by word-wise region ops). Example: k=6, m=1, erasure {3}, unit_size 1400.
+- 测试框架：对每个用例，`stride = ceil16(unit_size)`，分片 i 复制到 `buf + i*stride`，被擦除的分片用 0x42 覆盖，在 `(frame_buffer, unit_size, stride, k, m, erasures, count)` 上的 FEC 解码必须成功，且全部 k 个源分片都与参考数据相等。
+- 用例集：64 个 `{ k, m, erasures, units, unit_size }` 用例。分布：(k=4,m=2,1400) x20，(5,2,1400) x4，(8,1,1400) x2，(3,2，分片大小 1328..1400，步长 4) x 约 30，以及单个用例 (6,1)、(7,2)、(6,2)、(6,4)、(5,3)、(4,3)、(4,4)，都是 1400。57 个用例有 2 个擦除，3 个有 1 个，2 个有 3 个，2 个有 4 个。分片大小都是 4 的倍数（INFERRED，可能是按字进行区域运算的要求）。示例：k=6，m=1，擦除 {3}，unit_size 1400。
 
 ---------------------------------------------------------------------------------------------------
 
-## 8. Uncertainties
-- The Cauchy matrix construction is the original Cauchy coding matrix; confirm by running a Rust implementation against the FEC vectors in section 7.8 before relying on it.
-- Protobuf wire bytes in section 4 are inferred from the protobuf schema.
-- The effective DATA_ACK gap-block handling accepts only `payload == 0xc` bytes, which makes the `gap_ack_blocks_count` check effectively unreachable for non-zero counts; confirm on live traffic.
-- Audio frame duration (affects prefill delay in 6.1 #11) is in the audio header from stream info (outside scope).
-- Behavior of `word_at_0x18`, the low 5 bits of the byte at 0x14 (video) and audio byte at 0x12 is unknown.
-- Key_pos advance quirk and the exact semantic of video `codec` (value 3 in tests) are unverified.
+## 8. 不确定之处
+- Cauchy 矩阵的构造是原始 Cauchy 编码矩阵；在依赖它之前，先用 Rust 实现跑第 7.8 节的 FEC 向量来确认。
+- 第 4 节的 protobuf 线路字节是从 protobuf schema 推断的。
+- 实际的 DATA_ACK gap-block 处理只接受 `payload == 0xc` 字节，这使得 `gap_ack_blocks_count` 检查对于非零计数实际上不可达；需在实际流量上确认。
+- 音频帧时长（影响 6.1 #11 中的预填充延迟）在来自 stream info 的音频头部中（不在本文范围内）。
+- `word_at_0x18`、0x14 处字节（视频）的低 5 位以及音频 0x12 处字节的含义未知。
+- key_pos 推进的怪癖以及视频 `codec`（测试中值为 3）的确切语义尚未验证。

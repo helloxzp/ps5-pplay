@@ -1,61 +1,59 @@
-# Roadmap
+# 路线图
 
-What's being built now, what's next, and where help is welcome. For what Couchjet already does,
-see the [README](../README.md).
+正在做什么、接下来做什么，以及哪里欢迎帮忙。Couchjet 现有的功能见
+[README](../README.md)。
 
-## Now
+## 进行中
 
-- **Picture in Picture on iPad:** keep the game in a small window while you use other apps.
-- **Picture in Picture on Mac:** fix a freeze when leaving full screen.
-- **Keyboard and mouse on Mac:** turn it on or off with ⌘K, with a guide that shows which key is
-  which PS5 button.
-- **Button remapping on Android**, matching Mac and iPad.
-- **Fewer lost button presses:** a protocol fix for fast taps, waiting on a test with the console.
+- **iPad 上的画中画：** 使用其他 App 时，把游戏留在一个小窗口里。
+- **Mac 上的画中画：** 修复退出全屏时的卡死。
+- **Mac 上的键盘和鼠标：** 用 ⌘K 开启或关闭，并附带一份指南，说明哪个键对应哪个
+  PS5 按键。
+- **Android 上的按键重映射**，与 Mac 和 iPad 保持一致。
+- **减少丢失的按键：** 针对快速连按的协议修复，等待在主机上测试。
 
-## Next
+## 接下来
 
-1. **Testing on real devices.** Many recent features pass automated checks but haven't been tried
-   by hand yet (see "Needs testing" below).
-2. **Lag test against Sony's app.** A 240 fps camera, measured the same way on both. Until then
-   the README makes no "faster than Sony" claim.
-3. **First public release:** a Mac app notarized by Apple so it opens without a warning,
-   TestFlight on iPad and iPhone, and Obtainium on Android. Until then, every GitHub release
-   carries the Mac, iPad/iPhone and Android apps, installable with Homebrew on Mac and an
-   AltStore or SideStore source on iPad and iPhone.
-4. **Play over the internet:** built on Mac, iPad, iPhone and Android, and the app shows whether
-   a game goes over the home network or the internet. The first real run streamed 1080p60 from a
-   Mac on another network with no dropped frames. Next: mobile data, and a game started from the
-   apps instead of the `rp` command line.
-5. **Save a screenshot** of the game from the apps. The `rp` command line can already.
-6. **Android catches up** with Mac and iPad: microphone and the Play widget.
-7. **Android TV:** support for older 32-bit boxes, and leaving a game with only a controller.
-8. **Smoother picture on iPad:** fewer dropped frames.
-9. **Couch co-op:** a second controller as a second player on the same stream.
-10. **Pair from your phone:** scan a code and sign in on a phone instead of typing a password on
-    a TV.
+1. **在真实设备上测试。** 许多近期功能通过了自动检查，但还没有人手动试过
+   （见下文"待测试"）。
+2. **与 Sony 官方 App 的延迟对比测试。** 用 240 fps 相机，以同样的方法测量两者。在此之前，
+   README 不会声称"比 Sony 更快"。
+3. **首个公开发布：** 经 Apple 公证、打开时不出警告的 Mac App，iPad 和 iPhone 上的
+   TestFlight，以及 Android 上的 Obtainium。在此之前，每个 GitHub 发布都附带 Mac、iPad/iPhone
+   和 Android App，Mac 上可用 Homebrew 安装，iPad 和 iPhone 上可通过
+   AltStore 或 SideStore 源安装。
+4. **通过互联网游玩：** 已在 Mac、iPad、iPhone 和 Android 上实现，App 会显示游戏走的是
+   家庭网络还是互联网。第一次真实运行时，从另一个网络上的 Mac 串流 1080p60，
+   没有丢帧。下一步：移动数据，以及从 App 而不是 `rp` 命令行启动游戏。
+5. **在 App 中保存游戏截图。** `rp` 命令行已经可以。
+6. **Android 追上** Mac 和 iPad：麦克风和 Play 小组件。
+7. **Android TV：** 支持较旧的 32 位盒子，以及只用手柄就能退出游戏。
+8. **iPad 上更流畅的画面：** 更少的丢帧。
+9. **本地合作（Couch co-op）：** 第二个手柄作为同一串流上的第二名玩家。
+10. **从手机配对：** 在手机上扫码并登录，而不是在电视上输入密码。
 
-## Later
+## 以后
 
-- **Apple TV app.**
-- **Windows app**, with frame generation on NVIDIA graphics cards.
-- **Linux app.**
-- **Turn the console off** automatically when you stop playing.
+- **Apple TV App。**
+- **Windows App**，在 NVIDIA 显卡上支持帧生成。
+- **Linux App。**
+- 停止游玩时自动**关闭主机**。
 
-## Needs testing
+## 待测试
 
-These are built and pass automated checks, but nobody has tried them by hand yet:
+以下功能已经实现并通过自动检查，但还没有人手动试过：
 
-- **Mac:** keyboard and mouse in a game, Picture in Picture, the Play widget.
-- **iPad:** button remapping, holding Menu as the PS button, the microphone.
-- **iPhone:** the iPad app now runs on iPhone too, locked to landscape while you play. Only tried
-  in the simulator.
-- **Android:** Smoother motion, stream stats, a DualSense controller, even pacing on 90 and
-  120 Hz screens.
-- **Session summary** on every app: how the last game went (delay, dropped frames, the likely cause)
-  on the end screen and the console's page.
-- **Diagnostics report** (Settings › Help) on every app, and the last crash it now includes.
-- **Android TV:** installing and playing on a real TV or SHIELD.
-- **PS4:** everything. Only a PS5 has been tested.
-- **Internet play** in the apps on any device, and over mobile data. Only the `rp` command line
-  on a Mac has played over the internet so far.
-- **Signing in with a passkey:** a PlayStation account that uses a passkey instead of a password.
+- **Mac：** 游戏中的键盘和鼠标、画中画、Play 小组件。
+- **iPad：** 按键重映射、长按 Menu 作为 PS 键、麦克风。
+- **iPhone：** iPad App 现在也能在 iPhone 上运行，游玩时锁定为横屏。只在
+  模拟器中试过。
+- **Android：** 更平滑的运动（Smoother motion）、串流统计、DualSense 手柄、在 90 和
+  120 Hz 屏幕上的均匀节奏。
+- 每个 App 上的**会话摘要**：上一局游戏的情况（延迟、丢帧、可能的原因），
+  显示在结束画面和主机页面上。
+- 每个 App 上的**诊断报告**（设置 › 帮助），现在还包含最近一次崩溃。
+- **Android TV：** 在真实电视或 SHIELD 上安装并游玩。
+- **PS4：** 全部。只测试过 PS5。
+- 任意设备上 App 中的**互联网游玩**，以及通过移动数据游玩。目前只有 Mac 上的 `rp` 命令行
+  通过互联网玩过。
+- **使用通行密钥（passkey）登录：** 使用通行密钥而非密码的 PlayStation 账号。

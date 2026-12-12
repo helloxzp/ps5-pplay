@@ -1,225 +1,225 @@
-# Android upscaling
+# Android 超分辨率
 
-Status: proposed, 2026-12-06. Reviewed by Fable (nine fixes applied) and a four-angle cleanup pass. It changes the Android row of `docs/feature-specs.md` §4 from "None in v1" to an opt-in, measured upscaler. **[docs]** means read in official sources on 2026-12-06 (listed at the end). **[verify]** means it has to be checked on a device before anything is built on it.
+状态：提议中，2026-12-06。已经过 Fable 审阅（采纳了九处修改）和一轮四个角度的清理。它把 `docs/feature-specs.md` §4 里 Android 一行从“v1 不做”改为一个需用户开启、经过测量的放大器（upscaler）。**[docs]** 表示 2026-12-06 在官方资料中读到（列在文末）。**[verify]** 表示在以它为基础做任何东西之前，必须先在设备上核实。
 
-## Decision
+## 决定
 
-- Use **Snapdragon Game Super Resolution 1 (SGSR 1)**, not FSR 1. It runs in the OpenGL ES path that Smoother motion already uses.
-- It is only for 8-bit SDR streams, only when the picture is enlarged at least 1.25×, and only while the GPU-time and delay budgets hold.
+- 使用 **Snapdragon Game Super Resolution 1（SGSR 1）**，而不是 FSR 1。它在“流畅动态”（Smoother motion）已经在用的 OpenGL ES 路径里运行。
+- 它只用于 8-bit SDR 串流，只在画面放大至少 1.25× 时启用，并且只在 GPU 时间和延迟预算都满足时运行。
 
-Why not FSR 1:
+为什么不用 FSR 1：
 
 | | FSR 1 | SGSR 1 |
 |---|---|---|
-| Passes | Two: EASU, then RCAS (RCAS cannot scale, so it has to be a separate pass) **[docs]** | One: scaling and sharpening together **[docs]** |
-| Shader | HLSL and Vulkan GLSL through `ffx_a.h`. APIs listed: DX12, DX11, Vulkan. No GLES path is documented **[docs]** | `#version 300 es` GLSL fragment shader in the repo **[docs]** |
-| Mobile cost | Desktop numbers only (0.2 to 0.5 ms at 1440p) **[docs]** | Measured on Snapdragon: 0.30 to 0.48 ms for 1240×576 → about 2.4 MP. Bilinear is 0.16 to 0.25 ms **[docs]** |
-| Licence | MIT **[docs]** | BSD 3-clause **[docs]** |
-| State | Superseded by FSR 3/4 on GPUOpen. The repo looks frozen **[docs]** | v1.0.0 (2023), with a temporal v2 alongside **[docs]** |
+| 渲染遍数 | 两遍：先 EASU，再 RCAS（RCAS 不能缩放，所以必须是单独一遍）**[docs]** | 一遍：缩放和锐化一起完成 **[docs]** |
+| 着色器 | HLSL 和 Vulkan GLSL，经由 `ffx_a.h`。列出的 API：DX12、DX11、Vulkan。没有文档记载的 GLES 路径 **[docs]** | 仓库里有 `#version 300 es` GLSL 片段着色器 **[docs]** |
+| 移动端开销 | 只有桌面数据（1440p 下 0.2 到 0.5 ms）**[docs]** | 在 Snapdragon 上实测：1240×576 → 约 2.4 MP 用时 0.30 到 0.48 ms。双线性为 0.16 到 0.25 ms **[docs]** |
+| 许可证 | MIT **[docs]** | BSD 3-clause **[docs]** |
+| 状态 | 在 GPUOpen 上已被 FSR 3/4 取代。仓库看起来已冻结 **[docs]** | v1.0.0（2023），旁边还有一个时域的 v2 **[docs]** |
 
-Both use a 12-tap Lanczos-like kernel. SGSR does it in one pass, which halves the extra framebuffer writes on a tiled mobile GPU. Spending that budget on FSR 1 buys nothing for video.
+两者都使用 12 抽头的类 Lanczos 核。SGSR 在一遍里完成，在分块（tiled）移动 GPU 上能把额外的帧缓冲写入减半。把这份预算花在 FSR 1 上，对视频没有任何好处。
 
-Not usable at all: FSR 2/3/4, DLSS, SGSR 2 and Arm ASR. Arm ASR is temporal and derived from FSR 2 **[docs]**. All of them need motion vectors and depth from the game, and a video stream has neither.
+完全不可用的：FSR 2/3/4、DLSS、SGSR 2 和 Arm ASR。Arm ASR 是时域的，派生自 FSR 2 **[docs]**。它们都需要游戏提供运动矢量和深度，而视频串流两者都没有。
 
-The user-facing name is "Sharper picture". It is not "FSR" and not "Snapdragon".
+面向用户的名称是“更清晰的画面”（Sharper picture）。不叫“FSR”，也不叫“Snapdragon”。
 
-## Who gains
+## 谁能受益
 
-These are the stream sizes `fitRows` (`AppSettings.kt:31`) picks against the 16:9 picture each screen shows.
+下面是 `fitRows`（`AppSettings.kt:31`）针对各屏幕显示的 16:9 画面所选的串流尺寸。
 
-| Device | Picture rows | Stream | Scale | Upscaler runs? |
+| 设备 | 画面行数 | 串流 | 缩放倍数 | 放大器是否运行？ |
 |---|---|---|---|---|
-| 1080p phone (2400×1080) | 1080 | 1080 | 1.0× | No |
-| QHD phone (3200×1440) | 1440 | 1080 | 1.33× | Yes |
-| Tablet (2560×1600) | 1440 | 1080 | 1.33× | Yes |
-| 4K TV / SHIELD | 2160 | 1080 | 2.0× | Yes, if the budget holds |
-| Any phone, Light quality (540) | 1080 | 540 | 2.0× | Yes |
+| 1080p 手机（2400×1080） | 1080 | 1080 | 1.0× | 否 |
+| QHD 手机（3200×1440） | 1440 | 1080 | 1.33× | 是 |
+| 平板（2560×1600） | 1440 | 1080 | 1.33× | 是 |
+| 4K 电视 / SHIELD | 2160 | 1080 | 2.0× | 是，前提是预算满足 |
+| 任意手机，“轻量”画质（540） | 1080 | 540 | 2.0× | 是 |
 
-Most 1080p phones on a good link gain nothing. That is correct, and it is why the 1.25× gate exists.
+大多数 1080p 手机在良好链路上不会受益。这是正确的，也正是设置 1.25× 门槛的原因。
 
-## What the old spec feared, and the answer
+## 旧规格的顾虑及回应
 
-`feature-specs.md:116` said that routing through GL/ImageReader "risks losing HDR and adds latency".
+`feature-specs.md:116` 说经由 GL/ImageReader 走一圈“有丢失 HDR 的风险，并会增加延迟”。
 
-- **HDR:** this spec doesn't touch it. HDR and 10-bit streams stay on the direct decoder→window path, as Smoother motion already does (`framegen.rs:34`).
-- **Latency:** this is the real cost, and it is measured instead of assumed. The GL path exists today and shows a 60 fps frame "at once" with one draw (`framegen.rs:22`). It still has to beat or match the direct path on decoded→glass before the switch can default on (see Measuring decoded→glass).
+- **HDR：** 本规格不涉及它。HDR 和 10-bit 串流保持在直接的解码器→窗口路径上，与“流畅动态”现在的做法一样（`framegen.rs:34`）。
+- **延迟：** 这是真正的代价，要靠测量而不是假设。GL 路径今天已经存在，并且用一次绘制就能“立即”显示一个 60 fps 的帧（`framegen.rs:22`）。在开关默认开启之前，它在“解码完成→上屏”（decoded→glass）上仍须优于或等同于直接路径（见“测量解码完成→上屏”）。
 
-## Pipeline
+## 管线
 
-What exists today in `crates/rp-media/src/android/`:
+`crates/rp-media/src/android/` 中现有的内容：
 
-- **Direct path (default):** MediaCodec → `ANativeWindow` of the SurfaceView. The compositor scales it.
-- **GL path (Smoother motion):**
-  - MediaCodec → `AImageReader` (PRIVATE, `GPU_SAMPLED_IMAGE`) → `samplerExternalOES` → GLES 3.0 draw into the window.
-  - The window buffers are **stream-sized** (`gl.rs:464`), so the compositor still does the enlarging.
+- **直接路径（默认）：** MediaCodec → SurfaceView 的 `ANativeWindow`。由合成器（compositor）缩放。
+- **GL 路径（流畅动态）：**
+  - MediaCodec → `AImageReader`（PRIVATE，`GPU_SAMPLED_IMAGE`）→ `samplerExternalOES` → GLES 3.0 绘制到窗口。
+  - 窗口缓冲区是**串流尺寸**（`gl.rs:464`），所以放大仍由合成器完成。
 
-New, inside the GL path:
+GL 路径内新增的部分：
 
-1. **Blit:** external texture → private `RGBA8` texture at stream size. `blit.frag` already does the crop and the driver's YUV→RGB.
-   - It is a separate pass because SGSR uses `textureGather` on a `sampler2D` **[docs]**. Gather on an external sampler isn't a documented option.
-   - The output is gamma-encoded BT.709 in 0–1. SGSR's 8/255 thresholds imply that range, but the repo doesn't state it **[docs, inferred]**.
-   - When Smoother motion is on, `warp.frag` renders the generated frame straight into this texture rather than the window, so there is no extra copy. A real frame shown twice is not blitted again.
-   - **Worth timing in step 4:** a fused variant. Patch SGSR to read `samplerExternalOES` with four `texture()` taps in place of each gather, so there is no blit pass. On a tiled GPU this saves one stream-size write and read per frame. Keep whichever measures faster.
-2. **SGSR pass:** `RGBA8` texture → window back buffer at **output size**.
-   - `OperationMode` 1 (RGBA), `EdgeSharpness` 2.0, `EdgeThreshold` 8/255. These are the repo's mobile defaults **[docs]**. Edge-direction mode stays off.
-   - Vendor `sgsr1_shader_mobile.frag` with its licence header, and strip its `#version` line. `Program::new` prepends its own header (`gl.rs:264`), which is `#version 310 es`.
-   - Pair it with a vertex shader of our own. The repo ships fragment only **[docs]**.
-3. **Output size:**
-   - Native code has no view size today. `surfaceChanged` is empty (`StreamActivity.kt:407`), and `Gl.size` drives both the viewport and `able()`.
-   - First try reading the surface size natively with `ANativeWindow_getWidth/Height` after `set_buffers_geometry(0, 0, …)` (`gl.rs:209`) **[verify that it tracks rotation and split screen]**. Only if it doesn't, add `McSink::set_output_size(w, h)` from `surfaceChanged`.
-   - Split `Gl.size` into `stream` and `output`.
-   - The sink computes the scale (output / stream, longer axis) at `configure`.
-   - While upscaling, `set_buffers_geometry` takes the output size. The EGL surface is recreated only when that size actually changes, not on every `surfaceChanged`.
-   - With upscaling off, the buffers stay stream-sized as today.
+1. **Blit（拷贝）：** 外部纹理 → 串流尺寸的私有 `RGBA8` 纹理。`blit.frag` 已经完成裁剪和驱动的 YUV→RGB。
+   - 它是单独一遍，因为 SGSR 在 `sampler2D` 上使用 `textureGather` **[docs]**。在外部采样器上做 gather 不是文档记载的选项。
+   - 输出是 0–1 范围内经过伽马编码的 BT.709。SGSR 的 8/255 阈值暗示了这个范围，但仓库没有明说 **[docs, inferred]**。
+   - “流畅动态”开启时，`warp.frag` 把生成的帧直接渲染进这张纹理而不是窗口，所以没有额外拷贝。一个真实帧显示两次时不会再 blit 一次。
+   - **值得在第 4 步计时：** 一个融合变体。给 SGSR 打补丁，让它用四次 `texture()` 采样读取 `samplerExternalOES` 来代替每次 gather，这样就没有 blit 这一遍。在分块 GPU 上，这每帧能省下一次串流尺寸的写入和读取。哪个测得更快就保留哪个。
+2. **SGSR 这一遍：** `RGBA8` 纹理 → **输出尺寸**的窗口后缓冲区。
+   - `OperationMode` 1（RGBA）、`EdgeSharpness` 2.0、`EdgeThreshold` 8/255。这些是仓库的移动端默认值 **[docs]**。边缘方向模式保持关闭。
+   - 把 `sgsr1_shader_mobile.frag` 连同其许可证头一起纳入仓库（vendor），并删掉它的 `#version` 行。`Program::new` 会在前面加上自己的头（`gl.rs:264`），即 `#version 310 es`。
+   - 配上我们自己的顶点着色器。仓库只提供片段着色器 **[docs]**。
+3. **输出尺寸：**
+   - 原生代码目前拿不到视图尺寸。`surfaceChanged` 是空的（`StreamActivity.kt:407`），而 `Gl.size` 同时决定视口和 `able()`。
+   - 先尝试在 `set_buffers_geometry(0, 0, …)`（`gl.rs:209`）之后用 `ANativeWindow_getWidth/Height` 在原生侧读取 surface 尺寸 **[verify：它是否跟随旋转和分屏]**。只有在不行时，才从 `surfaceChanged` 加一个 `McSink::set_output_size(w, h)`。
+   - 把 `Gl.size` 拆成 `stream` 和 `output`。
+   - 输出端（sink）在 `configure` 时计算缩放倍数（output / stream，取长边）。
+   - 放大时，`set_buffers_geometry` 使用输出尺寸。EGL surface 只在该尺寸真正变化时才重建，而不是每次 `surfaceChanged` 都重建。
+   - 放大关闭时，缓冲区像现在一样保持串流尺寸。
 
-**Capability probe.** SGSR calls `textureGather` with a component argument, which is core GLES 3.1 **[docs + verify]**. Require 3.1. The 3.0 + `GL_EXT_texture_gather` route is left out: such devices are unlikely to meet the budget, and it would be a second shader header to test.
+**能力探测。** SGSR 调用带分量参数的 `textureGather`，这属于 GLES 3.1 核心 **[docs + verify]**。要求 3.1。3.0 + `GL_EXT_texture_gather` 的路线不做：这类设备不太可能满足预算，而且那会多出第二种着色器头需要测试。
 
-The probe runs on a background thread on an `EGL` pbuffer context, the first time Settings opens or a stream starts, never at launch. It does this:
+探测在后台线程上的 `EGL` pbuffer 上下文中运行，时机是第一次打开设置或第一次开始串流时，绝不在启动时。它做这些事：
 
-- Read `GL_VERSION`. Anything below 3.1 means no upscaler.
-- Check `GL_EXT_disjoint_timer_query`. Without it the budget can't be proven, so there is no upscaler unless `RP_MEDIA_UPSCALE=sgsr` forces one.
-- Compile and link the SGSR program. Failure means no upscaler, logged once to logcat (tag `rp-media`). Keep the binary (`glGetProgramBinary`) so a stream doesn't compile again.
-- Cache the result, keyed by app version and OS version (drivers change with either). A budget failure (see Gate) is written into the same cached result. There is no separate failure store.
+- 读取 `GL_VERSION`。低于 3.1 即不启用放大器。
+- 检查 `GL_EXT_disjoint_timer_query`。没有它就无法证明预算，所以不启用放大器，除非 `RP_MEDIA_UPSCALE=sgsr` 强制启用。
+- 编译并链接 SGSR 程序。失败即不启用放大器，并向 logcat 记录一次（tag `rp-media`）。保留二进制（`glGetProgramBinary`），这样串流时不必再次编译。
+- 缓存结果，以 App 版本和系统版本为键（两者任一变化，驱动都可能变化）。预算失败（见“门槛”）写入同一份缓存结果。没有单独的失败存储。
 
-Only a passing probe with no recorded failure makes the Settings switch visible and lets a stream enter the GL path for upscaling.
+只有探测通过且没有记录过失败，设置里的开关才会显示，串流才会为放大而进入 GL 路径。
 
-**Switching paths.** The decoder renders into either the window or the reader, never both. The sink can still move it during a stream: it drops the session and asks for an IDR, as `set_frame_generation` and a framegen failure already do (`mod.rs:469`, `mod.rs:546`).
+**切换路径。** 解码器要么渲染到窗口，要么渲染到 reader，绝不同时两者。输出端仍可以在串流中途切换它：丢弃会话并请求一个关键帧（IDR），就像 `set_frame_generation` 和插帧失败时已经做的那样（`mod.rs:469`、`mod.rs:546`）。
 
-- **At stream start**, use the GL path if Smoother motion is on, or if the gate holds (below).
-- **When the gate stops holding** (budget failure, or a rotation that drops the scale below 1.25×):
-  - With Smoother motion off, reopen on the direct path (one IDR) with stream-sized buffers. A stream must never sit on the GL path paying its cost for nothing.
-  - With Smoother motion on, stay in GL and draw bilinear into stream-sized buffers.
+- **串流开始时**，如果“流畅动态”开启，或门槛成立（见下文），就用 GL 路径。
+- **当门槛不再成立时**（预算失败，或旋转使缩放倍数降到 1.25× 以下）：
+  - “流畅动态”关闭时，以串流尺寸的缓冲区在直接路径上重新打开（一个关键帧）。串流绝不能白白待在 GL 路径上付出它的代价。
+  - “流畅动态”开启时，留在 GL 中，以双线性绘制到串流尺寸的缓冲区。
 
-## Gate
+## 门槛
 
-Write the gate as one platform-neutral pure function in `rp-media`: `fn(probe, format, stream, output, gpu_p95) -> Decision`, unit-tested. Apple's MetalFX rule (`apple/present.rs:127`) is the same shape (SDR, enlarging, about 1 ms) and should call it too. Apple has no live budget check because it was measured once, at about 1 ms on an M5. `DisplayCaps` and an `rp-core` gate exist only in `feature-specs.md`. Moving the function there later is a file move.
+把门槛写成 `rp-media` 里一个与平台无关的纯函数：`fn(probe, format, stream, output, gpu_p95) -> Decision`，并做单元测试。Apple 的 MetalFX 规则（`apple/present.rs:127`）形状相同（SDR、放大、约 1 ms），也应该调用它。Apple 没有实时预算检查，因为它只测量过一次，在 M5 上约 1 ms。`DisplayCaps` 和 `rp-core` 门槛只存在于 `feature-specs.md` 中。以后把函数移过去只是挪一下文件。
 
-Run SGSR only when all of these hold:
+只有以下条件全部成立时才运行 SGSR：
 
-- The probe passed, and has no recorded failure for this output size.
-- 8-bit SDR BT.709 at 1920×1080 or less, the same check as `fits` (`framegen.rs:111`).
-- Output size / stream size ≥ 1.25 on the longer axis.
-- The SGSR pass's GPU-time p95 is < 1.0 ms over a 360-frame window (about 6 s at 60 fps, so one hitch doesn't kill it). Use the existing `LatencyHistogram` (`latency.rs:17`, `percentile_us` at `:107`), as Apple's stats do.
+- 探测已通过，且对这个输出尺寸没有记录过失败。
+- 8-bit SDR BT.709，不超过 1920×1080，与 `fits`（`framegen.rs:111`）的检查相同。
+- 输出尺寸 / 串流尺寸在长边上 ≥ 1.25。
+- SGSR 这一遍的 GPU 时间 p95 在 360 帧窗口内 < 1.0 ms（60 fps 下约 6 s，所以一次卡顿不会让它失效）。使用现有的 `LatencyHistogram`（`latency.rs:17`，`percentile_us` 在 `:107`），与 Apple 的统计一样。
 
-How GPU time is measured:
+GPU 时间如何测量：
 
-- `GL_EXT_disjoint_timer_query`, `TIME_ELAPSED_EXT` around the SGSR draw only. Use enough queries to cover the draws in flight (a real and a generated frame).
-- Read results one frame late, and drop a sample when `GPU_DISJOINT_EXT` is set **[docs]**.
-- Tiled GPUs may give coarse timestamps, or one timestamp per FBO **[docs]**. The SGSR draw is its own render pass into the window, so it is timed separately.
-- Time every frame until the first full window passes, then 1 frame in 8. Go back to every frame after an output-size change.
+- `GL_EXT_disjoint_timer_query`，`TIME_ELAPSED_EXT` 只包住 SGSR 的绘制。使用足够多的查询来覆盖在途的绘制（一个真实帧和一个生成帧）。
+- 晚一帧读取结果，`GPU_DISJOINT_EXT` 被置位时丢弃该样本 **[docs]**。
+- 分块 GPU 可能给出粗粒度时间戳，或每个 FBO 只有一个时间戳 **[docs]**。SGSR 绘制是写入窗口的独立渲染遍（render pass），所以能单独计时。
+- 在第一个完整窗口通过之前每帧计时，之后每 8 帧计 1 帧。输出尺寸变化后恢复每帧计时。
 
-Keep it apart from framegen's budget, so a failing upscaler never turns off frame generation:
+把它和插帧的预算分开，这样放大器失败永远不会关掉插帧：
 
-- `interpolate` times its own draw with `glFinish` and feeds `pacer.ran` (`framegen.rs:522`). The SGSR draw for a generated frame goes after that timed span.
-- `REAL_EARLY` (3 ms, `framegen.rs:78`) must now cover blit plus SGSR. Re-measure it at 4K output, and raise it by the measured SGSR p95 if needed.
-- Not in v1: one per-slot GPU-cost ledger in the pacer with named spans (generate, blit, upscale), which would compute `REAL_EARLY` instead of fixing it. It would also merge the two timing mechanisms.
+- `interpolate` 用 `glFinish` 给自己的绘制计时，并喂给 `pacer.ran`（`framegen.rs:522`）。生成帧的 SGSR 绘制放在这段计时区间之后。
+- `REAL_EARLY`（3 ms，`framegen.rs:78`）现在必须覆盖 blit 加 SGSR。在 4K 输出下重新测量它，必要时按测得的 SGSR p95 调高。
+- v1 不做：在 pacer 里建一个按槽位的 GPU 开销账本，带有命名区间（generate、blit、upscale），用来计算 `REAL_EARLY` 而不是写死它。它也会把两套计时机制合并起来。
 
-A budget failure switches paths (above) and writes the failure into the cached probe result for this output size. The next stream starts on the direct path with no wasted IDR. The switch then reads "Off on this screen (too slow)".
+预算失败会切换路径（见上文），并把失败写进这个输出尺寸的缓存探测结果。下一次串流直接从直接路径开始，不浪费关键帧。开关随后显示“在此屏幕上关闭（太慢）”。
 
-## Measuring decoded→glass
+## 测量解码完成→上屏
 
-**Default-on rule (it is also the stop condition in build step 2):**
+**默认开启规则（它也是构建第 2 步的停止条件）：**
 
-- A side-by-side run on the same device and stream, direct path vs GL path with SGSR, shows a decoded→glass p95 rise of ≤ 2 ms.
-- A person has judged the picture.
-- Until both are recorded for at least one phone and one TV, the switch is **off by default** and labelled Beta.
+- 在同一设备、同一串流上并排运行直接路径和带 SGSR 的 GL 路径，解码完成→上屏的 p95 增加 ≤ 2 ms。
+- 有人评判过画面。
+- 在至少一部手机和一台电视上两项都记录下来之前，开关**默认关闭**，并标为 Beta。
 
-The A/B has to use **one clock for both paths**. The EGL display-present time and MediaCodec's render callback are different events, so a 2 ms comparison across them is unsound.
+A/B 必须**两条路径用同一个时钟**。EGL 的显示送显时间和 MediaCodec 的渲染回调是不同的事件，所以跨两者做 2 ms 的比较是不可靠的。
 
-- Take per-layer present times from `adb shell dumpsys SurfaceFlinger --latency <layer>` for the SurfaceView layer **[verify that columns and units hold on each test device]**.
-- Join them with the sink's existing decode-done timestamps (`android/mod.rs:284`), taken on `monotonic_ns()` (`:361`).
-- That script is the only new tool.
-- Live glass stats on Android are a separate change. The GL path's frame-ID ring and `frame_times()` (`gl.rs:162`, `:868`) would feed the existing `glass_us_sum` (`lib.rs:315`).
+- 对 SurfaceView 图层，从 `adb shell dumpsys SurfaceFlinger --latency <layer>` 取得逐图层的送显时间 **[verify：各测试设备上列和单位是否一致]**。
+- 把它们与输出端现有的解码完成时间戳（`android/mod.rs:284`，取自 `monotonic_ns()`（`:361`））关联起来。
+- 这个脚本是唯一的新工具。
+- Android 上的实时上屏统计是另一项改动。GL 路径的帧 ID 环和 `frame_times()`（`gl.rs:162`、`:868`）会喂给现有的 `glass_us_sum`（`lib.rs:315`）。
 
-## Interfaces
+## 接口
 
-- `McSink` gains:
-  - `set_upscale(bool)`, behaving like `set_frame_generation` (`mod.rs:469`).
-  - `upscaler_available() -> bool`, read from the cached probe.
-  - Both are exposed through rp-ffi.
-- `set_output_size(w, h)` exists only if `ANativeWindow_getWidth` falls short (see Pipeline).
-- `RP_MEDIA_UPSCALE` gains the values `sgsr` and `off` on Android. It is the same variable Apple reads with `metalfx` (`apple/present.rs:130`).
-- Stats:
+- `McSink` 新增：
+  - `set_upscale(bool)`，行为与 `set_frame_generation`（`mod.rs:469`）相同。
+  - `upscaler_available() -> bool`，从缓存的探测结果读取。
+  - 两者都通过 rp-ffi 暴露。
+- `set_output_size(w, h)` 只在 `ANativeWindow_getWidth` 不够用时才存在（见“管线”）。
+- `RP_MEDIA_UPSCALE` 在 Android 上新增取值 `sgsr` 和 `off`。它与 Apple 读取 `metalfx` 的是同一个变量（`apple/present.rs:130`）。
+- 统计：
   - `upscale: off | sgsr | bilinear-fallback`
   - `upscale_gpu_p95_us`
-  - Both appear in the overlay line and the diagnostics report.
-- Settings (Kotlin):
-  - A "Sharper picture" switch under Picture: "Sharpens the picture when the screen is larger than the stream. Uses a little more battery."
-  - It is hidden when `upscaler_available()` is false.
+  - 两者都出现在叠加层那一行和诊断报告中。
+- 设置（Kotlin）：
+  - “画面”下的一个“更清晰的画面”开关：“当屏幕比串流大时锐化画面。会多耗一点电。”
+  - `upscaler_available()` 为 false 时隐藏。
 
-## Licence
+## 许可证
 
-Add SGSR's BSD 3-clause notice to `apps/licenses` and the in-app licence list.
+把 SGSR 的 BSD 3-clause 声明加到 `apps/licenses` 和 App 内的许可证列表。
 
-## Build order
+## 构建顺序
 
-1. **Prereq:** the `dumpsys SurfaceFlinger --latency` join script. Prove it on a device with one baseline run of the direct path.
-2. **Prereq:** the GL path alone vs the direct path at 60 fps. For the GL run, force Smoother motion on with a 60 fps game so nothing is generated (`RP_MEDIA_FRAMEGEN=1`). If the GL path costs more than 2 ms p95, stop here.
-3. Output size (`ANativeWindow_getWidth` first), the `Gl.size` split, and the probe.
-4. Blit (or fused) + SGSR and the window geometry. Force it with `RP_MEDIA_UPSCALE=sgsr`, and log GPU time.
-5. The shared gate function and its tests, the path switch, failure recording, and re-measuring `REAL_EARLY`.
-6. FFI, stats and the Settings switch (off by default, Beta).
-7. Device runs, each with a person judging the picture. Record the numbers here:
-   - SHIELD TV at 4K (2×, the worst GPU-time case)
-   - one QHD phone or tablet
-   - one phone on Light quality
+1. **前置：** `dumpsys SurfaceFlinger --latency` 关联脚本。在设备上用一次直接路径的基线运行证明它可用。
+2. **前置：** 60 fps 下单独的 GL 路径对比直接路径。GL 那一轮，用一个 60 fps 的游戏强制开启“流畅动态”，这样不会生成任何帧（`RP_MEDIA_FRAMEGEN=1`）。如果 GL 路径的 p95 开销超过 2 ms，就到此为止。
+3. 输出尺寸（先用 `ANativeWindow_getWidth`）、拆分 `Gl.size`，以及探测。
+4. Blit（或融合变体）+ SGSR 以及窗口几何尺寸。用 `RP_MEDIA_UPSCALE=sgsr` 强制开启，并记录 GPU 时间。
+5. 共享的门槛函数及其测试、路径切换、失败记录，以及重新测量 `REAL_EARLY`。
+6. FFI、统计和设置开关（默认关闭，Beta）。
+7. 设备运行，每次都有人评判画面。把数字记录在这里：
+   - 4K 下的 SHIELD TV（2×，GPU 时间最差的情况）
+   - 一部 QHD 手机或平板
+   - 一部“轻量”画质的手机
 
-## Risks
+## 风险
 
-- **SHIELD's GPU at 4K output:**
-  - SGSR cost scales linearly with output pixels **[docs]**. 8.3 MP is about 3.5× Qualcomm's test output, which works out to roughly 1.0 to 1.7 ms on Adreno 6xx/7xx.
-  - Tegra X1 is older and isn't an Adreno.
-  - The TV may fail the budget. That is the gate working.
-  - 4K output buffers also take about 33 MB each.
-  - A 1440p output cap with the compositor doing the rest is the fallback to try if it fails.
-- **Non-Adreno GPUs (Mali, Tegra):** the shader is plain GLSL but "tailored to Adreno" **[docs]**. Whether it renders correctly is **[verify]** on each device run.
-- **Compositor overlay:** a screen-sized buffer may lose the overlay plane. HWC support varies by device **[docs]**. The A/B catches it.
-- **Battery:** a full-screen GL pass every frame. Measure with `dumpsys batterystats` over 30 min on the phone **[verify]**.
+- **SHIELD 的 GPU 在 4K 输出下：**
+  - SGSR 开销随输出像素线性增长 **[docs]**。8.3 MP 约为 Qualcomm 测试输出的 3.5×，折算下来在 Adreno 6xx/7xx 上大约 1.0 到 1.7 ms。
+  - Tegra X1 更老，而且不是 Adreno。
+  - 电视可能达不到预算。那正是门槛在起作用。
+  - 4K 输出缓冲区每个还要占约 33 MB。
+  - 如果失败，可以尝试的退路是把输出上限设为 1440p，其余交给合成器。
+- **非 Adreno GPU（Mali、Tegra）：** 着色器是普通 GLSL，但“为 Adreno 定制” **[docs]**。能否正确渲染，要在每次设备运行时 **[verify]**。
+- **合成器叠加层：** 屏幕尺寸的缓冲区可能失去叠加平面（overlay plane）。HWC 的支持因设备而异 **[docs]**。A/B 能发现这一点。
+- **电池：** 每帧一次全屏 GL 渲染。在手机上用 `dumpsys batterystats` 测 30 min **[verify]**。
 
-## Ownership
+## 负责方
 
-| Work | Owner |
+| 工作 | 负责方 |
 |---|---|
-| Passes, probe, output size, GPU timing, gate, A/B script (`tools/`) | rp-media session |
-| FFI calls and stats | rp-ffi session |
-| Settings switch, copy, licence list | Android app owner |
-| Device runs, picture judgment | A person with a slot in the device queue |
+| 各渲染遍、探测、输出尺寸、GPU 计时、门槛、A/B 脚本（`tools/`） | rp-media 会话 |
+| FFI 调用和统计 | rp-ffi 会话 |
+| 设置开关、文案、许可证列表 | Android App 负责人 |
+| 设备运行、画面评判 | 在设备队列中拿到名额的人 |
 
-## Implementation status (2026-12-06)
+## 实现状态（2026-12-06）
 
-Steps 3 to 6 are written. They build, and unit tests and gates pass. Nothing has run on a device yet. Steps 1 and 2 (the A/B) and 7 (device runs) wait for one.
+第 3 到 6 步已写完。它们能构建，单元测试和 gates 通过。还没有在设备上运行过。第 1、2 步（A/B）和第 7 步（设备运行）在等设备。
 
-- `tools/android-glass/glass.py` is the A/B script. Run `adb shell setprop debug.rp.framelog 1` before a stream starts, then `glass.py --seconds 30`. `debug.rp.upscale=sgsr|off` forces the pass. An app gets no environment variables, so these system properties stand in for `RP_MEDIA_*`.
-- The gate is `crates/rp-media/src/upscale.rs`, unit-tested. `LatencyHistogram` was not used after all: its 1 ms buckets can't resolve a 1 ms budget.
-- The pass is in `crates/rp-media/src/android/gl.rs` (`Upscaler`) and the vendored shader in `android/shaders/sgsr1.frag`. The shader has four small patches, listed in its header.
+- `tools/android-glass/glass.py` 是 A/B 脚本。在串流开始前运行 `adb shell setprop debug.rp.framelog 1`，然后运行 `glass.py --seconds 30`。`debug.rp.upscale=sgsr|off` 强制这一遍。App 拿不到环境变量，所以用这些系统属性代替 `RP_MEDIA_*`。
+- 门槛是 `crates/rp-media/src/upscale.rs`，有单元测试。最终没有用 `LatencyHistogram`：它的 1 ms 分桶无法分辨 1 ms 的预算。
+- 这一遍在 `crates/rp-media/src/android/gl.rs`（`Upscaler`）中，纳入仓库的着色器在 `android/shaders/sgsr1.frag`。着色器有四处小补丁，列在其文件头中。
 
-Simpler than the spec above, for now:
+目前比上面的规格更简单：
 
-- **No separate probe.** The capability check (GLES 3.1, the timer query, compiling SGSR) runs when a stream opens the GL path. An upscale-only stream that fails it falls back to the direct path at once. The Settings switch is always shown, as "Sharper picture (beta)".
-- **Failure memory is per app build and OS build** (`Build.FINGERPRINT`), not per output size. It is kept in app preferences. Only a device that can't run the pass, or ran it over budget, is remembered. A decoder that wouldn't open stops the pass for that stream only.
-- **A window whose GPU times all read 0 counts as a failure.** A tiled GPU that defers the draw to the swap reports about 0 ns, which proves nothing about the cost **[verify on Adreno and Mali]**.
-- **The output size is read once,** from `ANativeWindow_getWidth/Height` when the session opens. A size change mid-stream is not followed until the next session **[verify on rotation and split screen]**.
-- **`REAL_EARLY` is unchanged** at 3 ms. Re-measure it at 4K with both features on.
-- **Not done:** the fused one-pass variant, and moving Apple's MetalFX rule onto the shared gate.
+- **没有单独的探测。** 能力检查（GLES 3.1、计时查询、编译 SGSR）在串流打开 GL 路径时运行。只为放大而进入 GL 的串流若检查失败，立即退回直接路径。设置开关始终显示，名为“更清晰的画面（beta）”。
+- **失败记录按 App 构建和系统构建区分**（`Build.FINGERPRINT`），而不是按输出尺寸。它保存在 App 偏好设置中。只记住无法运行这一遍或运行超出预算的设备。解码器打不开只会停止该次串流的这一遍。
+- **GPU 时间全部读到 0 的窗口算作失败。** 把绘制推迟到 swap 的分块 GPU 会报告约 0 ns，这对开销什么也证明不了 **[verify：在 Adreno 和 Mali 上]**。
+- **输出尺寸只读一次，** 在会话打开时从 `ANativeWindow_getWidth/Height` 读取。串流中途的尺寸变化要到下一个会话才会跟随 **[verify：旋转和分屏时]**。
+- **`REAL_EARLY` 不变**，仍为 3 ms。在两项功能都开启时于 4K 下重新测量。
+- **未完成：** 融合的单遍变体，以及把 Apple 的 MetalFX 规则迁到共享门槛上。
 
-## Sources read (2026-12-06)
+## 参考资料（2026-12-06 阅读）
 
-- FSR 1:
+- FSR 1：
   - gpuopen.com/fidelityfx-superresolution
-  - github.com/GPUOpen-Effects/FidelityFX-FSR (README, `ffx-fsr/ffx_fsr1.h`, partly)
-- SGSR:
-  - github.com/SnapdragonStudios/snapdragon-gsr, now github.com/SnapdragonGameStudios/snapdragon-gsr (README, `sgsr/v1` README, `sgsr/v1/include/glsl/sgsr1_shader_mobile.frag`)
-- Arm ASR: github.com/arm/accuracy-super-resolution
-- Android:
-  - developer.android.com reference SurfaceTexture and ImageReader
-  - ndk reference a-hardware-buffer
-  - source.android.com graphics arch-tv, arch-sv-glsv and hwc
-- Khronos:
+  - github.com/GPUOpen-Effects/FidelityFX-FSR（README、`ffx-fsr/ffx_fsr1.h`，部分阅读）
+- SGSR：
+  - github.com/SnapdragonStudios/snapdragon-gsr，现为 github.com/SnapdragonGameStudios/snapdragon-gsr（README、`sgsr/v1` README、`sgsr/v1/include/glsl/sgsr1_shader_mobile.frag`）
+- Arm ASR：github.com/arm/accuracy-super-resolution
+- Android：
+  - developer.android.com 参考文档 SurfaceTexture 和 ImageReader
+  - ndk 参考文档 a-hardware-buffer
+  - source.android.com graphics 下的 arch-tv、arch-sv-glsv 和 hwc
+- Khronos：
   - EXT_disjoint_timer_query
   - VK_ANDROID_external_memory_android_hardware_buffer
   - vkCmdWriteTimestamp
-- Not reached:
-  - The Qualcomm developer page
-  - Per-method API levels for SurfaceTexture and ImageReader
-  - Whether the HWC scales a smaller SurfaceView buffer (the docs don't say)
-- context7 was unavailable (not signed in).
+- 未查到：
+  - Qualcomm 开发者页面
+  - SurfaceTexture 和 ImageReader 各方法的 API 级别
+  - HWC 是否会缩放较小的 SurfaceView 缓冲区（文档没说）
+- context7 不可用（未登录）。

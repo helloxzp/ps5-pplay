@@ -1,57 +1,57 @@
-# Windows client: plan
+# Windows 客户端：计划
 
-Status: plan, 2026-11-29. Parked: nobody here has a Windows PC on the PS5's network. Nothing below has run on Windows hardware.
+状态：计划，2026-11-29。已搁置：这里没人有一台和 PS5 在同一网络上的 Windows PC。下面的内容都没有在 Windows 硬件上运行过。
 
-## Goal
+## 目标
 
-A Windows app as good as the Mac one, plus frame generation on the PC's GPU (a 30 fps game shown at 60). It is judged by the lag test (`docs/feature-specs.md`), like every other platform.
+一个和 Mac 版一样好的 Windows App，外加在 PC 的 GPU 上做帧生成（30 fps 的游戏以 60 显示）。与其他所有平台一样，用延迟测试（`docs/feature-specs.md`）来评判。
 
-## What already exists
+## 已有的部分
 
-- Video: `crates/rp-media/src/windows/` (Media Foundation decoder MFT → D3D11 texture → our own flip-model swap chain with a waitable object, maximum frame latency 1). It is designed in `docs/windows-video-backend.md` and wired in by c3940b8. It has never run on Windows.
-- Audio: `rp-audio` plays through cpal, which uses WASAPI on Windows.
-- Frame pacing and repeat detection, shared by all platforms: `rp-media/src/pace.rs`, `dedup.rs`. Only the frame interpolator is Apple-specific (`apple/framegen.rs`, VideoToolbox).
-- Missing: an app, controller input, `rp play` on Windows (macOS-only today, `rp-cli/src/play_cmd.rs`), and a Windows frame interpolator.
+- 视频：`crates/rp-media/src/windows/`（Media Foundation 解码器 MFT → D3D11 纹理 → 我们自己的 flip-model 交换链，带可等待对象，最大帧延迟 1）。设计见 `docs/windows-video-backend.md`，由 c3940b8 接入。从未在 Windows 上运行过。
+- 音频：`rp-audio` 通过 cpal 播放，cpal 在 Windows 上使用 WASAPI。
+- 帧节奏控制和重复帧检测，所有平台共用：`rp-media/src/pace.rs`、`dedup.rs`。只有帧插值器是 Apple 专用的（`apple/framegen.rs`，VideoToolbox）。
+- 缺少：App、手柄输入、Windows 上的 `rp play`（目前仅支持 macOS，`rp-cli/src/play_cmd.rs`），以及 Windows 帧插值器。
 
-## Decisions (checked against the docs, 2026-11-29)
+## 决定（已对照文档核实，2026-11-29）
 
-- **No Android-on-Windows route.** Microsoft removed the Windows Subsystem for Android from the Store on 2025-03-05 and no longer supports it.
-- **The game gets its own window**, as on the Mac, using rp-media's HWND flip-model swap chain. Don't put the video in a WinUI `SwapChainPanel`. That needs a composition swap chain, which must be `FLIP_SEQUENTIAL` with `DXGI_SCALING_STRETCH` ([CreateSwapChainForComposition](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition)), and the docs don't say whether tearing presents work there.
-- **Frame generation:**
-  - **NVIDIA, first:** NVIDIA Optical Flow SDK FRUC (`NvFRUC.dll`). It interpolates between two plain NV12/ARGB frames and needs no game motion vectors. It takes D3D11 textures or CUDA, needs Turing (RTX 20) or newer, and driver 511.65 or later ([FRUC guide](https://docs.nvidia.com/video-technologies/optical-flow-sdk/nvfruc-programming-guide/index.html)). It plugs in where VideoToolbox does in `framegen.rs`, with the same pacing rules: only when the game renders 30, never across a cut, HUD restored.
-  - **Not usable:** FSR 3/4 frame generation, which relies on the game's motion vectors and the upscaler's internal surfaces ([GPUOpen](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-interpolation/)), and DLSS FG (not checked; assumed the same).
-  - **Zero-code baseline:** driver or app frame gen on our window: NVIDIA Smooth Motion (RTX 40 and newer), AMD AFMF 2 (RX 6000 needs exclusive fullscreen, RX 7000 also borderless), Lossless Scaling (windowed and borderless). Measure these with the lag test as the bar to beat.
-  - **Later:** our own D3D11 compute interpolator for AMD and Intel.
-- **Controllers:** GameInput (Microsoft's current API, NuGet `Microsoft.GameInput`). DualSense adaptive triggers and lightbar only come through Microsoft's `DualSenseHelper.h`, which sends raw output reports in the USB format. Bluetooth needs our own HID reports (we already build them for the Mac).
-- **Library window, undecided:**
-  - **Pure Rust:** one language, but much of the UI is hand-built.
-  - **WinUI 3 in C#:** a native Windows look. The binding generator `uniffi-bindgen-cs` v0.12 targets UniFFI 0.32, but `rp-ffi` pins 0.33 ([releases](https://github.com/NordSecurity/uniffi-bindgen-cs/releases)), so it waits for a release or a pin.
-  - **Slint:** a Rust UI toolkit; the glossy backdrop shader needs a workaround.
+- **不走 Windows 上跑 Android 的路线。** Microsoft 已于 2025-03-05 从商店下架 Windows Subsystem for Android，且不再提供支持。
+- **游戏使用独立窗口**，与 Mac 上一样，使用 rp-media 的 HWND flip-model 交换链。不要把视频放进 WinUI `SwapChainPanel`。那需要一个合成交换链，必须是带 `DXGI_SCALING_STRETCH` 的 `FLIP_SEQUENTIAL`（[CreateSwapChainForComposition](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgifactory2-createswapchainforcomposition)），而文档没有说撕裂式送显（tearing present）在那里是否可用。
+- **帧生成：**
+  - **NVIDIA，优先：** NVIDIA Optical Flow SDK FRUC（`NvFRUC.dll`）。它在两帧普通的 NV12/ARGB 帧之间插值，不需要游戏的运动矢量。它接受 D3D11 纹理或 CUDA，需要 Turing（RTX 20）或更新的显卡，驱动 511.65 或更高（[FRUC 指南](https://docs.nvidia.com/video-technologies/optical-flow-sdk/nvfruc-programming-guide/index.html)）。它接在 `framegen.rs` 中 VideoToolbox 所在的位置，遵循同样的节奏规则：只在游戏渲染 30 时启用，绝不跨越切镜，恢复 HUD。
+  - **不可用：** FSR 3/4 帧生成，它依赖游戏的运动矢量和超分辨率器的内部表面（[GPUOpen](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-interpolation/)），以及 DLSS FG（未核实；假定相同）。
+  - **零代码基线：** 在我们的窗口上使用驱动或应用的帧生成：NVIDIA Smooth Motion（RTX 40 及更新）、AMD AFMF 2（RX 6000 需要独占全屏，RX 7000 也支持无边框）、Lossless Scaling（窗口化和无边框）。用延迟测试测量这些，作为要超越的标准。
+  - **以后：** 我们自己的 D3D11 计算着色器插值器，用于 AMD 和 Intel。
+- **手柄：** GameInput（Microsoft 当前的 API，NuGet `Microsoft.GameInput`）。DualSense 自适应扳机和灯条只能通过 Microsoft 的 `DualSenseHelper.h`，它以 USB 格式发送原始输出报告。蓝牙需要我们自己的 HID 报告（我们已经为 Mac 构建过）。
+- **游戏库窗口，未定：**
+  - **纯 Rust：** 单一语言，但大部分 UI 要手工构建。
+  - **C# 的 WinUI 3：** 原生 Windows 外观。绑定生成器 `uniffi-bindgen-cs` v0.12 针对 UniFFI 0.32，但 `rp-ffi` 固定在 0.33（[发布页](https://github.com/NordSecurity/uniffi-bindgen-cs/releases)），所以要等一个新版本或调整版本固定。
+  - **Slint：** 一个 Rust UI 工具包；光泽背景着色器需要变通办法。
   
-  Decide when phase 3 starts.
+  在第 3 阶段开始时决定。
 
-## Phases
+## 阶段
 
-0. **Without Windows hardware (can start now).**
-   - Cross-check from the Mac with `cargo xwin check --target x86_64-pc-windows-msvc -p rp-media -p rp-audio`.
-   - Add a GitHub Actions `windows-latest` job running `cargo test -p rp-media` (unit tests only; no GPU there).
-   - Exit: the Windows code can't silently break.
-1. **Decoder on a cloud GPU VM** (AWS or Azure Windows instance with an NVIDIA GPU, recorded stream clips, no PS5).
-   - Run PR 1's held-frames test from `windows-video-backend.md`: the output for access unit n arrives before n+1 is submitted, on H.264 and HEVC.
-   - Log decode ms per frame and the software-decode count.
-   - Exit: the MFT is 1-in/1-out, or we switch to the FFmpeg d3d11va escape hatch.
-2. **`rp play` on Windows (needs a PC on the PS5's network).**
-   - Present through `MfSink::with_hwnd`, input through GameInput, audio through cpal.
-   - Exit: the lag test shows decoded-to-glass time within budget, 0 drops over 30 s, a held controller works, and rumble works.
-3. **Frame generation.**
-   - NvFRUC behind the existing `pace.rs` rules, with an `RP_MEDIA_FRAMEGEN` switch as on the Mac.
-   - Check the redistribution terms in the SDK licence before shipping the DLL.
-   - Exit: a 30 fps game shown at 60, with the added delay measured and below the Smooth Motion and AFMF baselines.
-4. **The app.** Library window with the Mac's screens and backdrop (HLSL port of `Gloss.swift`), the stream window, PSN sign-in and pairing.
-5. **Polish.** HDR (PR 4 in the backend doc), FSR 1 upscale (PR 6), and an own-compute interpolator for non-NVIDIA GPUs.
+0. **没有 Windows 硬件（现在就可以开始）。**
+   - 在 Mac 上用 `cargo xwin check --target x86_64-pc-windows-msvc -p rp-media -p rp-audio` 做交叉检查。
+   - 添加一个 GitHub Actions `windows-latest` 任务，运行 `cargo test -p rp-media`（仅单元测试；那里没有 GPU）。
+   - 完成标准：Windows 代码不会在无人察觉的情况下损坏。
+1. **在云 GPU 虚拟机上跑解码器**（带 NVIDIA GPU 的 AWS 或 Azure Windows 实例，使用录制的串流片段，不需要 PS5）。
+   - 运行 `windows-video-backend.md` 中 PR 1 的滞留帧测试：在 H.264 和 HEVC 上，访问单元 n 的输出在提交 n+1 之前到达。
+   - 记录每帧解码毫秒数和软件解码次数。
+   - 完成标准：MFT 是一进一出，否则改用 FFmpeg d3d11va 后备方案。
+2. **Windows 上的 `rp play`（需要一台和 PS5 在同一网络上的 PC）。**
+   - 通过 `MfSink::with_hwnd` 送显，通过 GameInput 输入，通过 cpal 输出音频。
+   - 完成标准：延迟测试显示从解码完成到上屏的时间在预算内，30 s 内 0 丢帧，手持手柄可用，震动可用。
+3. **帧生成。**
+   - NvFRUC 置于现有 `pace.rs` 规则之后，像 Mac 上一样带 `RP_MEDIA_FRAMEGEN` 开关。
+   - 发布 DLL 之前检查 SDK 许可证中的再分发条款。
+   - 完成标准：30 fps 的游戏以 60 显示，测量增加的延迟，且低于 Smooth Motion 和 AFMF 基线。
+4. **App。** 带有 Mac 版各界面和背景的游戏库窗口（`Gloss.swift` 的 HLSL 移植）、串流窗口、PSN 登录和配对。
+5. **打磨。** HDR（后端文档中的 PR 4）、FSR 1 放大（PR 6），以及用于非 NVIDIA GPU 的自研计算插值器。
 
-## Open questions
+## 未决问题
 
-- NvFRUC licence: can we ship `NvFRUC.dll` with the app?
-- Does `DXGI_PRESENT_ALLOW_TEARING` behave on our HWND swap chain under Windows 11's compositor with a borderless window? Measure in phase 2.
-- How common is the missing HEVC extension on stock Windows? The backend doc's probe reports it.
+- NvFRUC 许可证：我们能否随 App 一起分发 `NvFRUC.dll`？
+- 在 Windows 11 合成器下、无边框窗口中，`DXGI_PRESENT_ALLOW_TEARING` 在我们的 HWND 交换链上表现是否正常？在第 2 阶段测量。
+- 原版 Windows 上缺少 HEVC 扩展的情况有多常见？后端文档中的探测会报告这一点。

@@ -1,166 +1,166 @@
-# Windows video backend for rp-media: proposal
+# rp-media 的 Windows 视频后端：方案
 
-Status: proposal, 2026-11-26. Read-only research; no repo files changed.
-Scope: the Windows `VideoSink` (decode + present) in `crates/rp-media`, mirroring `crates/rp-media/src/apple/`.
+状态：方案，2026-11-26。只读调研；未改动仓库中的任何文件。
+范围：`crates/rp-media` 中的 Windows `VideoSink`（解码 + 送显），对应 `crates/rp-media/src/apple/`。
 
-**Biggest risk:** Media Foundation's 1-in/1-out low-latency behaviour is unproven. The docs promise "one input sample shall produce one output sample" with `CODECAPI_AVLowLatencyMode`, but nobody has measured it on this decoder with our streams. If the MFT holds frames, the whole latency story of this design fails. PR 1's held-frames test (output for AU n is available before AU n+1 is submitted, on H.264 and HEVC) settles it before any presenter work starts. If it fails, the escape hatch is FFmpeg d3d11va on our own D3D11 device (section 2c); raw `ID3D11VideoDecoder` is the last resort (section 2b).
+**最大风险：** Media Foundation 的一进一出低延迟（low-latency）行为尚未证实。文档承诺在设置 `CODECAPI_AVLowLatencyMode` 时"one input sample shall produce one output sample"（一个输入样本产生一个输出样本），但还没有人用我们的串流在这个解码器上测量过。如果 MFT 扣住帧，本设计的整套延迟论证就不成立。PR 1 的扣帧测试（在 H.264 和 HEVC 上，AU n 的输出在提交 AU n+1 之前就可取得）会在任何送显工作开始之前给出结论。如果测试失败，退路是在我们自己的 D3D11 设备上使用 FFmpeg d3d11va（第 2c 节）；直接使用 `ID3D11VideoDecoder` 是最后手段（第 2b 节）。
 
-Tags: **[docs]** = read today in the cited official page or in the crate's source/docs. **[src]** = read in the crate's source in the local cargo registry. **[verify]** = not confirmed in an official source; check before building on it.
-
----
-
-## 0. TL;DR
-
-**Decode** with the in-box Media Foundation decoder MFT (H.264 `CLSID_CMSH264DecoderMFT`, HEVC via `MFTEnumEx`). Drive it synchronously from the decode thread (`ProcessInput`/`ProcessOutput`), with a D3D11 device handed over through `IMFDXGIDeviceManager` and `CODECAPI_AVLowLatencyMode` set. Decoded frames come back as `IMFSample`s whose buffer is an `IMFDXGIBuffer`. That buffer gives an `ID3D11Texture2D` (NV12 or P010) plus an array-slice index. No CPU copy is needed. A sample whose buffer is *not* an `IMFDXGIBuffer` means the MFT silently fell back to software decode; we count it (`software_decode_samples`) rather than hide it. The D3D11 device is created on the adapter that owns the window's output.
-
-**Present** on our own D3D11 flip-model swap chain on the HWND:
-- `FLIP_DISCARD`, 2 buffers, `FRAME_LATENCY_WAITABLE_OBJECT` with `SetMaximumFrameLatency(1)`.
-- Default: `ALLOW_TEARING` with `Present(0, DXGI_PRESENT_ALLOW_TEARING)` where supported. Tearing is a swap-chain capability, not VRR; whether the display does VRR is a separate property. A "smooth" option uses `Present(1, 0)` instead.
-- Always wait on the frame-latency waitable object before `Present`, because the device lock is shared with decode and a blocked `Present` would stall it.
-- One HLSL pass converts YUV to RGB from two SRVs (R8/R8G8 or R16/R16G16) straight on the decoder's texture, cropped to the display aperture (for example 1080 visible rows of 1088 coded). SRVs are cached per (texture, slice).
-
-**HDR:** P010 → `R10G10B10A2_UNORM` + `SetColorSpace1(RGB_FULL_G2084_NONE_P2020)`. That is a PQ passthrough: matrix only, no EOTF math.
-
-**Not now:**
-- wgpu. It has no D3D11 backend, and its import path is HAL-level unsafe glue.
-- D3D12. More work, and gives no latency gain we can name from the docs.
-- Raw `ID3D11VideoDecoder`. Last resort only: we would have to write our own HEVC slice/DPB parser.
-- FFmpeg d3d11va. Not the primary path, but it is the escape hatch if the MFT holds frames or is missing: FFmpeg's d3d11va decoder on *our own* D3D11 device, built LGPL and dynamically linked.
+标记：**[docs]** = 今天在所引用的官方页面或 crate 的源码/文档中读到。**[src]** = 在本地 cargo registry 中的 crate 源码里读到。**[verify]** = 未在官方来源中确认；在此基础上构建前需核实。
 
 ---
 
-## 1. What the backend must fit (from the repo)
+## 0. 概要（TL;DR）
 
-- `crates/rp-media/src/lib.rs:158-196` `VideoSink`:
+**解码**使用系统自带的 Media Foundation 解码器 MFT（H.264 用 `CLSID_CMSH264DecoderMFT`，HEVC 通过 `MFTEnumEx`）。在解码线程上同步驱动它（`ProcessInput`/`ProcessOutput`），通过 `IMFDXGIDeviceManager` 交给它一个 D3D11 设备，并设置 `CODECAPI_AVLowLatencyMode`。解码后的帧以 `IMFSample` 返回，其缓冲区是一个 `IMFDXGIBuffer`。该缓冲区给出一个 `ID3D11Texture2D`（NV12 或 P010）和一个数组切片（array-slice）索引。不需要任何 CPU 拷贝。如果某个样本的缓冲区*不是* `IMFDXGIBuffer`，说明 MFT 静默回退到了软件解码；我们对其计数（`software_decode_samples`），而不是把它隐藏起来。D3D11 设备在拥有窗口所在输出的那个显卡适配器上创建。
+
+**送显**在我们自己的、挂在 HWND 上的 D3D11 翻转模型（flip-model）交换链上进行：
+- `FLIP_DISCARD`，2 个缓冲区，`FRAME_LATENCY_WAITABLE_OBJECT` 配合 `SetMaximumFrameLatency(1)`。
+- 默认：在支持的地方使用 `ALLOW_TEARING` 配合 `Present(0, DXGI_PRESENT_ALLOW_TEARING)`。撕裂（tearing）是交换链的能力，不是 VRR；显示器是否支持 VRR 是另一回事。"平滑"选项改用 `Present(1, 0)`。
+- `Present` 之前总是先等待帧延迟可等待对象，因为设备锁与解码共享，一个被阻塞的 `Present` 会让解码停顿。
+- 一个 HLSL 渲染遍（pass）直接在解码器的纹理上，从两个 SRV（R8/R8G8 或 R16/R16G16）把 YUV 转换为 RGB，并裁剪到显示区域（例如编码的 1088 行中可见的 1080 行）。SRV 按 (texture, slice) 缓存。
+
+**HDR：** P010 → `R10G10B10A2_UNORM` + `SetColorSpace1(RGB_FULL_G2084_NONE_P2020)`。这是 PQ 直通：只做矩阵变换，不做 EOTF 计算。
+
+**暂不做：**
+- wgpu。它没有 D3D11 后端，而且它的导入路径是 HAL 层的 unsafe 胶水代码。
+- D3D12。工作量更大，并且根据文档说不出能带来什么延迟收益。
+- 直接使用 `ID3D11VideoDecoder`。仅作为最后手段：我们得自己写 HEVC slice/DPB 解析器。
+- FFmpeg d3d11va。不是主路径，但如果 MFT 扣住帧或不存在，它就是退路：在*我们自己的* D3D11 设备上运行 FFmpeg 的 d3d11va 解码器，以 LGPL 构建并动态链接。
+
+---
+
+## 1. 后端必须满足的约束（来自仓库）
+
+- `crates/rp-media/src/lib.rs:158-196` `VideoSink`：
   - `configure(codec, header) -> VideoFormat`
   - `submit(au, frame_index, is_idr, arrival)`
-  - `request_idr()`, `stats()`, `set_presenting(on)`
-- `SinkStats` (`lib.rs:203-269`) counts copies (`frame_copies`, "0 by construction"), drops by cause (`dropped_superseded`, `dropped_no_drawable`, …) and the arrival→decoded→presented→glass timings.
-- Apple shape (`crates/rp-media/src/apple/mod.rs:1-49`):
-  1. Submit copies the AU once into a pooled input buffer.
-  2. Hardware decode runs asynchronously.
-  3. The output callback presents at once if a drawable is free; otherwise it parks the frame, newest wins.
-  4. The presented-handler draws the parked frame.
-  5. `window.rs` is a bare window for the CLI and examples; the real app hands over only the surface.
-- `docs/architecture.md`:
-  - ADR-4 says "On Windows it is D3D11VA → a shared texture"; §4 matrix says "D3D11VA / D3D11 flip-model".
-  - ADR-4 keeps FFmpeg/openh264 as a *software* debug fallback only.
-  - Hot-path rules: no alloc/locks/logging; MMCSS on Windows.
-- `docs/feature-specs.md`:
-  - HDR row for Windows: `GetDesc1`, `IsCurrent`, R10G10B10A2 + G2084, no `SetHDRMetaData`.
-  - Lag test on Windows: "DXGI `GetFrameStatistics` [verify]".
-  - FSR 1 runs in "our own D3D11 present pass".
+  - `request_idr()`、`stats()`、`set_presenting(on)`
+- `SinkStats`（`lib.rs:203-269`）统计拷贝次数（`frame_copies`，"0 by construction"，按设计为 0）、按原因统计丢帧（`dropped_superseded`、`dropped_no_drawable`，……），以及 到达→解码完成→送显→上屏 各阶段耗时。
+- Apple 端的结构（`crates/rp-media/src/apple/mod.rs:1-49`）：
+  1. 提交时把 AU 拷贝一次到池化的输入缓冲区。
+  2. 硬件解码异步运行。
+  3. 输出回调在有空闲绘制缓冲区（drawable）时立即送显；否则把该帧暂存，最新的帧胜出。
+  4. 送显完成处理器（presented-handler）绘制暂存的帧。
+  5. `window.rs` 是给 CLI 和示例用的简易窗口；真正的 App 只交出表面（surface）。
+- `docs/architecture.md`：
+  - ADR-4 写着"On Windows it is D3D11VA → a shared texture"；§4 矩阵写着"D3D11VA / D3D11 flip-model"。
+  - ADR-4 只把 FFmpeg/openh264 保留为*软件*调试回退。
+  - 热路径规则：不分配内存、不加锁、不打日志；Windows 上使用 MMCSS。
+- `docs/feature-specs.md`：
+  - Windows 的 HDR 行：`GetDesc1`、`IsCurrent`、R10G10B10A2 + G2084，不用 `SetHDRMetaData`。
+  - Windows 上的延迟测试："DXGI `GetFrameStatistics` [verify]"。
+  - FSR 1 在"our own D3D11 present pass"（我们自己的 D3D11 送显渲染遍）中运行。
 
-This proposal keeps those decisions. It refines "D3D11VA" to mean "MF decoder MFT, which uses D3D11 video decode underneath". Section 2b explains why we do not drive `ID3D11VideoDecoder` ourselves.
+本方案沿用这些决定。它把"D3D11VA"细化为"MF 解码器 MFT，其底层使用 D3D11 视频解码"。第 2b 节解释为什么我们不自己驱动 `ID3D11VideoDecoder`。
 
 ---
 
-## 2. Decode options
+## 2. 解码方案
 
-### 2a. Media Foundation decoder MFT + D3D11 (recommended)
+### 2a. Media Foundation 解码器 MFT + D3D11（推荐）
 
-Facts **[docs]**:
+事实 **[docs]**：
 
-- **Input format.** H.265 MFT input is `MFVideoFormat_HEVC`: "H.265 bitstream with start codes … It assumes one frame per sample". "Input data must conform to Annex B … The data must include the start codes" ([HEVC MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-decoder)). H.264 is the same with `MFVideoFormat_H264` ([H.264 MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)).
-  - Our AUs are Annex-B already. Unlike VideoToolbox there is **no AVCC conversion**, so submit is one memcpy into a recycled `IMFMediaBuffer`.
-- **HEVC MFT.**
-  - Outputs `MFVideoFormat_NV12` and `MFVideoFormat_P010`.
-  - Profiles: Main, Main Still Picture, Main10.
-  - Max 4096×2304.
-  - "supports DX11 and DX12 DXVA, but not DXVA version 2 or DXVA version 1".
+- **输入格式。** H.265 MFT 的输入是 `MFVideoFormat_HEVC`："H.265 bitstream with start codes … It assumes one frame per sample"。"Input data must conform to Annex B … The data must include the start codes"（[HEVC MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-decoder)）。H.264 相同，用 `MFVideoFormat_H264`（[H.264 MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)）。
+  - 我们的 AU 已经是 Annex-B 格式。与 VideoToolbox 不同，这里**不需要 AVCC 转换**，所以提交只是一次 memcpy，拷进一个回收复用的 `IMFMediaBuffer`。
+- **HEVC MFT。**
+  - 输出 `MFVideoFormat_NV12` 和 `MFVideoFormat_P010`。
+  - Profile：Main、Main Still Picture、Main10。
+  - 最大 4096×2304。
+  - "supports DX11 and DX12 DXVA, but not DXVA version 2 or DXVA version 1"。
   - "For input media type, the decoder expects the source to set the correct Profile … if the content is going to be 10bit, input media type should specify the profile as Main10."
-  - Attributes include `CODECAPI_AVLowLatencyMode` and `MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT`.
-  - Created via `MFTEnum`/`MFTEnumEx`.
-  - DLLs: `hevcdecoder.dll`, `hevcdecoder_store.dll` ([HEVC MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-decoder)).
-- **H.264 MFT.**
-  - Baseline/Main/High "up to level 5.1".
+  - 属性包括 `CODECAPI_AVLowLatencyMode` 和 `MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT`。
+  - 通过 `MFTEnum`/`MFTEnumEx` 创建。
+  - DLL：`hevcdecoder.dll`、`hevcdecoder_store.dll`（[HEVC MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-decoder)）。
+- **H.264 MFT。**
+  - Baseline/Main/High，"up to level 5.1"。
   - "The maximum guaranteed resolution for DXVA acceleration is 1920 × 1088 pixels; at higher resolutions, decoding is done with DXVA, if it is supported by the underlying hardware, otherwise … software."
-  - Has `CODECAPI_AVLowLatencyMode` (Windows 8+), whose type in this decoder is `VT_UI4`, not `VT_BOOL`.
-  - Created via `CoCreateInstance(CLSID_CMSH264DecoderMFT)` ([H.264 MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder), [AVLowLatencyMode](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avlowlatencymode)).
-- **Low-latency mode.** "one input sample shall produce one output sample", with no added sample delay from reordering ([CODECAPI_AVLowLatencyMode](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avlowlatencymode)). `MF_LOW_LATENCY` has the same GUID and is set on an MFT through `IMFTransform::GetAttributes` ([MF_LOW_LATENCY](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-low-latency)). This matches VideoToolbox's `RealTime` + 1-in-1-out behaviour on paper. It is documented, not measured, and it is the biggest risk in this design. PR 1 asserts it (output for AU n is available before AU n+1 is submitted) and logs per-frame decode ms for H.264 and HEVC.
-- **D3D11 hookup** ([Supporting D3D11 decoding in MF](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation)):
-  - The pipeline (us) sends `MFT_MESSAGE_SET_D3D_MANAGER` with an `IMFDXGIDeviceManager`.
-  - The MFT advertises `MF_SA_D3D11_AWARE`.
-  - The MFT allocates "a 2D texture array" with `D3D11_BIND_DECODER` "and any bind flags set through the `MF_SA_D3D11_BINDFLAGS` attribute in the output stream attributes".
-  - It wraps each slice with `MFCreateDXGISurfaceBuffer` and sets `MFT_OUTPUT_STREAM_PROVIDES_SAMPLES`.
-  - The doc recommends `ID3D10Multithread::SetMultithreadProtected(TRUE)` on the device.
-  - If no hardware config is found, the MFT returns `MF_E_UNSUPPORTED_D3D_TYPE` and falls back to software.
-  - **Silent software decode.** A fallback can also be silent: output samples whose buffer is not an `IMFDXGIBuffer` are CPU memory. Check every output sample, count them in a `software_decode_samples` stat, and surface it in the lag test. Whether the MFT can also decode in software while still returning `IMFDXGIBuffer` samples is a check for PR 1.
-- **Bind-flag hint.** `MF_SA_D3D11_BINDFLAGS` is a *hint*: "The MFT should attempt to honor the setting … If that is not possible, the MFT can ignore the attribute" ([MF_SA_D3D11_BINDFLAGS](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-sa-d3d11-bindflags)).
-- **Getting the texture.** `IMFDXGIBuffer::GetResource` (query the surface for an interface, i.e. `ID3D11Texture2D`) and `GetSubresourceIndex` give the texture and slice with no copy ([IMFDXGIBuffer](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nn-mfobjects-imfdxgibuffer)).
-- **Shader views on the planes.**
-  - NV12 SRVs: luma `R8_UNORM`, chroma `R8G8_UNORM`.
-  - P010: `R16_UNORM` / `R16G16_UNORM`, 10 bits in the high bits ("runtime does not enforce whether the lowest 6 bits are 0").
-  - Sources: [DXGI_FORMAT](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format).
+  - 有 `CODECAPI_AVLowLatencyMode`（Windows 8+），在这个解码器中它的类型是 `VT_UI4`，不是 `VT_BOOL`。
+  - 通过 `CoCreateInstance(CLSID_CMSH264DecoderMFT)` 创建（[H.264 MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)，[AVLowLatencyMode](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avlowlatencymode)）。
+- **低延迟模式。** "one input sample shall produce one output sample"，且没有因重排序而增加的样本延迟（[CODECAPI_AVLowLatencyMode](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avlowlatencymode)）。`MF_LOW_LATENCY` 的 GUID 与之相同，通过 `IMFTransform::GetAttributes` 设置在 MFT 上（[MF_LOW_LATENCY](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-low-latency)）。纸面上这与 VideoToolbox 的 `RealTime` + 一进一出行为一致。它只是有文档说明，并未测量，是本设计中最大的风险。PR 1 会断言这一点（AU n 的输出在提交 AU n+1 之前就可取得），并记录 H.264 和 HEVC 每帧的解码毫秒数。
+- **D3D11 对接**（[Supporting D3D11 decoding in MF](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation)）：
+  - 流水线（即我们）发送带 `IMFDXGIDeviceManager` 的 `MFT_MESSAGE_SET_D3D_MANAGER`。
+  - MFT 声明 `MF_SA_D3D11_AWARE`。
+  - MFT 分配"a 2D texture array"（一个 2D 纹理数组），带 `D3D11_BIND_DECODER`"and any bind flags set through the `MF_SA_D3D11_BINDFLAGS` attribute in the output stream attributes"（以及通过输出流属性中 `MF_SA_D3D11_BINDFLAGS` 设置的任何绑定标志）。
+  - 它用 `MFCreateDXGISurfaceBuffer` 包装每个切片，并设置 `MFT_OUTPUT_STREAM_PROVIDES_SAMPLES`。
+  - 文档建议对设备调用 `ID3D10Multithread::SetMultithreadProtected(TRUE)`。
+  - 如果找不到硬件配置，MFT 返回 `MF_E_UNSUPPORTED_D3D_TYPE` 并回退到软件解码。
+  - **静默软件解码。** 回退也可能是静默的：缓冲区不是 `IMFDXGIBuffer` 的输出样本位于 CPU 内存中。检查每个输出样本，在 `software_decode_samples` 统计项中计数，并在延迟测试中显示出来。MFT 是否也可能在软件解码的同时仍返回 `IMFDXGIBuffer` 样本，是 PR 1 要核实的一项。
+- **绑定标志只是提示。** `MF_SA_D3D11_BINDFLAGS` 是一个*提示*："The MFT should attempt to honor the setting … If that is not possible, the MFT can ignore the attribute"（[MF_SA_D3D11_BINDFLAGS](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-sa-d3d11-bindflags)）。
+- **取得纹理。** `IMFDXGIBuffer::GetResource`（向表面查询接口，即 `ID3D11Texture2D`）和 `GetSubresourceIndex` 无需拷贝即可给出纹理和切片（[IMFDXGIBuffer](https://learn.microsoft.com/en-us/windows/win32/api/mfobjects/nn-mfobjects-imfdxgibuffer)）。
+- **各平面上的着色器视图。**
+  - NV12 SRV：亮度 `R8_UNORM`，色度 `R8G8_UNORM`。
+  - P010：`R16_UNORM` / `R16G16_UNORM`，10 位数据位于高位（"runtime does not enforce whether the lowest 6 bits are 0"，运行时不强制最低 6 位为 0）。
+  - 来源：[DXGI_FORMAT](https://learn.microsoft.com/en-us/windows/win32/api/dxgiformat/ne-dxgiformat-dxgi_format)。
 
-**Zero-copy recipe.**
-1. Before `SetOutputType`, set `MF_SA_D3D11_BINDFLAGS = D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE` on `GetOutputStreamAttributes(0)`.
-2. On every output sample, check the texture's `D3D11_TEXTURE2D_DESC.BindFlags`.
-3. If `SHADER_RESOURCE` is present, create two SRVs on that array slice (`Texture2DArray` SRV, `FirstArraySlice = index`) and draw. **0 copies.** The MFT recycles a fixed pool of slices, so cache the SRV pair per (texture, slice) and reuse it instead of creating views per frame.
-   - Crop to the display aperture, not the coded size: for example 1080 visible rows out of 1088 coded. Take the rectangle from the output type's aperture attributes or the SPS crop window (check in PR 2 which one the MFT reports) and apply it as texture-coordinate bounds in the shader, so the bottom 8 coded rows are never shown.
-4. If the MFT ignored the hint, do one `CopySubresourceRegion` into our own NV12/P010 texture that has SRV binding. That is a **GPU copy, still no CPU copy.** Count it in a new `gpu_copies` stat so the lag test shows it.
+**零拷贝做法。**
+1. 在 `SetOutputType` 之前，在 `GetOutputStreamAttributes(0)` 上设置 `MF_SA_D3D11_BINDFLAGS = D3D11_BIND_DECODER | D3D11_BIND_SHADER_RESOURCE`。
+2. 对每个输出样本，检查纹理的 `D3D11_TEXTURE2D_DESC.BindFlags`。
+3. 如果有 `SHADER_RESOURCE`，就在该数组切片上创建两个 SRV（`Texture2DArray` SRV，`FirstArraySlice = index`）并绘制。**0 次拷贝。** MFT 循环使用一个固定的切片池，所以按 (texture, slice) 缓存 SRV 对并复用，而不是每帧创建视图。
+   - 裁剪到显示区域，而不是编码尺寸：例如编码的 1088 行中可见的 1080 行。从输出类型的 aperture 属性或 SPS 裁剪窗口取得这个矩形（在 PR 2 中核实 MFT 报告的是哪一个），并在着色器中作为纹理坐标边界应用，使底部 8 行编码行永远不会显示。
+4. 如果 MFT 忽略了这个提示，就做一次 `CopySubresourceRegion`，拷到我们自己的、带 SRV 绑定的 NV12/P010 纹理中。这是一次 **GPU 拷贝，仍然没有 CPU 拷贝。** 在新的 `gpu_copies` 统计项中计数，让延迟测试能显示出来。
 
-**Recovery and sizing.**
-- `MF_E_TRANSFORM_STREAM_CHANGE` from `ProcessOutput` means a renegotiation (documented in the H.264 page). Handle it like VideoToolbox's in-band format change: re-set the output type and count `sessions_created`.
-- Hold the sample (its `IMFSample` ref) while it is parked or presenting. The MFT recycles surfaces through `IMFTrackedSample`. Keep `MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT` modest, for example DPB + 3, so a parked frame never starves the decoder.
-- **Device ownership.** The D3D11 device lives on the adapter that owns the window's output (the max-overlap output from section 5, then its adapter). The decoder is headless in PR 1, so PR 1 takes the adapter as a parameter and PR 2 passes the window's. `DXGI_ERROR_DEVICE_REMOVED` (from `Present`, or from decode) and moving the window to a monitor on another adapter share one path: drop parked samples, recreate the device, call `ResetDevice` on the device manager, rebuild the swap chain and SRV cache, reconfigure the MFT, and `request_idr()`. Count it in `sessions_created`.
+**恢复与容量。**
+- `ProcessOutput` 返回 `MF_E_TRANSFORM_STREAM_CHANGE` 表示需要重新协商（H.264 页面中有说明）。按 VideoToolbox 的带内格式变化来处理：重新设置输出类型，并计入 `sessions_created`。
+- 在样本被暂存或正在送显期间持有它（它的 `IMFSample` 引用）。MFT 通过 `IMFTrackedSample` 回收表面。`MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT` 保持适中，例如 DPB + 3，这样暂存的帧永远不会让解码器缺少表面。
+- **设备归属。** D3D11 设备位于拥有窗口所在输出的显卡适配器上（取第 5 节中重叠面积最大的输出，再取它的适配器）。PR 1 中解码器是无界面的，所以 PR 1 把适配器作为参数传入，PR 2 传入窗口所在的适配器。`DXGI_ERROR_DEVICE_REMOVED`（来自 `Present` 或解码）和把窗口移到另一块适配器上的显示器，走同一条路径：丢弃暂存的样本，重建设备，对设备管理器调用 `ResetDevice`，重建交换链和 SRV 缓存，重新配置 MFT，并调用 `request_idr()`。计入 `sessions_created`。
 
-**HEVC availability [docs + verify].**
-- Microsoft Learn's HEVC MFT page lists `hevcdecoder_store.dll` among the DLLs but **does not** state when the Store "HEVC Video Extensions" package is required. I found no Learn page that does.
-- Secondary sources say it is missing on some builds: Mozilla bug [1963910](https://bugzilla.mozilla.org/show_bug.cgi?id=1963910) and Adobe's [HEVC decoding on Windows](https://helpx.adobe.com/premiere-elements/using/hevc-decoding-on-windows.html), which lists it as a paid Store item. A comment in the Mozilla bug contradicts this, and Microsoft publishes no list.
-- **Design consequence:** detect at runtime and never assume. The probe, the codec capabilities and the startup-failure handling all land in PR 1.
-  1. `MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, {Video, HEVC}, {Video, NV12/P010})`. Do **not** pass `MFT_ENUM_FLAG_HARDWARE`: hardware MFTs are always async, which breaks the synchronous design. The in-box MFT is a sync MFT that uses D3D11 underneath. Confirm the flag semantics against the `MFTEnumEx` docs in PR 1.
-  2. If none is found, report decoder caps (H.264 only) so rp-core asks the console for H.264.
-  3. The UI then says, in plain language, "Install HEVC Video Extensions from the Microsoft Store for HDR and 4K".
-- **No Media Foundation at all.** Windows N editions ship without Media Foundation. `MFStartup` failure (or the media DLLs failing to load) must not crash the app: the sink reports "no decoders" in caps, and the UI shows a plain-language message. Checks for PR 1: that statically linking the MF import libraries does not stop the process starting on an N edition (if it does, load them lazily), and the correct Microsoft package name for the message.
+**HEVC 的可用性 [docs + verify]。**
+- Microsoft Learn 的 HEVC MFT 页面在 DLL 中列出了 `hevcdecoder_store.dll`，但**没有**说明什么时候需要 Store 中的"HEVC Video Extensions"包。我没找到有这一说明的 Learn 页面。
+- 二手来源说某些版本上缺少它：Mozilla bug [1963910](https://bugzilla.mozilla.org/show_bug.cgi?id=1963910)，以及 Adobe 的 [HEVC decoding on Windows](https://helpx.adobe.com/premiere-elements/using/hevc-decoding-on-windows.html)，后者把它列为 Store 中的付费项目。Mozilla bug 中有一条评论与此矛盾，而 Microsoft 没有公布清单。
+- **对设计的影响：** 运行时检测，绝不假设。探测、编解码器能力和启动失败处理都放在 PR 1 中。
+  1. `MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, {Video, HEVC}, {Video, NV12/P010})`。**不要**传 `MFT_ENUM_FLAG_HARDWARE`：硬件 MFT 总是异步的，这会破坏同步设计。系统自带的 MFT 是一个底层使用 D3D11 的同步 MFT。在 PR 1 中对照 `MFTEnumEx` 文档确认这些标志的语义。
+  2. 如果一个都没找到，就报告解码器能力（仅 H.264），让 rp-core 向主机请求 H.264。
+  3. 然后 UI 用平实的语言提示"Install HEVC Video Extensions from the Microsoft Store for HDR and 4K"（从 Microsoft Store 安装 HEVC 视频扩展以支持 HDR 和 4K）。
+- **完全没有 Media Foundation。** Windows N 版本不带 Media Foundation。`MFStartup` 失败（或媒体 DLL 加载失败）不能让 App 崩溃：输出端（sink）在能力中报告"no decoders"，UI 显示一条平实的提示。PR 1 要核实的：静态链接 MF 导入库不会导致进程在 N 版本上无法启动（如果会，就改为延迟加载），以及提示中应使用的正确 Microsoft 包名。
 
-**4K with H.264 [verify].** The in-box H.264 MFT is documented "up to level 5.1". 2160p60 is usually a level 5.2 stream (from memory, not verified). Treat 4K as HEVC-only on Windows until a real PS5 4K H.264 stream is tested.
+**H.264 的 4K [verify]。** 系统自带的 H.264 MFT 文档写明"up to level 5.1"。2160p60 通常是 level 5.2 的流（凭记忆，未核实）。在用真实的 PS5 4K H.264 串流测试之前，Windows 上把 4K 视为仅支持 HEVC。
 
-### 2b. `ID3D11VideoDecoder` directly (DXVA): last resort
+### 2b. 直接使用 `ID3D11VideoDecoder`（DXVA）：最后手段
 
-- You get the same hardware, with no MFT layer between submit and `DecoderEndFrame`. The MF doc shows exactly what the MFT does internally: `DecoderBeginFrame` → `GetDecoderBuffer`/`SubmitDecoderBuffers` (picture params, slice control, bitstream) → `DecoderEndFrame` ([Supporting D3D11 decoding in MF](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation)). "Direct3D 11 uses the same data structures as DXVA 2.0" (same page).
-- **The cost.** We would fill DXVA `PicParams`/slice structures ourselves. For HEVC that means full PPS and slice-header parsing, short-term and long-term reference picture sets, and DPB and POC management. `rp-media/src/sps.rs` parses only what the sink needs today.
-- That is several thousand lines, plus driver quirks per vendor, to save an unknown and possibly zero amount of time.
-- **When to revisit:** only if PR 1's held-frames test fails (or the lag test shows the MFT holding a frame, decoded time ≫ hardware decode time, with low-latency mode on) **and** FFmpeg d3d11va (section 2c) also holds frames or cannot be shipped. FFmpeg d3d11va is the escape hatch; this is the last resort.
-- The D3D12 equivalent (`ID3D12VideoDecoder`) has the same parsing burden, and "the application manages the reference frames" ([D3D12 video overview](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-12-video-overview)).
+- 用的是同样的硬件，只是在提交和 `DecoderEndFrame` 之间没有 MFT 这一层。MF 文档准确展示了 MFT 内部做的事：`DecoderBeginFrame` → `GetDecoderBuffer`/`SubmitDecoderBuffers`（图像参数、slice 控制、码流）→ `DecoderEndFrame`（[Supporting D3D11 decoding in MF](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation)）。"Direct3D 11 uses the same data structures as DXVA 2.0"（同一页面）。
+- **代价。** 我们得自己填写 DXVA `PicParams`/slice 结构。对 HEVC 来说，这意味着完整的 PPS 和 slice 头解析、短期和长期参考帧集，以及 DPB 和 POC 管理。`rp-media/src/sps.rs` 目前只解析输出端需要的部分。
+- 那是好几千行代码，外加各厂商驱动的怪癖，换来的时间节省未知，甚至可能为零。
+- **何时重新考虑：** 只有当 PR 1 的扣帧测试失败（或延迟测试显示在开启低延迟模式时 MFT 扣住一帧，解码完成时间 ≫ 硬件解码时间），**并且** FFmpeg d3d11va（第 2c 节）也扣帧或无法发布时。FFmpeg d3d11va 是退路；这个是最后手段。
+- D3D12 的对应物（`ID3D12VideoDecoder`）有同样的解析负担，并且"the application manages the reference frames"（由应用管理参考帧）（[D3D12 video overview](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-12-video-overview)）。
 
-### 2c. FFmpeg with d3d11va via `ffmpeg-next` / `rsmpeg`: the escape hatch
+### 2c. 通过 `ffmpeg-next` / `rsmpeg` 使用带 d3d11va 的 FFmpeg：退路
 
-Crate facts (versions from `cargo search`, 2026-11-26):
-- `ffmpeg-next = "9.1.0"` (its crate root page calls it an "FFmpeg 4 compatible fork"). Features include `static`, `build` (implies `static`), `build-license-gpl`, `build-license-version3`, `build-license-nonfree` ([features](https://docs.rs/crate/ffmpeg-next/9.1.0/features)). The crate root does not mention hwaccel or d3d11va, so hardware contexts need raw `ffmpeg-sys-next` (`9.1.1`) calls **[docs: absence]**.
-- `rsmpeg = "0.18.0+ffmpeg.8.0"` targets FFmpeg 8.0. Its root docs do not mention hwcontext or linking mode ([rsmpeg](https://docs.rs/rsmpeg/0.18.0+ffmpeg.8.0/rsmpeg/)) **[docs: absence]**.
-- FFmpeg's d3d11va decoder "requires a single array texture" and creates one decoder output view per slice. That is the same texture-array-plus-index shape as MF ([AVD3D11VAFramesContext](https://ffmpeg.org/doxygen/trunk/structAVD3D11VAFramesContext.html), [hwcontext_d3d11va.h](https://ffmpeg.org/doxygen/trunk/hwcontext__d3d11va_8h.html)). The AVFrame `data[0]`/`data[1]` layout is not on those pages **[verify]**.
+crate 情况（版本来自 `cargo search`，2026-11-26）：
+- `ffmpeg-next = "9.1.0"`（其 crate 根页面称之为"FFmpeg 4 compatible fork"）。features 包括 `static`、`build`（隐含 `static`）、`build-license-gpl`、`build-license-version3`、`build-license-nonfree`（[features](https://docs.rs/crate/ffmpeg-next/9.1.0/features)）。crate 根页面没有提到 hwaccel 或 d3d11va，所以硬件上下文需要直接调用 `ffmpeg-sys-next`（`9.1.1`）**[docs：未提及]**。
+- `rsmpeg = "0.18.0+ffmpeg.8.0"` 面向 FFmpeg 8.0。其根文档没有提到 hwcontext 或链接方式（[rsmpeg](https://docs.rs/rsmpeg/0.18.0+ffmpeg.8.0/rsmpeg/)）**[docs：未提及]**。
+- FFmpeg 的 d3d11va 解码器"requires a single array texture"（需要单个数组纹理），并为每个切片创建一个解码器输出视图。这与 MF 的 纹理数组 + 索引 结构相同（[AVD3D11VAFramesContext](https://ffmpeg.org/doxygen/trunk/structAVD3D11VAFramesContext.html)，[hwcontext_d3d11va.h](https://ffmpeg.org/doxygen/trunk/hwcontext__d3d11va_8h.html)）。AVFrame 的 `data[0]`/`data[1]` 布局在这些页面上没有说明 **[verify]**。
 
-Licensing (we are AGPL-3.0-only):
-- FFmpeg is "LGPL version 2.1 or later". If GPL parts are used, "the GPL applies to all of FFmpeg". The compliance checklist says "Use dynamic linking (on windows, this means linking to dlls)" ([ffmpeg.org/legal](https://ffmpeg.org/legal.html)).
-- LGPL-2.1 §3 lets a recipient convert a copy to the ordinary GPL v2 "or a newer version … if you wish". §6 allows static combination only with relinking materials (6a) or a shared-library mechanism (6b) ([LGPL-2.1](https://opensource.org/license/lgpl-2-1)).
-- AGPLv3 §13 gives "permission to link or combine any covered work with a work licensed under version 3 of the GNU General Public License" ([AGPL-3.0](https://opensource.org/license/agpl-v3)).
-- The likely chain: LGPL-2.1+ → GPLv3 → combinable with AGPLv3. Static linking is then legally possible, because our whole source is already public under AGPL, which satisfies the relinking spirit of 6a. GPL-enabled builds (`--enable-gpl`, GPLv2+) also go via GPLv3.
-- **I could not load gnu.org's compatibility matrix (connection closed three times), so treat this chain as [verify] with counsel.**
-- `build-license-nonfree` (for example fdk-aac) would make the binary undistributable. Never enable it.
-- Simplest compliant shape: **dynamic DLLs from an LGPL-only build, no `--enable-gpl`**. It is also the smallest attack surface.
-- Patents: FFmpeg's legal page notes H.264 may involve patents. The in-box MS decoders avoid shipping our own codec implementation. HEVC patent exposure is not covered on that page **[verify]**.
+许可（我们是 AGPL-3.0-only）：
+- FFmpeg 是"LGPL version 2.1 or later"。如果使用了 GPL 部分，"the GPL applies to all of FFmpeg"。合规清单写着"Use dynamic linking (on windows, this means linking to dlls)"（[ffmpeg.org/legal](https://ffmpeg.org/legal.html)）。
+- LGPL-2.1 §3 允许接收者把副本转换为普通的 GPL v2"or a newer version … if you wish"。§6 只在提供重新链接材料（6a）或使用共享库机制（6b）时才允许静态组合（[LGPL-2.1](https://opensource.org/license/lgpl-2-1)）。
+- AGPLv3 §13 给出"permission to link or combine any covered work with a work licensed under version 3 of the GNU General Public License"（[AGPL-3.0](https://opensource.org/license/agpl-v3)）。
+- 可能的链条：LGPL-2.1+ → GPLv3 → 可与 AGPLv3 组合。这样静态链接在法律上也是可行的，因为我们的全部源码已经以 AGPL 公开，满足 6a 关于重新链接的本意。启用 GPL 的构建（`--enable-gpl`，GPLv2+）也经由 GPLv3。
+- **我无法加载 gnu.org 的兼容性矩阵（连接被关闭三次），所以把这条链条视为 [verify]，需咨询法律顾问。**
+- `build-license-nonfree`（例如 fdk-aac）会让二进制文件无法分发。绝不启用。
+- 最简单的合规形式：**来自仅 LGPL 构建的动态 DLL，不加 `--enable-gpl`**。这也是攻击面最小的方式。
+- 专利：FFmpeg 的法律页面指出 H.264 可能涉及专利。使用系统自带的 MS 解码器，就不必发布我们自己的编解码器实现。该页面没有涉及 HEVC 的专利风险 **[verify]**。
 
-Role: the escape hatch. If PR 1's held-frames test shows the MFT buffering, or the HEVC MFT is missing on too many machines, we decode with FFmpeg's d3d11va on *our own* D3D11 device (the same device and adapter the presenter uses), behind the same `VideoSink`, and the presenter is unchanged because it still receives (texture, slice). It also covers a software decoder per ADR-4. It is not the primary path, because it adds a large native dependency to the Windows build and its hwaccel path is unsafe FFI with no safe wrapper. Checks before relying on it: that FFmpeg accepts a caller-supplied `ID3D11Device` (the hwcontext header suggests so, but confirm), and that its low-delay flags give 1-in/1-out.
+定位：退路。如果 PR 1 的扣帧测试显示 MFT 在缓冲，或者太多机器上缺少 HEVC MFT，我们就在*我们自己的* D3D11 设备（与送显端使用的设备和适配器相同）上用 FFmpeg 的 d3d11va 解码，放在同一个 `VideoSink` 后面，送显端不需改动，因为它收到的仍然是 (texture, slice)。按 ADR-4，它也覆盖了软件解码器。它不是主路径，因为它给 Windows 构建增加了一个庞大的原生依赖，而且它的 hwaccel 路径是没有安全封装的 unsafe FFI。依赖它之前要核实：FFmpeg 接受调用方提供的 `ID3D11Device`（hwcontext 头文件暗示可以，但需确认），以及它的低延迟标志能做到一进一出。
 
 ---
 
-## 3. Present options
+## 3. 送显方案
 
-### 3a. Our own D3D11 flip-model swap chain (recommended)
+### 3a. 我们自己的 D3D11 翻转模型交换链（推荐）
 
-Facts **[docs]**:
+事实 **[docs]**：
 
-- **Flip model and DirectFlip.** Flip model (`FLIP_SEQUENTIAL`/`FLIP_DISCARD`) is required for good performance. "DirectFlip", "panel fitters" and "MPO" can bypass DWM composition. In "Independent Flip" mode "you can get down to 1 frame of latency" with the waitable object. `ALLOW_TEARING` "can enable even lower latency than the waitable object, even in a window on systems with multi-plane overlay support". Flip model also needs ≥2 buffers and re-binding the back buffer after each Present ([use flip model](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model)).
-- **Waitable swap chain.** Create with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`; the flag can't be changed in `ResizeBuffers`. Set latency with `IDXGISwapChain2::SetMaximumFrameLatency`; the default for waitable chains is 1, which "results in the least possible latency". Wait on `GetFrameLatencyWaitableObject()` before rendering every frame ([DXGI 1.3 latency](https://learn.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains)).
-- **Tearing is not VRR.** Tearing is a swap-chain capability that lets `Present` skip waiting for the next vblank. VRR is a property of the display. The VRR page says VRR needs tearing enabled, so tearing is the precondition, not the same thing. We default to tearing and do not promise VRR.
-  - Check `IDXGIFactory5::CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING)`.
-  - Create with `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`, and pass the same flag to `ResizeBuffers`.
-  - `DXGI_PRESENT_ALLOW_TEARING` "can only be used with sync interval 0". Pass it when the app is "in a windowed mode - including border-less fullscreen".
-  - Works on D3D11 and D3D12 flip swap effects ([VRR displays](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)).
-- **Glass time.** `GetFrameStatistics` works only for flip-model or full-screen chains. "Statistics are not reliable in many multiple monitor scenarios". It "may be necessary to call DwmFlush before frame statistics are updated on systems that support Hardware Flip Queue" ([GetFrameStatistics](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics)). So the lag test's Windows glass time needs the same "n/a below 90% coverage" rule as Apple, and PresentMon-style ETW is a possible cross-check **[verify]**.
+- **翻转模型与 DirectFlip。** 要获得良好性能，必须使用翻转模型（`FLIP_SEQUENTIAL`/`FLIP_DISCARD`）。"DirectFlip"、"panel fitters"和"MPO"可以绕过 DWM 合成。在"Independent Flip"模式下，配合可等待对象"you can get down to 1 frame of latency"（可以降到 1 帧延迟）。`ALLOW_TEARING`"can enable even lower latency than the waitable object, even in a window on systems with multi-plane overlay support"。翻转模型还需要 ≥2 个缓冲区，并在每次 Present 之后重新绑定后台缓冲区（[use flip model](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/for-best-performance--use-dxgi-flip-model)）。
+- **可等待交换链。** 用 `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` 创建；这个标志不能在 `ResizeBuffers` 中更改。用 `IDXGISwapChain2::SetMaximumFrameLatency` 设置延迟；可等待交换链的默认值是 1，它"results in the least possible latency"（带来尽可能低的延迟）。每帧渲染之前等待 `GetFrameLatencyWaitableObject()`（[DXGI 1.3 latency](https://learn.microsoft.com/en-us/windows/uwp/gaming/reduce-latency-with-dxgi-1-3-swap-chains)）。
+- **撕裂不等于 VRR。** 撕裂是交换链的能力，让 `Present` 可以不等待下一次垂直消隐（vblank）。VRR 是显示器的属性。VRR 页面说 VRR 需要启用撕裂，所以撕裂是前提条件，而不是同一回事。我们默认启用撕裂，不承诺 VRR。
+  - 检查 `IDXGIFactory5::CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING)`。
+  - 用 `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` 创建，并把同一标志传给 `ResizeBuffers`。
+  - `DXGI_PRESENT_ALLOW_TEARING`"can only be used with sync interval 0"（只能与同步间隔 0 一起使用）。当 App 处于"in a windowed mode - including border-less fullscreen"（窗口模式，包括无边框全屏）时传入它。
+  - 适用于 D3D11 和 D3D12 的翻转交换效果（[VRR displays](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)）。
+- **上屏时间。** `GetFrameStatistics` 只对翻转模型或全屏交换链有效。"Statistics are not reliable in many multiple monitor scenarios"（在许多多显示器场景下统计不可靠）。"may be necessary to call DwmFlush before frame statistics are updated on systems that support Hardware Flip Queue"（[GetFrameStatistics](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics)）。所以延迟测试在 Windows 上的上屏时间需要与 Apple 相同的"覆盖率低于 90% 时为 n/a"规则，PresentMon 式的 ETW 可作为交叉核对手段 **[verify]**。
 
-Design, mirroring Apple's park-newest scheme:
+设计，对应 Apple 的"暂存最新帧"方案：
 
 ```
 submit(au)                     decode thread (MMCSS "Playback"/"Games" [verify task name])
@@ -177,57 +177,57 @@ present thread
       smooth:   Present(1, 0)
 ```
 
-- Two buffers, `SetMaximumFrameLatency(1)`, `FLIP_DISCARD`, swap-chain format `B8G8R8A8_UNORM` for SDR, `R10G10B10A2_UNORM` for HDR.
-- **Present modes.** Default is `Present(0, DXGI_PRESENT_ALLOW_TEARING)` when `CheckFeatureSupport` says tearing is supported. A user-visible "smooth" option uses `Present(1, 0)`. Where tearing is unsupported, `Present(1, 0)` is the only mode. This is the architecture doc's "present on decode-complete" default, with display-link pacing as the smooth option; we make no VRR claim.
-- **Always wait on the waitable object before `Present`.** The D3D11 device lock is shared with decode (the MFT uses the same device through the device manager, with multithread protection on), so a `Present` that blocks on a full queue would stall decode. Waiting first keeps `Present` non-blocking.
-- The D3D11 immediate context is single-threaded, so all draws and `Present` happen on the present thread; the decode thread only parks and signals. This keeps D3D draw work off the decode thread and matches the hot-path "no locks" rule. It costs at most one thread wake, and the lag test should measure that cost.
-- **Adapter and device loss.** The device is created on the adapter that owns the window's output (max-overlap output, section 5). `DXGI_ERROR_DEVICE_REMOVED` from `Present`, and the window moving to a monitor on another adapter, both take the rebuild path in section 2a (device, device manager, swap chain, SRV cache, MFT, IDR).
-- **Crop and SRVs.** The shader samples only the display aperture (for example 1080 of 1088 coded rows), and SRVs are cached per (texture, slice); see the zero-copy recipe in section 2a.
-- `set_presenting(false)`: keep decoding, skip draws, count `skipped_hidden`. Same as Apple.
-- Surface handle: HWND, through the rp-ffi raw side channel (ADR-1). `window.rs`: a bare Win32 window for `play_clip`, mirroring `apple/window.rs`.
+- 两个缓冲区，`SetMaximumFrameLatency(1)`，`FLIP_DISCARD`，交换链格式 SDR 用 `B8G8R8A8_UNORM`，HDR 用 `R10G10B10A2_UNORM`。
+- **送显模式。** 当 `CheckFeatureSupport` 表示支持撕裂时，默认用 `Present(0, DXGI_PRESENT_ALLOW_TEARING)`。用户可见的"平滑"选项使用 `Present(1, 0)`。不支持撕裂的地方，`Present(1, 0)` 是唯一模式。这就是架构文档中"解码完成即送显"的默认方式，以显示链接节奏作为平滑选项；我们不对 VRR 做任何承诺。
+- **`Present` 之前总是先等待可等待对象。** D3D11 设备锁与解码共享（MFT 通过设备管理器使用同一个设备，并开启多线程保护），所以一个因队列满而阻塞的 `Present` 会让解码停顿。先等待可以让 `Present` 不阻塞。
+- D3D11 的立即上下文（immediate context）是单线程的，所以所有绘制和 `Present` 都在送显线程上进行；解码线程只负责暂存和发信号。这让 D3D 绘制工作不在解码线程上，也符合热路径"不加锁"的规则。代价最多是一次线程唤醒，延迟测试应当测量这一代价。
+- **适配器与设备丢失。** 设备在拥有窗口所在输出的适配器上创建（重叠面积最大的输出，第 5 节）。`Present` 返回 `DXGI_ERROR_DEVICE_REMOVED`，以及窗口移到另一块适配器上的显示器，都走第 2a 节中的重建路径（设备、设备管理器、交换链、SRV 缓存、MFT、关键帧）。
+- **裁剪与 SRV。** 着色器只采样显示区域（例如编码的 1088 行中的 1080 行），SRV 按 (texture, slice) 缓存；见第 2a 节的零拷贝做法。
+- `set_presenting(false)`：继续解码，跳过绘制，计入 `skipped_hidden`。与 Apple 相同。
+- 表面句柄：HWND，经由 rp-ffi 的原始旁路通道（ADR-1）。`window.rs`：一个用于 `play_clip` 的简易 Win32 窗口，对应 `apple/window.rs`。
 
 ### 3b. wgpu
 
-- `wgpu = "30.0.2"` (same for `wgpu-hal`/`wgpu-types`).
-- **No D3D11 backend.** The `Device` page names hal APIs Vulkan, Metal, Dx12 and Gles only ([wgpu Device](https://docs.rs/wgpu/30.0.2/wgpu/struct.Device.html)). The MF decoder's D3D11 textures therefore cannot be used directly. You would need one of:
-  - (i) a D3D11 → D3D12 shared NT handle, then `ID3D12Device::OpenSharedHandle`, then `wgpu_hal::dx12::Device::texture_from_raw(ID3D12Resource, …)` [src: wgpu-hal 30.0.1 `src/dx12/device.rs:465`], then `wgpu::Device::create_texture_from_hal` (`wgpu_core` feature, `unsafe`) ([wgpu Device](https://docs.rs/wgpu/30.0.2/wgpu/struct.Device.html)), plus cross-API fence synchronisation; or
-  - (ii) the Vulkan backend's `texture_from_d3d11_shared_handle` (needs `VK_KHR_external_memory_win32`) [src: `src/vulkan/device.rs:453`].
-  Both are zero-copy in theory, but they are HAL-level unsafe glue with cross-device synchronisation that we would own.
-- NV12/P010 textures: `TEXTURE_FORMAT_NV12` / `TEXTURE_FORMAT_P010`, "DX12 and Vulkan", native only. `EXTERNAL_TEXTURE` is "DX12 and Metal", "implementation is currently in-progress" ([wgpu Features](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html)).
-- Latency knobs:
-  - `desired_maximum_frame_latency` defaults to 2; on DX12 it "Calls `IDXGISwapChain2::SetMaximumFrameLatency`" ([SurfaceConfiguration](https://docs.rs/wgpu/30.0.2/wgpu/type.SurfaceConfiguration.html)).
-  - `PresentMode::Mailbox` is DX12-supported, `Immediate` works on "most platforms except older DX12", and `Fifo` is "approximately 3 frames long" ([PresentMode](https://docs.rs/wgpu/30.0.2/wgpu/enum.PresentMode.html)).
-  - In source, the DX12 surface always creates `FLIP_DISCARD` with `FRAME_LATENCY_WAITABLE_OBJECT` and sets `ALLOW_TEARING` when supported [src: `src/dx12/mod.rs:1477-1538`]. So wgpu's DX12 present is essentially the 3a recipe.
-- HDR: `SurfaceColorSpace::Bt2100Pq` is supported on "DX12 (on `Rgb10a2Unorm`)" and sets "only the PQ color space", not ST 2086 metadata [src: `wgpu-types-30.0.1/src/surface.rs:335-348`].
-- **Linux reuse is smaller than it looks.** Linux decode is VAAPI/Vulkan Video → DMA-BUF (ADR-4), which needs a *different* import path again. What carries over is the WGSL YUV→RGB/PQ shader and the surface config, not the decode/import glue.
-- **Verdict:** not for v1. Reconsider when the Linux backend starts: if Linux goes wgpu-on-Vulkan, a Windows port onto wgpu/DX12 with MF on a D3D12-backed device manager could share the presenter. Whether `IMFDXGIDeviceManager` accepts a D3D12 device is not in what I read **[verify]**.
+- `wgpu = "30.0.2"`（`wgpu-hal`/`wgpu-types` 相同）。
+- **没有 D3D11 后端。** `Device` 页面只列出了 hal API Vulkan、Metal、Dx12 和 Gles（[wgpu Device](https://docs.rs/wgpu/30.0.2/wgpu/struct.Device.html)）。因此 MF 解码器的 D3D11 纹理不能直接使用。需要以下之一：
+  - (i) 一个 D3D11 → D3D12 的共享 NT 句柄，然后 `ID3D12Device::OpenSharedHandle`，然后 `wgpu_hal::dx12::Device::texture_from_raw(ID3D12Resource, …)` [src: wgpu-hal 30.0.1 `src/dx12/device.rs:465`]，然后 `wgpu::Device::create_texture_from_hal`（`wgpu_core` feature，`unsafe`）（[wgpu Device](https://docs.rs/wgpu/30.0.2/wgpu/struct.Device.html)），再加上跨 API 的 fence 同步；或者
+  - (ii) Vulkan 后端的 `texture_from_d3d11_shared_handle`（需要 `VK_KHR_external_memory_win32`）[src: `src/vulkan/device.rs:453`]。
+  两者理论上都是零拷贝，但都是 HAL 层的 unsafe 胶水代码，带有跨设备同步，需要我们自己维护。
+- NV12/P010 纹理：`TEXTURE_FORMAT_NV12` / `TEXTURE_FORMAT_P010`，"DX12 and Vulkan"，仅原生平台。`EXTERNAL_TEXTURE` 是"DX12 and Metal"，"implementation is currently in-progress"（实现仍在进行中）（[wgpu Features](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html)）。
+- 延迟相关的调节项：
+  - `desired_maximum_frame_latency` 默认为 2；在 DX12 上它"Calls `IDXGISwapChain2::SetMaximumFrameLatency`"（[SurfaceConfiguration](https://docs.rs/wgpu/30.0.2/wgpu/type.SurfaceConfiguration.html)）。
+  - DX12 支持 `PresentMode::Mailbox`，`Immediate` 在"most platforms except older DX12"上可用，`Fifo`"approximately 3 frames long"（约 3 帧长）（[PresentMode](https://docs.rs/wgpu/30.0.2/wgpu/enum.PresentMode.html)）。
+  - 从源码看，DX12 表面总是用 `FRAME_LATENCY_WAITABLE_OBJECT` 创建 `FLIP_DISCARD`，并在支持时设置 `ALLOW_TEARING` [src: `src/dx12/mod.rs:1477-1538`]。所以 wgpu 的 DX12 送显本质上就是 3a 的做法。
+- HDR：`SurfaceColorSpace::Bt2100Pq` 在"DX12 (on `Rgb10a2Unorm`)"上受支持，并且只设置"only the PQ color space"，不设置 ST 2086 元数据 [src: `wgpu-types-30.0.1/src/surface.rs:335-348`]。
+- **Linux 上能复用的比看起来少。** Linux 的解码是 VAAPI/Vulkan Video → DMA-BUF（ADR-4），又需要一条*不同的*导入路径。能延续过去的是 WGSL 的 YUV→RGB/PQ 着色器和表面配置，而不是解码/导入的胶水代码。
+- **结论：** v1 不用。等 Linux 后端启动时再考虑：如果 Linux 采用 基于 Vulkan 的 wgpu，那么把 Windows 移植到 wgpu/DX12、让 MF 运行在以 D3D12 为后备的设备管理器上，就可以共享送显端。`IMFDXGIDeviceManager` 是否接受 D3D12 设备，我读到的资料中没有说明 **[verify]**。
 
-### 3c. Raw D3D12
+### 3c. 直接使用 D3D12
 
-Same DXGI swap chain and latency knobs (flip model, waitable, tearing all "work on all versions of Direct3D 11 and 12" per the [VRR page](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)). It adds explicit fences, barriers and descriptor heaps for one fullscreen triangle per frame. I found no documented latency advantage for this workload. **Not recommended.** D3D11 is the API the MF decoder speaks natively.
+同样的 DXGI 交换链和延迟调节项（根据 [VRR 页面](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays)，翻转模型、可等待对象、撕裂都"work on all versions of Direct3D 11 and 12"）。它为每帧一个全屏三角形增加了显式的 fence、屏障（barrier）和描述符堆。对这种工作负载，我没有找到有文档依据的延迟优势。**不推荐。** D3D11 是 MF 解码器原生使用的 API。
 
-### 3d. Noted, not recommended: `IDXGIDecodeSwapChain`
+### 3d. 记录在案，不推荐：`IDXGIDecodeSwapChain`
 
-A YUV swap chain "used by desktop media apps to decode video data and show it on a DirectComposition surface", Windows 8.1+, "intended for use primarily with YUV surface formats" ([IDXGIDecodeSwapChain](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_3/nn-dxgi1_3-idxgidecodeswapchain)). In principle it hands decoder surfaces to overlay hardware with no shader pass. Against it:
-- It needs DirectComposition.
-- Its HDR path and tearing/VRR behaviour are not documented on that page.
-- It leaves no place for FSR or our own tone map.
+一种 YUV 交换链，"used by desktop media apps to decode video data and show it on a DirectComposition surface"，Windows 8.1+，"intended for use primarily with YUV surface formats"（[IDXGIDecodeSwapChain](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_3/nn-dxgi1_3-idxgidecodeswapchain)）。原则上它把解码器表面直接交给叠加层硬件，不需要着色器渲染遍。不利之处：
+- 它需要 DirectComposition。
+- 该页面没有说明它的 HDR 路径和撕裂/VRR 行为。
+- 它没有给 FSR 或我们自己的色调映射留出位置。
 
-A possible later experiment for power use on laptops, not for latency.
+以后也许可以针对笔记本的功耗做实验，但不是为了延迟。
 
 ---
 
-## 4. Crates and versions (`cargo search`, 2026-11-26)
+## 4. crate 与版本（`cargo search`，2026-11-26）
 
-| Crate | Version | Use |
+| crate | 版本 | 用途 |
 |---|---|---|
-| `windows` | **0.62.2** | All Win32/COM bindings (official Microsoft crate) |
-| `windows-core` | 0.100.0 (latest on crates.io; use whatever `windows 0.62.2` pulls in; don't pin separately) | COM `Interface`, `implement` |
-| `wgpu` / `wgpu-hal` / `wgpu-types` | 30.0.2 | not in v1 (see 3b) |
-| `ffmpeg-next` / `ffmpeg-sys-next` | 9.1.0 / 9.1.1 | optional fallback, later phase |
-| `rsmpeg` | 0.18.0+ffmpeg.8.0 | alternative to ffmpeg-next (FFmpeg 8.0) |
+| `windows` | **0.62.2** | 所有 Win32/COM 绑定（Microsoft 官方 crate） |
+| `windows-core` | 0.100.0（crates.io 上的最新版；使用 `windows 0.62.2` 引入的版本即可；不要单独固定版本） | COM `Interface`、`implement` |
+| `wgpu` / `wgpu-hal` / `wgpu-types` | 30.0.2 | v1 不用（见 3b） |
+| `ffmpeg-next` / `ffmpeg-sys-next` | 9.1.0 / 9.1.1 | 可选回退，后期阶段 |
+| `rsmpeg` | 0.18.0+ffmpeg.8.0 | ffmpeg-next 的替代（FFmpeg 8.0） |
 
-`windows 0.62.2` features (each name verified present in the crate's `Cargo.toml` [src]):
+`windows 0.62.2` 的 features（每个名称都已核实存在于该 crate 的 `Cargo.toml` 中 [src]）：
 
 ```toml
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -248,110 +248,110 @@ windows = { version = "0.62.2", features = [
 ] }
 ```
 
-The two `[verify]` notes are about *which* feature module holds `AvSetMmThreadCharacteristicsW` and `ID3D10Multithread`. Resolve them with a `cargo check` on a Windows target in phase 1; adding a missing feature is a one-line fix.
+两条 `[verify]` 注释说的是 `AvSetMmThreadCharacteristicsW` 和 `ID3D10Multithread` 分别在*哪个* feature 模块里。在第 1 阶段对 Windows 目标运行一次 `cargo check` 即可确定；缺少某个 feature，加一行就能修好。
 
-Shaders: compile HLSL at build time with `fxc`/`dxc` from the Windows SDK and `include_bytes!` the `.cso`. This avoids a runtime `d3dcompiler_47.dll` dependency. A build-time tool on CI is the alternative **[verify CI image]**.
-
----
-
-## 5. HDR (P010 → HDR10 swap chain)
-
-Facts **[docs]** ([Advanced Color / HDR](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range)):
-
-- **Detection.** `IDXGIOutput6::GetDesc1().ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020` means HDR is active. Use "the output whose bounds have the greatest overlap" with the window, not `GetContainingOutput`. Win32 apps should poll `IDXGIFactory1::IsCurrent` every frame and handle `WM_SIZE`.
-- **"Option 2".** `DXGI_FORMAT_R10G10B10A2_UNORM` + `IDXGISwapChain3::SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)`. It is allowed only if the app "Targets an HDR display", "Uses Direct3D 12 or Direct3D 11", and its "Swap chain doesn't require blending with alpha/transparency". It "might provide better performance if your app is consuming HDR10-encoded content, such as a video player" and "on certain GPUs this eliminates some processing needed to convert the content to the HDR10 wire format".
-- **"Option 1"** (`R16G16B16A16_FLOAT`, scRGB, linear, 1.0 = 80 nits) works for every case but uses 64 bpp.
-- **Flip model is required** for Advanced Color.
-- **SDR content inside HDR** must be scaled to the SDR reference white level (`DISPLAYCONFIG_SDR_WHITE_LEVEL` via `QueryDisplayConfig` on desktop).
-
-Plan:
-- **v1 = Option 2, PQ passthrough.** In the shader:
-  1. Sample Y (R16) and CbCr (R16G16). Values are 10 bits in the high bits, so UNORM sampling gives `code/1023 × (1023·64/65535)`. Rescale by `65535/(1023·64)`.
-  2. Apply the limited-range BT.2020 non-constant-luminance YCbCr→R'G'B' matrix.
-  3. Write R'G'B' straight out. The values are *already* PQ-encoded BT.2020, which is exactly what `G2084_P2020` expects. No EOTF, no gamut matrix, no metadata.
-  - This matches feature-specs ("Windows … pass PQ through, and highlights may clip on dim panels").
-- The output chosen here (max overlap with the window) is also the output whose adapter owns the D3D11 device (section 2a). If the window moves to an output on another adapter, the device, swap chain and decoder are rebuilt, and HDR detection runs again on the new output.
-- P010 frames use the same per-(texture, slice) SRV cache and the same display-aperture crop as NV12 (section 2a).
-- Only use it when `GetDesc1` says HDR is active **and** `CheckColorSpaceSupport` reports present support for that format and colour space. Otherwise ask the console for SDR (rp-core already gates `H265Hdr` on `DisplayCaps.hdr10`).
-- Our own overlay UI must stay out of this swap chain: Option 2 forbids alpha blending. The UI shell draws in its own layer or window.
-- **v2 = tone map** to the `DXGI_OUTPUT_DESC1` max luminance in the same pass: PQ→linear→BT.2390 EETF→PQ. Microsoft recommends tone mapping; feature-specs already rules out `SetHDRMetaData`.
-- **When scRGB (Option 1) would be needed:** compositing SDR UI over HDR video in one surface. That needs the PQ EOTF + 2020→709 matrix + white-level scaling. Not v1.
+着色器：构建时用 Windows SDK 中的 `fxc`/`dxc` 编译 HLSL，并用 `include_bytes!` 引入 `.cso`。这样可以避免运行时依赖 `d3dcompiler_47.dll`。另一种方式是在 CI 上使用构建时工具 **[verify CI 镜像]**。
 
 ---
 
-## 6. Recommendation and tradeoffs
+## 5. HDR（P010 → HDR10 交换链）
 
-| Path | Decode latency (documented behaviour) | CPU copies of pixels | GPU copies | Present queue depth | Work estimate | Linux reuse |
+事实 **[docs]**（[Advanced Color / HDR](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range)）：
+
+- **检测。** `IDXGIOutput6::GetDesc1().ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020` 表示 HDR 已启用。使用与窗口"the output whose bounds have the greatest overlap"（边界重叠面积最大的输出），而不是 `GetContainingOutput`。Win32 应用应每帧轮询 `IDXGIFactory1::IsCurrent` 并处理 `WM_SIZE`。
+- **"Option 2"（方案 2）。** `DXGI_FORMAT_R10G10B10A2_UNORM` + `IDXGISwapChain3::SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)`。只有当应用"Targets an HDR display"、"Uses Direct3D 12 or Direct3D 11"，并且其"Swap chain doesn't require blending with alpha/transparency"时才允许使用。它"might provide better performance if your app is consuming HDR10-encoded content, such as a video player"，并且"on certain GPUs this eliminates some processing needed to convert the content to the HDR10 wire format"。
+- **"Option 1"（方案 1）**（`R16G16B16A16_FLOAT`，scRGB，线性，1.0 = 80 nits）适用于所有情况，但使用 64 bpp。
+- Advanced Color **必须使用翻转模型**。
+- **HDR 中的 SDR 内容**必须缩放到 SDR 参考白电平（桌面上通过 `QueryDisplayConfig` 取得 `DISPLAYCONFIG_SDR_WHITE_LEVEL`）。
+
+计划：
+- **v1 = 方案 2，PQ 直通。** 在着色器中：
+  1. 采样 Y（R16）和 CbCr（R16G16）。数值是位于高位的 10 位，所以 UNORM 采样得到 `code/1023 × (1023·64/65535)`。乘以 `65535/(1023·64)` 重新缩放。
+  2. 应用有限范围（limited-range）BT.2020 非恒定亮度 YCbCr→R'G'B' 矩阵。
+  3. 直接输出 R'G'B'。这些值*已经*是 PQ 编码的 BT.2020，正是 `G2084_P2020` 所期望的。不做 EOTF，不做色域矩阵，不用元数据。
+  - 这与 feature-specs 一致（"Windows … pass PQ through, and highlights may clip on dim panels"，Windows 上 PQ 直通，在亮度较低的面板上高光可能被截断）。
+- 这里选定的输出（与窗口重叠面积最大）也就是其适配器拥有 D3D11 设备的那个输出（第 2a 节）。如果窗口移到另一块适配器上的输出，设备、交换链和解码器都会重建，并在新输出上重新进行 HDR 检测。
+- P010 帧使用与 NV12 相同的按 (texture, slice) 的 SRV 缓存和相同的显示区域裁剪（第 2a 节）。
+- 只有当 `GetDesc1` 表示 HDR 已启用，**并且** `CheckColorSpaceSupport` 报告该格式和色彩空间支持送显时才使用。否则向主机请求 SDR（rp-core 已经以 `DisplayCaps.hdr10` 作为 `H265Hdr` 的前提条件）。
+- 我们自己的叠加 UI 必须不进入这个交换链：方案 2 禁止 alpha 混合。UI 外壳层在自己的图层或窗口中绘制。
+- **v2 = 色调映射**，在同一渲染遍中映射到 `DXGI_OUTPUT_DESC1` 的最大亮度：PQ→线性→BT.2390 EETF→PQ。Microsoft 建议做色调映射；feature-specs 已经排除了 `SetHDRMetaData`。
+- **什么时候需要 scRGB（方案 1）：** 在一个表面中把 SDR UI 合成到 HDR 视频之上。那需要 PQ EOTF + 2020→709 矩阵 + 白电平缩放。v1 不做。
+
+---
+
+## 6. 建议与权衡
+
+| 路径 | 解码延迟（文档所述行为） | 像素的 CPU 拷贝 | GPU 拷贝 | 送显队列深度 | 工作量估计 | Linux 复用 |
 |---|---|---|---|---|---|---|
-| **MF MFT + D3D11 swap chain (recommended)** | Hardware DXVA; low-latency mode = 1 in / 1 out, no reorder delay | 0 | 0 if `MF_SA_D3D11_BINDFLAGS` honoured, else 1 `CopySubresourceRegion` | 1 frame (waitable, `SetMaximumFrameLatency(1)`, 2 buffers); default `Present(0, ALLOW_TEARING)` goes below that, "smooth" is `Present(1, 0)` | ~2.5–3.5k lines, about the size of `apple/` (2.1k) plus window and HDR; PR 1-4 core, playable after PR 1+2 | Shader math (port HLSL→WGSL/GLSL); sink structure and stats |
-| MF MFT + wgpu (DX12) | same as above | 0 | 0–1 + cross-API sync | same knobs (wgpu sets waitable + tearing on DX12) | above + D3D11→D3D12 shared-handle import, fences, `unsafe` HAL; +1–2 PRs | WGSL shader and surface config; import glue differs per OS |
-| Raw `ID3D11VideoDecoder` + D3D11 (last resort) | Lowest possible: no MFT layer; we own the DPB | 0 | 0 | 1 | +HEVC/H.264 slice/RPS/DPB parser and per-vendor quirks; many PRs | Parser reusable with Vulkan Video (it needs the same parsed parameters) |
-| D3D12 video + D3D12 present | same hardware; we own refs and fences | 0 | 0 | 1 | largest | parser + D3D12 only |
-| FFmpeg d3d11va on our D3D11 device + D3D11 present (escape hatch) | hardware via FFmpeg hwaccel; `AVCodecContext` low-delay flags [verify] | 0 | 0–1 | 1 | medium; native dependency, LGPL DLLs, unsafe sys FFI | same FFmpeg hwaccel API with VAAPI on Linux |
+| **MF MFT + D3D11 交换链（推荐）** | 硬件 DXVA；低延迟模式 = 一进一出，无重排序延迟 | 0 | 若 `MF_SA_D3D11_BINDFLAGS` 被遵守则为 0，否则 1 次 `CopySubresourceRegion` | 1 帧（可等待对象，`SetMaximumFrameLatency(1)`，2 个缓冲区）；默认的 `Present(0, ALLOW_TEARING)` 比这更低，"平滑"为 `Present(1, 0)` | 约 2.5–3.5k 行，大约是 `apple/`（2.1k）的规模，再加上窗口和 HDR；PR 1-4 为核心，PR 1+2 之后即可玩 | 着色器数学（HLSL→WGSL/GLSL 移植）；输出端结构和统计 |
+| MF MFT + wgpu（DX12） | 同上 | 0 | 0–1 + 跨 API 同步 | 相同的调节项（wgpu 在 DX12 上设置可等待对象 + 撕裂） | 上一行 + D3D11→D3D12 共享句柄导入、fence、`unsafe` HAL；+1–2 个 PR | WGSL 着色器和表面配置；导入胶水代码因操作系统而异 |
+| 直接使用 `ID3D11VideoDecoder` + D3D11（最后手段） | 理论最低：没有 MFT 层；DPB 由我们管理 | 0 | 0 | 1 | +HEVC/H.264 slice/RPS/DPB 解析器和各厂商怪癖；很多 PR | 解析器可与 Vulkan Video 复用（它需要相同的解析后参数） |
+| D3D12 视频 + D3D12 送显 | 同样的硬件；参考帧和 fence 由我们管理 | 0 | 0 | 1 | 最大 | 仅解析器 + D3D12 |
+| 在我们的 D3D11 设备上用 FFmpeg d3d11va + D3D11 送显（退路） | 经 FFmpeg hwaccel 的硬件解码；`AVCodecContext` 低延迟标志 [verify] | 0 | 0–1 | 1 | 中等；原生依赖、LGPL DLL、unsafe sys FFI | 在 Linux 上是同一套 FFmpeg hwaccel API 配合 VAAPI |
 
-Latency figures are deliberately qualitative. None of the docs give milliseconds. PR 1's held-frames test and per-frame decode ms settle the decode side first; the lag test (feature-specs #1) is the end-to-end arbiter, and phase 3 wires it.
+延迟数字有意只做定性描述。所有文档都没有给出毫秒数。先由 PR 1 的扣帧测试和每帧解码毫秒数确定解码这一侧；延迟测试（feature-specs #1）是端到端的最终裁决，在第 3 阶段接入。
 
-**Recommendation.**
-- Build the Windows `VideoSink` as **Media Foundation decoder MFT (synchronous, low-latency mode, D3D11 device manager) → decoder texture-array slice as two SRVs → one HLSL pass → our own D3D11 flip-model swap chain**, configured with:
-  - 2 buffers
+**建议。**
+- 将 Windows `VideoSink` 构建为 **Media Foundation 解码器 MFT（同步、低延迟模式、D3D11 设备管理器）→ 解码器纹理数组切片作为两个 SRV → 一个 HLSL 渲染遍 → 我们自己的 D3D11 翻转模型交换链**，配置为：
+  - 2 个缓冲区
   - `FLIP_DISCARD`
   - `FRAME_LATENCY_WAITABLE_OBJECT` + `SetMaximumFrameLatency(1)`
-  - default `Present(0, ALLOW_TEARING)` when supported, with a "smooth" option (`Present(1, 0)`) that is also the only mode without tearing support; tearing is not VRR
-  - an always-on wait on the waitable object before `Present`
-  - a 1-slot newest-wins mailbox like Apple's, drawn from the present thread.
-- **Why this path:**
-  - It has zero CPU copies, and zero GPU copies when the MFT honours the bind flag.
-  - Queue depth is one frame.
-  - Playable after PR 1 + PR 2 (H.264 1080p SDR), using only the official `windows` crate.
-  - It keeps every documented latency lever (Independent Flip, tearing) in our hands.
-- **Tradeoffs:**
-  - It does not reuse a presenter with Linux. The YUV→RGB/PQ math is small and ports by hand.
-  - Machines without the HEVC MFT fall back to H.264 (no HDR, no 4K), and the PR 1 probe reports it. Phase 5 adds FFmpeg (LGPL, dynamic DLLs) only if that turns out to be common.
-  - If PR 1's held-frames test (or later the lag test) shows the MFT holding frames, the escape hatch is FFmpeg d3d11va on our own D3D11 device behind the same `VideoSink`. Raw `ID3D11VideoDecoder` is the last resort; its parser would be reused by Vulkan Video on Linux.
+  - 支持时默认 `Present(0, ALLOW_TEARING)`，并提供"平滑"选项（`Present(1, 0)`），它也是不支持撕裂时的唯一模式；撕裂不等于 VRR
+  - `Present` 之前始终等待可等待对象
+  - 一个像 Apple 那样的单槽、最新帧胜出的信箱（mailbox），由送显线程绘制。
+- **为什么选这条路径：**
+  - CPU 拷贝为零；当 MFT 遵守绑定标志时，GPU 拷贝也为零。
+  - 队列深度为一帧。
+  - PR 1 + PR 2 之后即可玩（H.264 1080p SDR），只用官方的 `windows` crate。
+  - 所有有文档依据的延迟调节手段（Independent Flip、撕裂）都掌握在我们手中。
+- **权衡：**
+  - 它不能与 Linux 复用送显端。YUV→RGB/PQ 的数学部分很小，手工移植即可。
+  - 没有 HEVC MFT 的机器回退到 H.264（没有 HDR，没有 4K），PR 1 的探测会报告这一点。只有当这种情况被证明很常见时，第 5 阶段才加入 FFmpeg（LGPL，动态 DLL）。
+  - 如果 PR 1 的扣帧测试（或后来的延迟测试）显示 MFT 扣帧，退路是在我们自己的 D3D11 设备上、放在同一个 `VideoSink` 后面的 FFmpeg d3d11va。直接使用 `ID3D11VideoDecoder` 是最后手段；它的解析器可被 Linux 上的 Vulkan Video 复用。
 
 ---
 
-## 7. Phased plan (one PR each)
+## 7. 分阶段计划（每阶段一个 PR）
 
-Each phase lands in `crates/rp-media/src/windows/` behind `#[cfg(target_os = "windows")]`, with `pub mod windows;` in `lib.rs` and the backend row added to the table at `lib.rs:11-13`. Needs a Windows CI runner with a GPU, or at least WARP for the present tests **[verify: does WARP expose D3D11 video decode? Likely not, so decode tests need `skip_without_hardware` like `tests/decode.rs:23`]**.
+每个阶段都落在 `crates/rp-media/src/windows/` 中，置于 `#[cfg(target_os = "windows")]` 之后，在 `lib.rs` 中加 `pub mod windows;`，并在 `lib.rs:11-13` 的表格中加入该后端的一行。需要带 GPU 的 Windows CI 运行器，送显测试至少需要 WARP **[verify：WARP 是否提供 D3D11 视频解码？很可能不提供，所以解码测试需要像 `tests/decode.rs:23` 那样使用 `skip_without_hardware`]**。
 
-**Definition of "playable": PR 1 + PR 2 on H.264 1080p SDR.** HDR, HEVC-dependent features, glass-time numbers and FSR come after.
+**"可玩"的定义：PR 1 + PR 2，H.264 1080p SDR。** HDR、依赖 HEVC 的功能、上屏时间数据和 FSR 在此之后。
 
-1. **PR 1: Headless MF decoder sink, probe and capabilities.** `windows/mod.rs` + `windows/decode.rs`.
-   - `MFStartup` with failure handling: on failure (for example Windows N editions without Media Foundation) report no decoders in caps instead of crashing; check the MF import-library loading behaviour there (section 2a).
-   - D3D11 device (`VIDEO_SUPPORT` flag, multithread-protected) on a caller-supplied adapter (PR 2 passes the window's), and `MFCreateDXGIDeviceManager`.
-   - MFT selection: H.264 by CLSID, HEVC by `MFTEnumEx` with `SYNCMFT | SORTANDFILTER` and no `HARDWARE` flag. Input type with profile (Main10 for 10-bit). `AVLowLatencyMode`. Bind-flag hint.
-   - HEVC probe and codec capabilities (H.264 always if MF starts; HEVC if the probe finds a decoder) feeding rp-core codec choice, with the plain-language "install HEVC Video Extensions" text.
-   - `ProcessInput`/`ProcessOutput` loop, `STREAM_CHANGE` handling, `request_idr` semantics, all `SinkStats` counters.
-   - Count silent software decode: output samples that are not an `IMFDXGIBuffer` increment `software_decode_samples`.
-   - Recycled input buffers, `frame_copies = 0`, new `gpu_copies`.
-   - **Held-frames test (the biggest-risk check):** for H.264 and HEVC, assert the output for AU n is available before AU n+1 is submitted, and log per-frame decode ms. A failure here triggers the escape hatch (FFmpeg d3d11va on our D3D11 device) before PR 2 builds on the MFT.
-   - Port `tests/decode.rs` cases (H.264 → NV12, HEVC 8-bit → NV12, HEVC 10-bit → P010, waits-for-IDR, bad headers, format change, reconfigure across codecs, Send to worker thread) under `cfg(windows)`.
-   - Exit: same clips decode with matching counts on a Windows box; held-frames test passes for H.264 and HEVC; probe and caps report correctly with and without the HEVC decoder.
-2. **PR 2: D3D11 presenter + bare window.** `windows/present.rs`, `windows/window.rs`, `play_clip` on Windows.
-   - Device on the adapter that owns the window's output; handle `DXGI_ERROR_DEVICE_REMOVED` and the window moving to a monitor on another adapter (rebuild path, section 2a).
-   - Flip swap chain on HWND, waitable + latency 1, tearing detect/flag, NV12 SRVs cached per (texture, slice) + HLSL BT.709 shader (build-time `.cso`) cropped to the display aperture (for example 1080 of 1088 coded rows), letterbox.
-   - Present thread with mailbox (`dropped_superseded`) that always waits on the waitable object before `Present`; default `Present(0, ALLOW_TEARING)`, "smooth" option `Present(1, 0)`; `set_presenting`; resize via `ResizeBuffers` with identical flags.
-   - MMCSS on decode and present threads.
-   - Exit: `play_clip` shows H.264 1080p SDR with no stray bottom rows; stats show 0 CPU copies, `software_decode_samples = 0` and queue depth 1; a forced device removal recovers. This plus PR 1 is "playable".
-3. **PR 3: Glass time + lag-test hooks.**
-   - `GetFrameStatistics` → `SyncQPCTime` per `PresentCount`, mapped to frames. `DwmFlush` caveat. `frames_on_glass` / `frames_glass_unreported`, same "n/a" rule.
-   - Per-frame timing ring shared with rp-core (feature-specs #1).
-   - Exit: PresentMon shows Independent Flip in both windowed and borderless modes, with no overlay window; and a lag-test number on Windows with ≥90% glass coverage in those modes.
-4. **PR 4: HDR.**
-   - Output detection (`GetDesc1`, max-overlap output, `IsCurrent` each frame), `DisplayCaps.hdr10`.
-   - `R10G10B10A2_UNORM` + `SetColorSpace1(G2084_P2020)` on HEVC-HDR streams; P010 SRVs (R16/R16G16) + BT.2020 limited-range shader, PQ passthrough.
-   - Recreate the swap chain on SDR↔HDR change, plus the "Restart in HDR/SDR" event.
-   - Exit: HDR stream on an HDR monitor, verified with an HDR test pattern stream.
-5. **PR 5: FFmpeg d3d11va fallback (the escape hatch).**
-   - Optional `ffmpeg` cargo feature: `ffmpeg-sys-next` d3d11va on *our* D3D11 device, LGPL-only DLLs, no `build-license-*`. **Build it if PR 1's held-frames test fails, or gate it on how often PR 1's HEVC probe fails in the field**, and get a licence review first.
-6. **PR 6: FSR 1 upscale pass** (feature-specs #4).
-   - EASU+RCAS in the present pass, D3D11 timestamp queries for GPU time, auto-enable rule from feature-specs.
-7. **Later, not scheduled:** wgpu/D3D12 presenter spike when the Linux backend starts; `IDXGIDecodeSwapChain` power experiment; raw `ID3D11VideoDecoder` only as the last resort, if PR 1's held-frames test fails and FFmpeg d3d11va (PR 5) cannot fix it.
+1. **PR 1：无界面的 MF 解码器输出端、探测与能力。** `windows/mod.rs` + `windows/decode.rs`。
+   - 带失败处理的 `MFStartup`：失败时（例如没有 Media Foundation 的 Windows N 版本）在能力中报告没有解码器，而不是崩溃；在那里核实 MF 导入库的加载行为（第 2a 节）。
+   - 在调用方提供的适配器上创建 D3D11 设备（`VIDEO_SUPPORT` 标志，多线程保护）（PR 2 传入窗口所在的适配器），以及 `MFCreateDXGIDeviceManager`。
+   - MFT 选择：H.264 按 CLSID，HEVC 通过带 `SYNCMFT | SORTANDFILTER`、不带 `HARDWARE` 标志的 `MFTEnumEx`。带 profile 的输入类型（10 位用 Main10）。`AVLowLatencyMode`。绑定标志提示。
+   - HEVC 探测和编解码器能力（只要 MF 能启动就总有 H.264；探测找到解码器时才有 HEVC），供 rp-core 选择编解码器，并附上平实的"install HEVC Video Extensions"提示文字。
+   - `ProcessInput`/`ProcessOutput` 循环、`STREAM_CHANGE` 处理、`request_idr` 语义、所有 `SinkStats` 计数器。
+   - 统计静默软件解码：不是 `IMFDXGIBuffer` 的输出样本使 `software_decode_samples` 加一。
+   - 回收复用的输入缓冲区，`frame_copies = 0`，新增 `gpu_copies`。
+   - **扣帧测试（针对最大风险的检查）：** 对 H.264 和 HEVC，断言 AU n 的输出在提交 AU n+1 之前就可取得，并记录每帧解码毫秒数。如果这里失败，就在 PR 2 基于 MFT 构建之前启用退路（在我们的 D3D11 设备上使用 FFmpeg d3d11va）。
+   - 在 `cfg(windows)` 下移植 `tests/decode.rs` 的用例（H.264 → NV12、HEVC 8 位 → NV12、HEVC 10 位 → P010、等待关键帧、错误的头、格式变化、跨编解码器重新配置、Send 到工作线程）。
+   - 完成标准：在一台 Windows 机器上，相同的片段解码后计数一致；扣帧测试在 H.264 和 HEVC 上通过；有无 HEVC 解码器时，探测和能力报告都正确。
+2. **PR 2：D3D11 送显端 + 简易窗口。** `windows/present.rs`、`windows/window.rs`，Windows 上的 `play_clip`。
+   - 设备位于拥有窗口所在输出的适配器上；处理 `DXGI_ERROR_DEVICE_REMOVED` 以及窗口移到另一块适配器上的显示器（重建路径，第 2a 节）。
+   - HWND 上的翻转交换链，可等待对象 + 延迟 1，撕裂检测/标志，按 (texture, slice) 缓存的 NV12 SRV + HLSL BT.709 着色器（构建时生成 `.cso`），裁剪到显示区域（例如编码的 1088 行中的 1080 行），加黑边（letterbox）。
+   - 带信箱（`dropped_superseded`）的送显线程，`Present` 之前始终等待可等待对象；默认 `Present(0, ALLOW_TEARING)`，"平滑"选项 `Present(1, 0)`；`set_presenting`；通过 `ResizeBuffers` 以相同标志调整大小。
+   - 解码线程和送显线程使用 MMCSS。
+   - 完成标准：`play_clip` 显示 H.264 1080p SDR，底部没有多余的行；统计显示 0 次 CPU 拷贝、`software_decode_samples = 0`、队列深度 1；强制移除设备后能恢复。这一项加上 PR 1 即为"可玩"。
+3. **PR 3：上屏时间 + 延迟测试钩子。**
+   - `GetFrameStatistics` → 按 `PresentCount` 取 `SyncQPCTime`，映射到帧。`DwmFlush` 的注意事项。`frames_on_glass` / `frames_glass_unreported`，同样的"n/a"规则。
+   - 与 rp-core 共享的每帧计时环形缓冲区（feature-specs #1）。
+   - 完成标准：PresentMon 在窗口模式和无边框模式下都显示 Independent Flip，且没有叠加窗口；并在这些模式下得到一个上屏覆盖率 ≥90% 的 Windows 延迟测试数据。
+4. **PR 4：HDR。**
+   - 输出检测（`GetDesc1`、重叠面积最大的输出、每帧 `IsCurrent`），`DisplayCaps.hdr10`。
+   - HEVC-HDR 串流上使用 `R10G10B10A2_UNORM` + `SetColorSpace1(G2084_P2020)`；P010 SRV（R16/R16G16）+ BT.2020 有限范围着色器，PQ 直通。
+   - SDR↔HDR 切换时重建交换链，以及"Restart in HDR/SDR"事件。
+   - 完成标准：在 HDR 显示器上显示 HDR 串流，用 HDR 测试图样串流核实。
+5. **PR 5：FFmpeg d3d11va 回退（退路）。**
+   - 可选的 `ffmpeg` cargo feature：在*我们的* D3D11 设备上使用 `ffmpeg-sys-next` d3d11va，仅 LGPL 的 DLL，不用 `build-license-*`。**如果 PR 1 的扣帧测试失败就构建它，或者根据 PR 1 的 HEVC 探测在实际使用中失败的频率来决定**，并且先做许可审查。
+6. **PR 6：FSR 1 放大渲染遍**（feature-specs #4）。
+   - 在送显渲染遍中做 EASU+RCAS，用 D3D11 时间戳查询测 GPU 时间，按 feature-specs 中的规则自动启用。
+7. **以后，未排期：** Linux 后端启动时做 wgpu/D3D12 送显端的探索；`IDXGIDecodeSwapChain` 功耗实验；直接使用 `ID3D11VideoDecoder` 仅作为最后手段，前提是 PR 1 的扣帧测试失败且 FFmpeg d3d11va（PR 5）无法解决。
 
 ---
 
-## 8. Sources read (2026-11-26)
+## 8. 阅读过的资料（2026-11-26）
 
 Microsoft Learn:
 - [H.265/HEVC decoder MFT](https://learn.microsoft.com/en-us/windows/win32/medfound/h-265---hevc-video-decoder)
@@ -369,38 +369,38 @@ Microsoft Learn:
 - [Advanced Color / HDR](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range)
 - [D3D12 video overview](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-12-video-overview)
 - [IDXGIDecodeSwapChain](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_3/nn-dxgi1_3-idxgidecodeswapchain)
-- [D3D11 video APIs landing page](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-11-video-apis): almost empty, nothing usable.
+- [D3D11 video APIs landing page](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-11-video-apis)：几乎是空的，没有可用内容。
 
 docs.rs:
 - [wgpu 30.0.2 Device](https://docs.rs/wgpu/30.0.2/wgpu/struct.Device.html), [Features](https://docs.rs/wgpu/30.0.2/wgpu/struct.Features.html), [PresentMode](https://docs.rs/wgpu/30.0.2/wgpu/enum.PresentMode.html), [SurfaceConfiguration](https://docs.rs/wgpu/30.0.2/wgpu/type.SurfaceConfiguration.html)
-- [ffmpeg-next 9.1.0](https://docs.rs/ffmpeg-next/9.1.0/ffmpeg_next/) and [features](https://docs.rs/crate/ffmpeg-next/9.1.0/features)
+- [ffmpeg-next 9.1.0](https://docs.rs/ffmpeg-next/9.1.0/ffmpeg_next/) 及其 [features](https://docs.rs/crate/ffmpeg-next/9.1.0/features)
 - [rsmpeg 0.18](https://docs.rs/rsmpeg/0.18.0+ffmpeg.8.0/rsmpeg/)
-- `windows 0.62.2` feature list read from the crate's `Cargo.toml` in the local cargo registry. The docs.rs features page was also fetched, but its summary was not trusted on its own.
+- `windows 0.62.2` 的 feature 列表，从本地 cargo registry 中该 crate 的 `Cargo.toml` 读取。也抓取了 docs.rs 的 features 页面，但没有单独采信它的摘要。
 
-Source (local cargo registry):
-- `wgpu-hal 30.0.1`: `src/dx12/device.rs:465` (`texture_from_raw`), `src/dx12/mod.rs:1477-1538` (waitable + tearing + `FLIP_DISCARD`), `src/vulkan/device.rs:453` (`texture_from_d3d11_shared_handle`)
-- `wgpu-types 30.0.1`: `src/surface.rs:335-348`
-- 30.0.2 is the latest version; the patch-level difference was not checked.
+源码（本地 cargo registry）：
+- `wgpu-hal 30.0.1`：`src/dx12/device.rs:465`（`texture_from_raw`），`src/dx12/mod.rs:1477-1538`（可等待对象 + 撕裂 + `FLIP_DISCARD`），`src/vulkan/device.rs:453`（`texture_from_d3d11_shared_handle`）
+- `wgpu-types 30.0.1`：`src/surface.rs:335-348`
+- 30.0.2 是最新版本；补丁级别的差异未检查。
 
-FFmpeg: [legal](https://ffmpeg.org/legal.html), [AVD3D11VAFramesContext](https://ffmpeg.org/doxygen/trunk/structAVD3D11VAFramesContext.html), [hwcontext_d3d11va.h](https://ffmpeg.org/doxygen/trunk/hwcontext__d3d11va_8h.html).
+FFmpeg：[legal](https://ffmpeg.org/legal.html)，[AVD3D11VAFramesContext](https://ffmpeg.org/doxygen/trunk/structAVD3D11VAFramesContext.html)，[hwcontext_d3d11va.h](https://ffmpeg.org/doxygen/trunk/hwcontext__d3d11va_8h.html)。
 
-Licences: [LGPL-2.1](https://opensource.org/license/lgpl-2-1), [AGPL-3.0](https://opensource.org/license/agpl-v3).
+许可证：[LGPL-2.1](https://opensource.org/license/lgpl-2-1)，[AGPL-3.0](https://opensource.org/license/agpl-v3)。
 
-**Could not read:** gnu.org `gpl-faq` and `license-list` (connection closed on three attempts). No Microsoft Learn page on the HEVC Video Extensions requirement was found; only secondary sources (Mozilla bug 1963910, Adobe help).
+**无法读取：** gnu.org 的 `gpl-faq` 和 `license-list`（三次尝试连接均被关闭）。没有找到关于 HEVC Video Extensions 要求的 Microsoft Learn 页面；只有二手来源（Mozilla bug 1963910、Adobe 帮助）。
 
 ---
 
-## 9. Review changes
+## 9. 评审后的修改
 
-Ten fixes from the FIX-FIRST review, each folded into the section named:
+来自 FIX-FIRST 评审的十项修正，各自并入所列的章节：
 
-1. **HEVC probe flags:** `SYNCMFT | SORTANDFILTER`, no `HARDWARE` (hardware MFTs are async). Section 2a "HEVC availability"; PR 1.
-2. **Held-frames test in PR 1:** output for AU n available before AU n+1 is submitted; per-frame decode ms for H.264 and HEVC. Top-of-doc risk note, section 2a low-latency paragraph, section 6 note, PR 1.
-3. **Escape hatch is FFmpeg d3d11va on our own D3D11 device; raw `ID3D11VideoDecoder` is the last resort.** TL;DR "Not now", sections 2b and 2c, section 6 table and tradeoffs, PR 5, "Later" item.
-4. **HEVC probe, codec capabilities and `MFStartup` failure (N editions) moved into PR 1.** Section 2a, PR 1 (removed from PR 5).
-5. **Silent software decode:** non-`IMFDXGIBuffer` samples counted in `software_decode_samples`. TL;DR, section 2a, 3a diagram, PR 1, PR 2 exit.
-6. **Adapter ownership and device loss:** device on the window's output adapter; `DXGI_ERROR_DEVICE_REMOVED` and cross-adapter window moves share one rebuild path. Section 2a "Device ownership", section 3a, section 5 (HDR), PR 1 and PR 2.
-7. **Display-aperture crop and SRV cache per (texture, slice).** TL;DR, section 2a zero-copy recipe, section 3a, section 5, PR 2.
-8. **Tearing is not VRR:** default `Present(0, ALLOW_TEARING)`, "smooth" `Present(1, 0)`, always wait on the waitable object before `Present` (device lock shared with decode); draws moved fully to the present thread. TL;DR, section 3a (facts, diagram, bullets), section 6, PR 2.
-9. **PR 3 exit criterion:** PresentMon shows Independent Flip in windowed and borderless modes, no overlay window. PR 3.
-10. **"Playable" = PR 1 + PR 2 on H.264 1080p SDR.** Section 7 header, PR 2 exit, section 6.
+1. **HEVC 探测标志：** `SYNCMFT | SORTANDFILTER`，不带 `HARDWARE`（硬件 MFT 是异步的）。第 2a 节"HEVC 的可用性"；PR 1。
+2. **PR 1 中的扣帧测试：** AU n 的输出在提交 AU n+1 之前就可取得；H.264 和 HEVC 的每帧解码毫秒数。文档开头的风险说明、第 2a 节低延迟段落、第 6 节说明、PR 1。
+3. **退路是在我们自己的 D3D11 设备上使用 FFmpeg d3d11va；直接使用 `ID3D11VideoDecoder` 是最后手段。** 概要"暂不做"、第 2b 和 2c 节、第 6 节表格与权衡、PR 5、"以后"条目。
+4. **HEVC 探测、编解码器能力和 `MFStartup` 失败（N 版本）移到 PR 1。** 第 2a 节、PR 1（从 PR 5 中移除）。
+5. **静默软件解码：** 非 `IMFDXGIBuffer` 的样本计入 `software_decode_samples`。概要、第 2a 节、3a 示意图、PR 1、PR 2 完成标准。
+6. **适配器归属与设备丢失：** 设备位于窗口所在输出的适配器上；`DXGI_ERROR_DEVICE_REMOVED` 和跨适配器移动窗口共用一条重建路径。第 2a 节"设备归属"、第 3a 节、第 5 节（HDR）、PR 1 和 PR 2。
+7. **显示区域裁剪和按 (texture, slice) 的 SRV 缓存。** 概要、第 2a 节零拷贝做法、第 3a 节、第 5 节、PR 2。
+8. **撕裂不等于 VRR：** 默认 `Present(0, ALLOW_TEARING)`，"平滑" `Present(1, 0)`，`Present` 之前始终等待可等待对象（设备锁与解码共享）；绘制完全移到送显线程。概要、第 3a 节（事实、示意图、要点）、第 6 节、PR 2。
+9. **PR 3 完成标准：** PresentMon 在窗口模式和无边框模式下显示 Independent Flip，没有叠加窗口。PR 3。
+10. **"可玩" = PR 1 + PR 2，H.264 1080p SDR。** 第 7 节开头、PR 2 完成标准、第 6 节。

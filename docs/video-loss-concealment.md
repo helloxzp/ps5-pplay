@@ -1,106 +1,105 @@
-# Video loss concealment (H.265)
+# 视频丢包掩盖（H.265）
 
-Before this change, one lost video frame froze the picture for about a second. The frame
-assembler reported the loss (`CorruptFrame`), asked for an IDR, and then dropped every frame
-until the IDR arrived. Now, for H.265, the client keeps decoding after a loss. It holds back only
-the frames that predict from a picture the decoder never got. An IDR is a fallback for when that
-goes on for too long.
+在这项改动之前，丢失一帧视频会让画面冻结大约一秒。帧组装器报告丢包（`CorruptFrame`），
+请求一个关键帧（IDR），然后丢弃所有帧，直到关键帧到达。现在对于 H.265，客户端在丢包后继续解码。
+它只扣下那些从解码器从未收到的图像做预测的帧。关键帧只是在这种情况持续太久时的
+后备手段。
 
-Code: `crates/rp-proto/src/hevc.rs` (the reader), `crates/rp-proto/src/frame.rs`
-(`FrameAssemblerConfig::conceal_loss`), `crates/rp-core/src/stream/ref_gate.rs` (`RefGate`), and
-its hook in `MediaRx`'s frame path.
+代码：`crates/rp-proto/src/hevc.rs`（读取器）、`crates/rp-proto/src/frame.rs`
+（`FrameAssemblerConfig::conceal_loss`）、`crates/rp-core/src/stream/ref_gate.rs`（`RefGate`），以及
+它在 `MediaRx` 帧路径中的挂接点。
 
-## What the console does after a loss report
+## 主机在收到丢包报告后做什么
 
-Measured on a PS5 at 1080p60 H.265: 7125 access units, 59 drops injected with
-`rp stream --drop-frame-every 120`. Each drop was reported as a corrupt frame with no IDR
-request, and the dump was analysed with `rp hevc-refs`.
+在 PS5 上以 1080p60 H.265 测量：7125 个访问单元，用
+`rp stream --drop-frame-every 120` 注入了 59 次丢帧。每次丢帧都报告为损坏帧，不请求
+关键帧，并用 `rp hevc-refs` 分析转储。
 
-- After every drop, exactly one frame used the lost picture: the next one, which was already
-  encoded when the report went out.
-- The frame after that predicted from the last intact picture, skipping both the lost one and
-  the tainted one. For example, POC 69 used the lost 68, and POC 70 used 67.
-- One slice per frame, short-term references only, and no IDR or CRA unless one was asked for.
-- One frame index per picture: the POC advances by exactly the frame-index step, drops
-  included.
-- The SPS has `log2_max_pic_order_cnt_lsb_minus4 = 0`: MaxPicOrderCntLsb is 16. POC MSB
-  inference (8.3.1) holds only while the previous picture is less than 8 POCs away, which is
-  133 ms at 60 fps.
-- With a longer round trip (Wi-Fi), more frames may still use the lost picture before the
-  console reacts.
+- 每次丢帧之后，恰好有一帧使用了丢失的图像：下一帧，它在报告发出时已经
+  编码好了。
+- 再之后的一帧从最后一个完好的图像做预测，跳过丢失的那帧和受污染的那帧。
+  例如，POC 69 使用了丢失的 68，而 POC 70 使用了 67。
+- 每帧一个 slice，只有短期参考，除非请求过，否则没有 IDR 或 CRA。
+- 每个图像一个帧索引：POC 恰好按帧索引步长前进，包括丢失的
+  帧。
+- SPS 的 `log2_max_pic_order_cnt_lsb_minus4 = 0`：MaxPicOrderCntLsb 为 16。POC MSB
+  推导（8.3.1）只有在前一个图像距离小于 8 个 POC 时才成立，在 60 fps 下即
+  133 ms。
+- 往返时间更长时（Wi-Fi），在主机反应之前可能有更多帧仍在使用丢失的
+  图像。
 
-The cut of that capture in `crates/rp-proto/testdata/phase0_cut.h265` drives the tests.
+那次采集的片段 `crates/rp-proto/testdata/phase0_cut.h265` 驱动着这些测试。
 
-## The admit rule
+## 放行规则
 
-`RefGate` reads the parameter sets from the profile header and, for each assembled access unit,
-the first slice segment header, with POC per H.265 8.3.1. It keeps the POCs it delivered to the
-decoder since the last IRAP, in a ring of the last 32.
+`RefGate` 从 profile 头部读取参数集，并对每个组装好的访问单元读取
+第一个 slice segment 头部，按 H.265 8.3.1 计算 POC。它记录自上一个 IRAP 以来交付给
+解码器的 POC，保存在一个容纳最近 32 个的环形缓冲中。
 
-- An IRAP (IDR, BLA, CRA) always passes and clears the set: pictures before it are no
-  reference for the trailing pictures after it, even when a CRA keeps the POC running.
-- Any other frame passes only if every short-term picture it predicts from
-  (`used_by_curr_pic`) is in the set.
-- A frame that predicts from a long-term picture passes only if no loss happened since the last
-  IRAP. Long-term references are not resolved to POCs.
-- A frame that is held back never joins the set, so everything that predicts from it is held
-  back too.
-- The derived POC must equal the last judged picture's POC plus the frame-index step since it,
-  and that step must be at most MaxPicOrderCntLsb / 2. Frames lost whole never reach the reader,
-  so after a burst of 8 or more the LSB wraps and the POC would alias onto an older picture,
-  which the aliased references would then seem to name. When the check fails, tracking turns
-  off (below) and the loss is assumed.
-- A frame more than MaxPicOrderCntLsb / 2 POCs from the last delivered picture is held back
-  even when its references are intact. The decoder never sees skipped pictures, so it derives
-  this frame's POC from the last delivered one and would misplace it.
-- When tracking is off: frames pass until a loss, and after a loss only IRAPs pass, until an
-  IRAP parses again. This is the old rule. Tracking is off before the parameter sets and the
-  first IRAP, after a header that does not parse, after a failed POC check, and after a
-  profile switch (new profile header).
+- IRAP（IDR、BLA、CRA）总是放行并清空该集合：它之前的图像不能作为
+  其后 trailing 图像的参考帧，即使 CRA 让 POC 继续计数。
+- 其他任何帧，只有当它预测所用的每个短期图像
+  （`used_by_curr_pic`）都在集合中时才放行。
+- 从长期图像做预测的帧，只有在上一个 IRAP 之后没有发生丢包时才放行。
+  长期参考不解析为 POC。
+- 被扣下的帧永远不会加入集合，所以所有从它做预测的帧也会被
+  扣下。
+- 推导出的 POC 必须等于上一个已判定图像的 POC 加上此后的帧索引步长，
+  且该步长最多为 MaxPicOrderCntLsb / 2。整帧丢失的帧永远到不了读取器，
+  所以连续丢失 8 帧或更多之后 LSB 会回绕，POC 会混叠到一个更早的图像上，
+  而混叠后的参考看起来就像在指向那个图像。检查失败时，跟踪关闭
+  （见下文），并假定发生了丢包。
+- 距离上一个已交付图像超过 MaxPicOrderCntLsb / 2 个 POC 的帧会被扣下，
+  即使它的参考都完好。解码器永远看不到被跳过的图像，所以它会从上一个已交付的图像
+  推导这一帧的 POC，从而把它放错位置。
+- 跟踪关闭时：在丢包之前帧都放行，丢包之后只有 IRAP 放行，直到再次有
+  IRAP 被成功解析。这是旧规则。以下情况跟踪处于关闭状态：参数集和
+  第一个 IRAP 之前、某个头部解析失败之后、POC 检查失败之后，以及
+  profile 切换（新的 profile 头部）之后。
 
-The check uses the RPS used set, not the reference lists (`num_ref_idx_active` and list
-modification are not parsed). It can hold back a frame that would have decoded cleanly.
+检查使用的是 RPS 的 used 集合，而不是参考列表（不解析 `num_ref_idx_active` 和列表
+修改）。它可能会扣下一个本来能正常解码的帧。
 
-What holds: while tracking is on, no frame passes unless every short-term picture in its RPS
-used set was delivered, and its POC is one the decoder derives the same way. That rests on one
-frame index per picture, on a single temporal layer (the console's stream is all TemporalId 0;
-with sub-layers the decoder's prevTid0Pic would differ from the last delivered picture), and on the first slice's RPS standing for the whole picture (the
-standard requires every slice of a picture to carry the same RPS). It does not cover long-term
-references before any loss (not resolved to POCs), or frames that pass while tracking is off
-and no loss was reported, for example a picture lost without a gap in frame indexes.
+成立的保证：跟踪开启期间，任何帧只有在其 RPS used 集合中的每个短期图像都
+已交付、且其 POC 与解码器的推导方式一致时才会放行。这依赖于每个图像一个
+帧索引、单一时间层（主机的串流全是 TemporalId 0；
+若有子层，解码器的 prevTid0Pic 会与上一个已交付图像不同），以及第一个 slice 的 RPS 代表整个图像（
+标准要求一个图像的每个 slice 都携带相同的 RPS）。它不覆盖任何丢包之前的长期
+参考（不解析为 POC），也不覆盖跟踪关闭且没有报告丢包时放行的帧，
+例如一个丢失了但帧索引没有出现空缺的图像。
 
-## Fallback bounds
+## 后备界限
 
-- The first held-back frame starts a run. An admitted frame or an IRAP ends it.
-- Once a run has lasted 150 ms without an admitted frame, it wants an IDR. That want goes
-  through MediaRx's IDR pacer, the same one that serves the decoder's requests, so asks are at
-  most one per 250 ms while the run lasts. There is no second path that bypasses it.
-- Frames held back while tracking is off want an IDR at once, as before. That includes a burst
-  of 8 or more lost frames.
-- Each run logs one verbose line when it ends: `concealed loss: skipped K frames over M ms (idr
-  asked: yes/no)`. The `concealed` stream counter counts held-back frames.
+- 第一个被扣下的帧开始一个"区间"（run）。一个被放行的帧或一个 IRAP 结束它。
+- 一旦一个区间持续 150 ms 都没有放行的帧，它就需要一个关键帧。这个需求
+  经过 MediaRx 的 IDR 节流器，也就是处理解码器请求的那一个，所以在区间持续期间
+  请求最多每 250 ms 一次。没有绕过它的第二条路径。
+- 跟踪关闭时被扣下的帧会立即需要关键帧，和以前一样。这包括连续
+  丢失 8 帧或更多的情况。
+- 每个区间结束时记录一行详细日志：`concealed loss: skipped K frames over M ms (idr
+  asked: yes/no)`。`concealed` 串流计数器统计被扣下的帧。
 
-## What the decoder never sees
+## 解码器永远看不到的帧
 
-While tracking is on: a frame whose short-term references were not all delivered, a frame whose
-POC the decoder would derive differently, and a frame with long-term references after a loss.
-While tracking is off: any non-IRAP frame after a loss. So the decoder's own failure path (decode failed, then need IDR) still
-means a real decoder failure, not a missing reference. The decoder side (rp-media) is
-unchanged.
+跟踪开启时：短期参考没有全部交付的帧、解码器会以不同方式推导
+POC 的帧，以及丢包后带长期参考的帧。
+跟踪关闭时：丢包后的任何非 IRAP 帧。因此，解码器自身的失败路径（解码失败，然后需要关键帧）仍然
+意味着真正的解码器故障，而不是缺少参考帧。解码器一侧（rp-media）
+没有改动。
 
-## Escape hatch
+## 后备开关
 
-`Tuning::idr_wait_on_loss` (CLI: `--idr-wait-on-loss`, for `rp stream` and `rp play`) restores
-the old behaviour for H.265 for A/B runs: on a loss the assembler asks for an IDR and holds back
-every frame until it arrives. H.264 always works the old way.
+`Tuning::idr_wait_on_loss`（CLI：`--idr-wait-on-loss`，用于 `rp stream` 和 `rp play`）为
+H.265 恢复旧行为，用于 A/B 对比运行：丢包时组装器请求关键帧，并扣下
+所有帧直到它到达。H.264 始终使用旧方式。
 
-## Limits
+## 限制
 
-- An end-of-sequence NAL at the end of an access unit is not seen, because the reader stops at
-  the first slice. A CRA after it would not count as a sequence start. The console sends IDRs,
-  not CRAs.
-- Only the first slice segment header of each AU is read. The console sends one slice per frame.
-- Decode order is assumed to equal output (POC) order, with no leading pictures. The console
-  sends neither B-frame reordering nor RASL/RADL pictures. A leading picture (RASL or RADL)
-  has a POC below its IRAP's, so it fails the POC check: tracking turns off and frames are
-  held until the next IRAP. That is the safe side.
+- 访问单元末尾的 end-of-sequence NAL 看不到，因为读取器在第一个 slice 处
+  停止。它之后的 CRA 不会被算作序列开始。主机发送的是 IDR，
+  不是 CRA。
+- 每个 AU 只读取第一个 slice segment 头部。主机每帧发送一个 slice。
+- 假定解码顺序等于输出（POC）顺序，且没有前导图像。主机
+  既不发送 B 帧重排序，也不发送 RASL/RADL 图像。前导图像（RASL 或 RADL）
+  的 POC 低于其 IRAP，所以它会通不过 POC 检查：跟踪关闭，帧被
+  扣下直到下一个 IRAP。这是安全的一侧。

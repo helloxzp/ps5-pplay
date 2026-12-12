@@ -1,33 +1,33 @@
-# Video stall: one late frame closes the gate, and it can repeat for 30 s
+# 视频卡顿：一个迟到帧就会关上闸门，并可能反复持续 30 s
 
-Status: the late-drop cause is removed in code (branch fc-stall-gate), not yet proven live. A pool drop can still close the gate, and if the pool is dry when the IDR arrives the IDR is dropped too, so a repeat by that route is still possible. Found 2026-11-26 during the bitrate runs. Owners: rp-core (pipeline, IDR pacing), rp-media.
+状态：迟到丢帧这一原因已在代码中去除（分支 fc-stall-gate），尚未在实机上证实。池（pool）丢帧仍然会关上闸门；如果关键帧（IDR）到达时池已耗尽，该关键帧也会被丢掉，所以经由这条路径反复发生仍有可能。2026-11-26 在码率测试中发现。负责方：rp-core（流水线、关键帧节奏控制）、rp-media。
 
-## What the user would see
+## 用户会看到什么
 
-The picture freezes or stutters for one second or more while the network and the decoder are both fine. In the worst episode only 6–25 of 60 frames per second were shown for 32 seconds.
+在网络和解码器都正常的情况下，画面冻结或卡顿一秒或更久。最严重的一次，32 秒内每秒 60 帧中只显示了 6–25 帧。
 
-## Signature
+## 特征
 
-Every episode looks the same in the per-second `rp play` line:
+每次发作在 `rp play` 每秒输出的那一行里都一样：
 
-- `dropped late` is 1–3 for the second,
-- `gated` is 18–54 for the same second,
-- `idr-req` is 2–4 per second,
-- `lost` is 0, `errors` is 0, and `decode` stays near 1 ms.
+- 该秒的 `dropped late` 为 1–3，
+- 同一秒的 `gated` 为 18–54，
+- `idr-req` 每秒 2–4 次，
+- `lost` 为 0，`errors` 为 0，`decode` 保持在 1 ms 左右。
 
-So no packets are lost and the decoder is not slow. The engine itself throws the frames away.
+所以没有包丢失，解码器也不慢。是引擎自己把帧扔掉了。
 
-## Episodes seen
+## 观察到的发作
 
-All on the test PS5 Pro, 1080p60 H.265, release `rp play`, `RP_MEDIA_MAX_DRAWABLES=3`, rtt 3.7 ms.
+全部在测试用 PS5 Pro 上，1080p60 H.265，release 版 `rp play`，`RP_MEDIA_MAX_DRAWABLES=3`，rtt 3.7 ms。
 
-| Run | Build | Length | Totals | Notes |
+| 运行 | 构建 | 时长 | 合计 | 备注 |
 |---|---|---|---|---|
-| 25 Mbps, static scene, one Cross press at 5 s | 300b6bb | 32 s (seconds 6–37 of 50) | 68 late, 1119 gated, 103 IDR requests | Started in the second of the press and ended on its own. Stream was about 4 Mbps. |
-| 50 Mbps, camera turning | 300b6bb | about 2 s | 1 late, 66 gated, 6 IDR requests | Started as the bitrate ramped from 4 to 15 Mbps. |
-| 35 Mbps, static scene, no input | fd625d9 | about 2 s | 4 late, 15 pool, 51 gated, 6 IDR requests | The only episode with slow decode (12.4 ms for that second) and 6 `no-drawable`. |
+| 25 Mbps，静态画面，5 s 时按一次 Cross | 300b6bb | 32 s（50 s 中的第 6–37 秒） | 68 迟到，1119 被闸门挡下，103 次关键帧请求 | 在按键的那一秒开始，自行结束。串流约 4 Mbps。 |
+| 50 Mbps，镜头转动 | 300b6bb | 约 2 s | 1 迟到，66 被闸门挡下，6 次关键帧请求 | 在码率从 4 升到 15 Mbps 时开始。 |
+| 35 Mbps，静态画面，无输入 | fd625d9 | 约 2 s | 4 迟到，15 池，51 被闸门挡下，6 次关键帧请求 | 唯一一次解码变慢（那一秒 12.4 ms），并有 6 次 `no-drawable`。 |
 
-Sample lines from the 32 s episode:
+32 s 那次发作的示例行：
 
 ```
 net  59 fps  decoded  53  presented  53  dropped late 0 pool 0 gated 0  ... decode 0.87 ms  lost 0  3.56 Mbps  idr-req 0
@@ -38,48 +38,47 @@ net  58 fps  decoded   8  presented   8  dropped late 0 pool 0 gated 45 ... deco
 net  59 fps  decoded  57  presented  57  dropped late 0 pool 0 gated 0  ... decode 0.87 ms  lost 0  4.02 Mbps  idr-req 0
 ```
 
-## What did not reproduce it
+## 未能复现的情况
 
-Same build (300b6bb), 40 s each at 25 Mbps: one Cross press at 5 s, no input, and a camera turn all ran clean (0 late, 0 gated, 1–2 IDR requests in total). A button press alone is not the trigger. Because of that, the planned A/B with `enable_dualsense: false` was not run.
+同一构建（300b6bb），25 Mbps 下各跑 40 s：5 s 时按一次 Cross、无输入、镜头转动，全部正常（0 迟到，0 被闸门挡下，总共 1–2 次关键帧请求）。单纯按键不是触发条件。因此原计划用 `enable_dualsense: false` 做的 A/B 对比没有进行。
 
-## Where the frames are dropped
+## 帧在哪里被丢掉
 
-`crates/rp-core/src/pipeline.rs`, `decode_loop`: a frame is dropped as late when `LATE_DEPTH` (3) or more frames are queued behind it. That drop closes the `IdrGate`, and every frame after it is dropped as gated until the next IDR arrives.
+`crates/rp-core/src/pipeline.rs`，`decode_loop`：当某帧后面排队的帧达到 `LATE_DEPTH`（3）帧或更多时，该帧作为迟到帧被丢弃。这次丢弃会关上 `IdrGate`，之后的每一帧都作为被闸门挡下的帧丢弃，直到下一个关键帧到达。
 
-## Hypothesis (unverified)
+## 假设（未验证）
 
-The loop feeds itself. A late drop closes the gate and asks for an IDR. The IDR is large, so the frames that follow it reach the decode queue in a burst. The queue depth hits 3 again, which is another late drop, another closed gate and another IDR request. That would explain 3–4 IDR requests per second with one late drop each, and why it stops only when the timing happens to line up.
+这个循环会自我强化。一次迟到丢帧关上闸门并请求关键帧。关键帧很大，所以紧随其后的帧会成串涌入解码队列。队列深度再次达到 3，于是又一次迟到丢帧、又一次关闸、又一次关键帧请求。这能解释为什么每秒有 3–4 次关键帧请求且每次对应一次迟到丢帧，也能解释为什么它只在时序碰巧对上时才停止。
 
-Things to check:
+需要检查的事项：
 
-- Whether each late drop in the log directly follows an IDR (log the frame index and `is_idr` on a late drop).
-- Whether a depth of 3 is too strict for the burst that follows an IDR. Decode takes about 1 ms, so a queue of 3 clears in 3 ms; dropping costs up to a second.
-- Whether a late drop needs to close the gate at all when the dropped frame is not a reference for later ones, or whether decoding through the backlog is cheaper than waiting for an IDR.
-- What limits IDR requests to 3–4 per second, and whether asking again while one is already on its way makes it worse.
+- 日志中每次迟到丢帧是否都紧跟在一个关键帧之后（在迟到丢帧时记录帧序号和 `is_idr`）。
+- 对关键帧之后的那串帧来说，深度 3 是否过于严格。解码约需 1 ms，所以 3 帧的队列 3 ms 就能清空；而丢帧的代价可达一秒。
+- 当被丢的帧不是后续帧的参考帧时，迟到丢帧是否还有必要关闸；或者把积压的帧解码完是否比等待关键帧代价更小。
+- 是什么把关键帧请求限制在每秒 3–4 次，以及在一个关键帧已在路上时再次请求是否会让情况更糟。
 
-## Cost of the current behaviour
+## 当前行为的代价
 
-One late frame costs 18–54 frames. At 60 fps that is 0.3–0.9 s of frozen picture per trigger.
+一个迟到帧会损失 18–54 帧。在 60 fps 下，每次触发就是 0.3–0.9 s 的画面冻结。
 
-## Fix (2026-11-26, unproven live)
+## 修复（2026-11-26，未在实机上证实）
 
-The decoder no longer drops frames for being late. It decodes through whatever is queued; the 8-buffer pool still bounds the queue (so latency and memory), and only a pool drop closes the gate now.
+解码器不再因帧迟到而丢帧。它会把队列里的帧全部解码；8 个缓冲区的池仍然限制队列长度（因而也限制了延迟和内存），现在只有池丢帧才会关闸。
 
-The gate is also positional now. Each queued frame carries the count of drops so far; an IDR opens the gate only for frames with its own count. Before, a pool drop behind a still-queued IDR was cleared when that IDR decoded, so later frames that reference the dropped one reached the decoder and no IDR was requested (`pipeline::tests::a_drop_behind_a_queued_idr_keeps_later_frames_gated` failed with frame 5 submitted). Frames queued before a drop now still decode.
+闸门现在也是按位置判断的。每个排队的帧都带有截至当时的丢帧计数；关键帧只为计数与自己相同的帧打开闸门。以前，排在一个仍在队列中的关键帧之后的池丢帧，会在该关键帧解码时被清除，于是引用了被丢帧的后续帧到达了解码器，却没有请求关键帧（`pipeline::tests::a_drop_behind_a_queued_idr_keeps_later_frames_gated` 失败，第 5 帧被提交）。现在在丢帧之前已排队的帧仍会被解码。
 
-What is proven, by reading the code and by a test with no console:
+通过阅读代码和一个不需要主机的测试已证实的：
 
-- The late check ran before the gate check (`pipeline.rs` `decode_loop`), so an IDR taken with 3 or more frames queued behind it was itself dropped as late. The gate only reopens on an admitted IDR, so it stayed shut, and the next IDR request went out 250 ms later (`IdrPacer`). Any IDR that arrives with a burst behind it repeats this.
-- `pipeline::tests::bursts_are_decoded_through_and_never_keep_the_gate_shut` feeds one burst of 4 P frames and then three IDRs, each with 3 frames right behind it. Before the fix only frame 0 reached the decoder; after it, all 17 do and nothing is gated.
+- 迟到检查在闸门检查之前运行（`pipeline.rs` `decode_loop`），所以一个后面排着 3 帧或更多的关键帧，本身就会作为迟到帧被丢弃。闸门只会在一个被接纳的关键帧上重新打开，因此它一直关着，下一次关键帧请求要等 250 ms 后才发出（`IdrPacer`）。任何后面紧跟一串帧到达的关键帧都会重复这一过程。
+- `pipeline::tests::bursts_are_decoded_through_and_never_keep_the_gate_shut` 先送入一串 4 个 P 帧，然后是三个关键帧，每个后面紧跟 3 帧。修复前只有第 0 帧到达解码器；修复后全部 17 帧都到达，没有任何帧被闸门挡下。
 
-What the logs show and what is still a guess:
+日志显示了什么，哪些仍是猜测：
 
-- In the launch.log episode one second has `decoded 0`, `dropped late 4`, `gated 47`, `idr-req 5`. Late drops happened while nothing decoded, so the backlog did not come from slow decoding, and none of those 5 IDR requests produced an admitted IDR.
-- In c50.log one late drop, and no other, kept the gate shut for 66 frames (about 1.1 s) across 5 IDR requests. So even a single drop costs about a second before an IDR gets through, which is why dropping is worse than decoding a short backlog.
-- Whether those late drops hit the requested IDRs, and why frames arrive 4 at a time (network bunching after a large IDR, or the decode thread stalling), is not proven. The assembler's own IDR retry (`rp-proto` `frame.rs`) only runs after a loss, and `lost` is 0, so it plays no part here.
-- A drop that closes the gate is now logged on stderr as `rp-core: frame N dropped before decode (no free buffer, Q queued), is_idr Some(..); gated until the next IDR`. Further drops while it is closed are only counted (`pool`), so the receive thread logs at most once per admitted IDR.
+- 在 launch.log 那次发作中，有一秒是 `decoded 0`、`dropped late 4`、`gated 47`、`idr-req 5`。迟到丢帧发生时没有任何帧在解码，所以积压不是解码慢造成的，而且那 5 次关键帧请求没有一次产生被接纳的关键帧。
+- 在 c50.log 中，仅一次迟到丢帧，就让闸门在 5 次关键帧请求期间关了 66 帧（约 1.1 s）。所以即使只丢一帧，也要约一秒才有关键帧通过，这就是为什么丢帧比把短暂积压解码完更糟。
+- 这些迟到丢帧是否正好丢掉了所请求的关键帧，以及帧为什么 4 个一组到达（大关键帧之后的网络扎堆，还是解码线程停顿），尚未证实。组装器自己的关键帧重试（`rp-proto` `frame.rs`）只在丢包后运行，而 `lost` 为 0，所以它在这里不起作用。
+- 关闸的丢帧现在会在 stderr 上记录为 `rp-core: frame N dropped before decode (no free buffer, Q queued), is_idr Some(..); gated until the next IDR`。闸门关闭期间的后续丢帧只计数（`pool`），所以接收线程每个被接纳的关键帧最多记录一次。
 
-To prove it live: rerun, at 25 Mbps, the static scene with one Cross press (the launch run) for 50 s. Expect `dropped late 0` every second, `gated` 0 unless a logged pool drop comes first, `idr-req` 0 after the first second, and `arrival->presented` staying near 2-4 ms.
+在实机上证实的方法：在 25 Mbps 下重跑静态画面加一次 Cross 按键（即 launch 那次运行）50 s。预期每秒 `dropped late 0`；除非先有一条被记录的池丢帧，否则 `gated` 为 0；第一秒之后 `idr-req` 为 0；`arrival->presented` 保持在 2-4 ms 左右。
 
-Tradeoff: the worst-case backlog is the whole pool, 8 frames (was 3): about 133 ms at 60 fps and 267 ms at 30 fps, reached only when the decoder is slower than the frame rate for a sustained stretch. A full pool then drops a frame and recovery starts at the next IDR. The presenter still shows the newest decoded frame.
-
+权衡：最坏情况下积压的是整个池，8 帧（原来是 3 帧）：60 fps 下约 133 ms，30 fps 下约 267 ms，只有当解码器在持续一段时间内慢于帧率时才会达到。此时池满会丢一帧，恢复从下一个关键帧开始。送显端仍然显示最新解码的帧。

@@ -1,6 +1,6 @@
-# rp-core API (contract between rp-core and rp-ffi)
+# rp-core API（rp-core 与 rp-ffi 之间的契约）
 
-Agreed 2026-11-26 between the rp-core owner (session 6d) and the rp-ffi owner (session a0). rp-core implements it as of c88ac52 and rp-ffi uses it directly; change this file first if either side needs to change them.
+2026-11-26 由 rp-core 负责人（会话 6d）与 rp-ffi 负责人（会话 a0）商定。rp-core 自 c88ac52 起实现了它，rp-ffi 直接使用；任何一方需要改动时，先改这个文件。
 
 ```rust
 pub struct SessionConfig {
@@ -62,27 +62,26 @@ impl Session {
 impl Drop for Session { fn drop(&mut self) { self.stop() } }
 ```
 
-- `ControllerState` (rp-proto, 6d): buttons bitmask, two i16 sticks, two u8 triggers, touch points, gyro and accel f32.
-- 1440p: if the console refuses it, rp-core falls back to 1080p silently; `Streaming` reports the real size.
-- Busy = 403 reason `0x80108b10` ("in use").
-- Later: `audio: Option<Box<dyn AudioOut + Send>>` parameter on `start` (not in v1).
-- Opus encoding (rp-mic) stays in rp-ffi; rp-core only sees 40-byte frames.
-- Mic flow: MIC_CONNECT once per session: at start if `cfg.microphone`, otherwise on the first `set_mic_muted(false)`; then MIC_TOGGLE. Later toggles send only MIC_TOGGLE. Send two MIC_TOGGLE(unmuted) messages right after the session id.
-- `push_mic_frame` before MIC_CONNECT or while muted: drop silently. One `rp_proto::mic::MicPacketizer` per session, created with the console type (PS5 adds a zero byte at offset 19), so `frame_index` stays continuous across mutes.
-- Mute polarity is easy to invert: `toggle[2] = 0` when muted, as `rp_proto::ctrl::send_mic_toggle` does. Check this first if the console ignores the mic.
+- `ControllerState`（rp-proto，6d）：按键位掩码、两个 i16 摇杆、两个 u8 扳机、触摸点、陀螺仪和加速度计 f32。
+- 1440p：如果主机拒绝，rp-core 会静默回退到 1080p；`Streaming` 报告实际尺寸。
+- Busy = 403，原因码 `0x80108b10`（"in use"，正在使用中）。
+- 以后：`start` 增加 `audio: Option<Box<dyn AudioOut + Send>>` 参数（v1 中没有）。
+- Opus 编码（rp-mic）留在 rp-ffi；rp-core 只看到 40 字节的帧。
+- 麦克风流程：每个会话发送一次 MIC_CONNECT：若 `cfg.microphone` 为真则在开始时发送，否则在第一次 `set_mic_muted(false)` 时发送；然后发送 MIC_TOGGLE。之后的切换只发送 MIC_TOGGLE。在会话 id 之后立即发送两条 MIC_TOGGLE(unmuted) 消息。
+- 在 MIC_CONNECT 之前或静音期间调用 `push_mic_frame`：静默丢弃。每个会话一个 `rp_proto::mic::MicPacketizer`，按主机类型创建（PS5 在偏移 19 处多一个零字节），这样 `frame_index` 在静音前后保持连续。
+- 静音极性很容易弄反：静音时 `toggle[2] = 0`，与 `rp_proto::ctrl::send_mic_toggle` 的做法一致。如果主机不理会麦克风，先查这一点。
 
-## As built (c88ac52)
+## 实际实现（c88ac52）
 
-- `Streaming { codec }` is `H264 | H265` only; `hdr` is true when the accepted attempt was H.265 HDR. Each attempt that comes up (retry, step-down, reconnect) sends `Streaming` again.
-- `Reconnecting` is emitted when a connected stream receives nothing for 3 s (link lost) and before each quality step-down restart. The engine waits 6 s before each try, at most 4 tries within 30 s of the drop; the budget resets after a stream stays up 15 s. A passcode request on a reconnect ends the session with a plain error; sessions that needed a passcode get no automatic step-down (afbfcb2..3a86301).
-- `PasscodeNeeded`: the ctrl connection stays serviced (heartbeats) and the 10 s session-id
-  timeout is paused while the person types; `stop()` cancels; 3 minutes after a request with no
-  passcode the session ends with a plain error. The 3 minutes are per request: each wrong
-  passcode asks again and restarts them. The passcode is never logged or kept.
-- Additions for the CLI, not used by rp-ffi: `Session::start_with(cfg, events, video, Tuning)`, `Tuning`, `Report`, `ReportHook`, `Counters`. `Session::start` is as above.
-- Errors: ctrl closing mid-stream is `ConnectionLost`; a console DISCONNECT is `Other(reason)`. Busy is retried up to 7 times, 2 s apart, on every attempt (the first too) before `Ended { Busy }`: the console answers busy for 10-14 s after any client leaves. No discovery answer at the start: wake-ups go out for 25 s (`Waking`) before `Ended { Unreachable }`, but only to an address on one of this device's own subnets (not across a VPN; not on Windows yet, where the subnets are not read and no blind wake-up is sent), and not with `Tuning.no_wake`, since a console settling into rest mode is silent for a while.
-- `rest()` queues GOTO_BED, then stops.
-- `change_picture(Picture { height, high_quality, hdr })` (not yet tried live): the running stream ends with a clean DISCONNECT, then `Reconnecting`, the wait for the console's refusal window (10-14 s), and `Streaming` at what the console gave. Audio, mic, controller and the event queue carry on. The restart gets its own reconnect budget and retries busy. A passcode request is put to the person (they just chose the change), unlike on a reconnect. It starts again from what was asked: a step-down or H.264 fallback does not carry over, and a refused new picture falls back (above 1080p to 1080p, then H.264) as at the start. A later request replaces one still waiting; one made during login restarts before streaming, so `Reconnecting` can come before the first `Streaming`, and a passcode console asks again. Heights: 540, 720, 1080, 1440, 2160. Refused for a PSN session and after the session has ended. A codec or HDR change on a pipeline that has already decoded frames has not been tried live. rp-ffi and the app do not use it yet.
-- Video: rp-ffi passes `rp_media::apple::VtMetalSink::with_layer(layer)`, or `VtMetalSink::headless()` when the app gives no layer.
-- Hidden window (agreed 6d/c7/a0, after c88ac52): `Session::set_video_visible(false)` keeps receive and decode running and stops presenting. rp-media adds `VideoSink::set_presenting(&mut self, on: bool) {}` (default method) and `SinkStats::skipped_hidden`, counted apart from `frames_dropped`. No IDR on unhide: the reference chain stays current, so the next frame presents. An IDR is requested only if `request_idr()` says so (e.g. a decode error while hidden). The app drives it from NSWindow occlusion, miniaturize and scenePhase.
-- Not yet tried live: mic, rumble and trigger events, controller feedback packets.
+- `Streaming { codec }` 只会是 `H264 | H265`；当被接受的那次尝试是 H.265 HDR 时，`hdr` 为 true。每次成功建立的尝试（重试、降档、重连）都会再次发送 `Streaming`。
+- 当已连接的串流 3 s 内什么都没收到（链路丢失）时，以及每次降档重启之前，都会发出 `Reconnecting`。引擎每次尝试前等待 6 s，在断开后 30 s 内最多尝试 4 次；串流保持 15 s 后，这个配额重置。重连时如遇口令请求，会话以普通错误结束；需要口令的会话不会自动降档（afbfcb2..3a86301）。
+- `PasscodeNeeded`：在用户输入期间，ctrl 连接仍持续维护（心跳），10 s 的会话 id
+  超时暂停；`stop()` 可取消；请求发出 3 分钟后仍无口令，
+  会话以普通错误结束。这 3 分钟按每次请求计：每次输错口令都会再次询问并重新计时。口令从不记录也不保存。
+- 为 CLI 增加、rp-ffi 不使用的：`Session::start_with(cfg, events, video, Tuning)`、`Tuning`、`Report`、`ReportHook`、`Counters`。`Session::start` 与上文一致。
+- 错误：串流中途 ctrl 关闭为 `ConnectionLost`；主机发来 DISCONNECT 为 `Other(reason)`。Busy 在每次尝试（包括第一次）中最多重试 7 次，间隔 2 s，之后才 `Ended { Busy }`：任何客户端离开后，主机在 10-14 s 内都会回答 busy。开始时没有发现应答：唤醒包持续发送 25 s（`Waking`），然后 `Ended { Unreachable }`；但只发往本设备自身某个子网上的地址（不跨 VPN；Windows 上暂不支持，那里不读取子网，也不发送盲唤醒），并且设置了 `Tuning.no_wake` 时不发送，因为正在进入待机模式的主机会有一段时间保持静默。
+- `rest()` 将 GOTO_BED 排入队列，然后停止。
+- `change_picture(Picture { height, high_quality, hdr })`（尚未在实机上试过）：正在运行的串流以一次干净的 DISCONNECT 结束，然后是 `Reconnecting`、等待主机的拒绝窗口（10-14 s），再以主机给出的参数发出 `Streaming`。音频、麦克风、手柄和事件队列继续运行。这次重启有自己的重连配额，并会重试 busy。口令请求会交给用户（因为是用户刚选择了这次更改），这一点与重连时不同。它从所请求的设置重新开始：降档或 H.264 回退不会延续，被拒绝的新画面设置会像开始时一样回退（1080p 以上回退到 1080p，再回退到 H.264）。后来的请求会替换一个仍在等待的请求；在登录期间发出的请求会在串流开始前重启，所以 `Reconnecting` 可能出现在第一个 `Streaming` 之前，需要口令的主机会再次询问。高度：540、720、1080、1440、2160。PSN 会话以及会话结束之后会被拒绝。在已经解码过帧的流水线上更改编解码器或 HDR 尚未在实机上试过。rp-ffi 和 App 尚未使用它。
+- 视频：rp-ffi 传入 `rp_media::apple::VtMetalSink::with_layer(layer)`，当 App 没有提供图层时传入 `VtMetalSink::headless()`。
+- 隐藏窗口（6d/c7/a0 商定，在 c88ac52 之后）：`Session::set_video_visible(false)` 保持接收和解码运行，停止送显。rp-media 增加 `VideoSink::set_presenting(&mut self, on: bool) {}`（默认方法）和 `SinkStats::skipped_hidden`，与 `frames_dropped` 分开计数。取消隐藏时不请求关键帧（IDR）：参考帧链保持最新，所以下一帧就能送显。只有在 `request_idr()` 要求时才请求关键帧（例如隐藏期间发生解码错误）。App 根据 NSWindow 遮挡、最小化和 scenePhase 来驱动它。
+- 尚未在实机上试过：麦克风、震动和扳机事件、手柄反馈包。
