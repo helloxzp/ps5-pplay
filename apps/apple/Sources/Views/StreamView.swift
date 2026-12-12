@@ -397,8 +397,6 @@ struct StreamView: View {
         .background(WindowReader(window: $window))
         .onChange(of: window) { _, window in
             #if os(macOS)
-            // Opens on the screen it was last on, and goes full screen there.
-            window?.remembersPlace(as: "game")
             // A new game comes to the front. Under Quick Launch the library left before the
             // app was brought forward, and nothing else would: the game waited behind for a
             // click on the Dock.
@@ -1403,7 +1401,8 @@ extension View {
 
 /// A round glass button showing only its symbol, as on the stream bar; `small` for the
 /// Picture in Picture window.
-private struct GlassIconButton: View {
+/// A round glass button with an icon: the bar's, and the quick menu's console buttons.
+struct GlassIconButton: View {
     let title: String
     let symbol: String
     let help: String
@@ -1547,34 +1546,54 @@ private struct StartKey: Hashable {
 
 #if os(macOS)
 extension NSWindow {
-    /// Back where the window called `name` was last left, on the same screen, and saved again
-    /// each time it is moved or resized (not while full screen). Under a key of our own:
-    /// SwiftUI saves its scenes' frames under their ids, and writes its default place over
-    /// that at launch. Settings › Remember Window Position turns it off.
-    func remembersPlace(as name: String) {
-        let key = "window.frame.\(name)"
-        let defaults = UserDefaults.standard
-        guard defaults.object(forKey: SettingKey.rememberWindowPlace) as? Bool ?? true else { return }
-        // SwiftUI's own saving would put its place back over ours.
+    /// Saves where the library window is each time it is moved or resized, for
+    /// `WindowPlace.placement` to open it there next launch. Under a key of our own: SwiftUI's
+    /// saving, under the scene's id, would put its own place over ours.
+    ///
+    /// Only a plain window counts. Going in and out of full screen moves and resizes it through
+    /// many frames before and after `styleMask` says so; the place is taken just before going
+    /// in and again once out. Picture in Picture's small window floats above (`MiniWindow`).
+    func remembersPlace() {
         setFrameAutosaveName("")
-        // After SwiftUI has placed the window, or it moves it back; and saving starts only
-        // then, so that move isn't taken for the person's.
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if let saved = defaults.string(forKey: key),
-               let place = WindowPlace.restored(NSRectFromString(saved), on: NSScreen.screens.map(\.visibleFrame)) {
-                self.setFrame(place, display: true)
-            }
-            let save: @Sendable (Notification) -> Void = { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, !self.styleMask.contains(.fullScreen) else { return }
-                    UserDefaults.standard.set(NSStringFromRect(self.frame), forKey: key)
-                }
-            }
-            for name in [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification] {
-                NotificationCenter.default.addObserver(forName: name, object: self, queue: .main, using: save)
+        let state = PlaceState()
+        let center = NotificationCenter.default
+        func on(_ name: Notification.Name, _ act: @escaping @MainActor (NSWindow) -> Void) {
+            center.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { act(self) } }
             }
         }
+        let save: @MainActor (NSWindow) -> Void = { window in
+            guard !state.inFullScreen, window.level == .normal else { return }
+            UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: WindowPlace.key)
+        }
+        on(NSWindow.didMoveNotification, save)
+        on(NSWindow.didEndLiveResizeNotification, save)
+        on(NSWindow.willEnterFullScreenNotification) { save($0); state.inFullScreen = true }
+        on(NSWindow.didExitFullScreenNotification) { state.inFullScreen = false; save($0) }
+    }
+}
+
+/// Whether a window is in full screen or on its way in or out, for `remembersPlace`.
+@MainActor private final class PlaceState {
+    var inFullScreen = false
+}
+
+extension WindowPlace {
+    static let key = "window.frame"
+
+    /// For the library scene's `defaultWindowPlacement`: where it was last left, on the same
+    /// display, fitted to the displays there are now; the system's place when that display is
+    /// gone, or when Settings › Remember Window Position is off.
+    @MainActor
+    static func placement() -> WindowPlacement {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: SettingKey.rememberWindowPlace) as? Bool ?? true,
+              let saved = defaults.string(forKey: key),
+              let place = restored(NSRectFromString(saved), on: NSScreen.screens.map(\.visibleFrame)),
+              let top = NSScreen.screens.map(\.frame.maxY).max() else { return WindowPlacement() }
+        // AppKit counts up from the main display's bottom; SwiftUI down from the top of the
+        // highest display (measured: a taller display beside the main one moves its zero).
+        return WindowPlacement(x: place.minX, y: top - place.maxY, width: place.width, height: place.height)
     }
 }
 #endif
@@ -1602,7 +1621,6 @@ enum WindowPlace {
 
 /// Hands the hosting window to SwiftUI: here for full screen and screen size, in Settings to
 /// close its own window.
-
 struct WindowReader: PlatformViewWrapper {
     @Binding var window: PlatformWindow?
 
@@ -1653,6 +1671,37 @@ private struct HUD: View {
     let soundMuted: Bool
     @Binding var volume: Double
     let toggleSound: () -> Void
+    #if os(macOS)
+    /// Where the volume menu opens.
+    @State private var soundAnchor = PopMenuAnchor()
+
+    /// Mute, then every level, the nearest one checked (a level set in Settings still shows).
+    private var volumeMenu: [PopMenu.Section] {
+        let chosen = GameVolume.nearest(volume)
+        let volume = $volume
+        return [
+            PopMenu.Section(items: [PopMenu.Item(title: String(localized: "Mute"), checked: soundMuted, run: toggleSound)]),
+            PopMenu.Section(title: String(localized: "Volume"), items: GameVolume.steps.map { step in
+                PopMenu.Item(title: GameVolume.title(step), checked: step == chosen, run: { volume.wrappedValue = step })
+            }),
+        ]
+    }
+    #endif
+
+    private var soundHelp: LocalizedStringKey {
+        soundMuted ? "Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume."
+                   : "Click to mute game sound (⌃⌘M). Click and hold for volume."
+    }
+
+    private var soundLabel: some View {
+        Label(soundMuted ? "Unmute game sound" : "Mute game sound", systemImage: soundIcon)
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.semibold))
+            .frame(width: 18, height: 18)
+            .contentTransition(.symbolEffect(.replace))
+            .foregroundStyle(soundMuted ? .secondary : .primary)
+            .glassCircleLabel()
+    }
     /// PS for a pad whose own PS button the system keeps (the Xbox button on iPad).
     let pressPS: () -> Void
     let openMenu: () -> Void
@@ -1753,6 +1802,17 @@ private struct HUD: View {
                     .help(micMuted ? "Your party can’t hear you. Click to talk (⇧⌘M)." : "Your party can hear you. Click to mute (⇧⌘M).")
                     .accessibilityLabel(micMuted ? "Unmute microphone" : "Mute microphone")
                 }
+                #if os(macOS)
+                // A click mutes; a hold opens the volume menu below, as the quick menu's.
+                Button(action: toggleSound) { soundLabel }
+                    .glassCircle()
+                    .popMenuAnchor(soundAnchor)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
+                        // The menu takes the release, so it doesn't also mute.
+                        if let view = soundAnchor.view { PopMenu.shared.toggle(volumeMenu, from: view, edge: .bottom) }
+                    })
+                    .help(soundHelp)
+                #else
                 Menu {
                     Button(soundMuted ? "Unmute Game Sound" : "Mute Game Sound", action: toggleSound)
                     // Nearest step, so a level set in Settings still shows a checkmark.
@@ -1761,20 +1821,14 @@ private struct HUD: View {
                     }
                     .pickerStyle(.inline)
                 } label: {
-                    Label(soundMuted ? "Unmute game sound" : "Mute game sound", systemImage: soundIcon)
-                        .labelStyle(.iconOnly)
-                        .font(.body.weight(.semibold))
-                        .frame(width: 18, height: 18)
-                        .contentTransition(.symbolEffect(.replace))
-                        .foregroundStyle(soundMuted ? .secondary : .primary)
-                        .glassCircleLabel()
+                    soundLabel
                 } primaryAction: {
                     toggleSound()
                 }
                 .menuIndicator(.hidden)
                 .glassCircle(menu: true)
-                .help(soundMuted ? "Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume."
-                                 : "Click to mute game sound (⌃⌘M). Click and hold for volume.")
+                .help(soundHelp)
+                #endif
                 GlassIconButton(title: String(localized: "PS Button"), symbol: "playstation.logo",
                                 help: String(localized: "Press the PS button on the console"), action: pressPS)
                 GlassIconButton(title: String(localized: "Quick Menu"), symbol: "square.grid.2x2.fill",

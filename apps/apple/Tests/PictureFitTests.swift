@@ -190,4 +190,34 @@ struct PictureFitTests {
         let small = CGRect(x: -1280, y: 0, width: 1280, height: 720)
         #expect(WindowPlace.restored(onSide, on: [main, small]) == CGRect(x: -1280, y: 0, width: 1120, height: 720))
     }
+
+    @Test func submenuOpensBesideItsRow() {
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1080)
+        let parent = CGRect(x: 100, y: 100, width: 200, height: 160)
+        let row = CGRect(x: 105, y: 200, width: 190, height: 22)
+        let size = CGSize(width: 150, height: 100)
+        // Right of the parent, a little over it; its first row level with the opener.
+        #expect(PopMenuGeometry.submenuFrame(size: size, row: row, parent: parent, screen: screen)
+                == CGRect(x: 298, y: 127, width: 150, height: 100))
+        // No room on the right: on the left.
+        let atEdge = CGRect(x: 1500, y: 100, width: 200, height: 160)
+        #expect(PopMenuGeometry.submenuFrame(size: size, row: row, parent: atEdge, screen: screen).maxX == 1502)
+        // Its row low on the screen: lifted to stay on it.
+        let low = CGRect(x: 105, y: 10, width: 190, height: 22)
+        #expect(PopMenuGeometry.submenuFrame(size: size, row: low, parent: parent, screen: screen).minY == 0)
+    }
+
+    @Test func pointerHeadingForSubmenuHoldsIt() {
+        let submenu = CGRect(x: 300, y: 100, width: 150, height: 200)
+        // Toward it, crossing other rows on the way: held.
+        #expect(PopMenuGeometry.isAiming(from: CGPoint(x: 200, y: 150), to: CGPoint(x: 210, y: 152), at: submenu))
+        // A slow drift its way, a few points across: not, or the next row never lights.
+        #expect(!PopMenuGeometry.isAiming(from: CGPoint(x: 200, y: 150), to: CGPoint(x: 203, y: 151), at: submenu))
+        // Straight down the list: not.
+        #expect(!PopMenuGeometry.isAiming(from: CGPoint(x: 200, y: 150), to: CGPoint(x: 199, y: 120), at: submenu))
+        // Away from it: not.
+        #expect(!PopMenuGeometry.isAiming(from: CGPoint(x: 200, y: 150), to: CGPoint(x: 190, y: 150), at: submenu))
+        // Not moving: not.
+        #expect(!PopMenuGeometry.isAiming(from: CGPoint(x: 200, y: 150), to: CGPoint(x: 200, y: 150), at: submenu))
+    }
 }

@@ -35,6 +35,10 @@ struct QuickMenu: View {
     let endAndRest: () -> Void
 
     @Environment(\.appearsActive) private var appearsActive
+    /// The Buttons pill's panel of console buttons is open.
+    #if os(iOS)
+    @State private var showsConsoleButtons = false
+    #endif
     #if os(macOS)
     @Environment(Controllers.self) private var controllers
     /// Read again by `Controllers` when the menu closes, so a change here takes effect on Resume.
@@ -88,21 +92,71 @@ struct QuickMenu: View {
         .accessibilityLabel("Quick menu")
     }
 
-    /// PS, Create and Options as on the pad, for a player with only a mouse.
-    /// The Picture menu's submenus and their icons.
-    private static let pictureIcons: [String: String] = [
-        String(localized: "Quality Settings"): "dial.medium",
-        String(localized: "Color"): "paintpalette",
-        String(localized: "Enhancement"): "wand.and.stars",
-        String(localized: "Picture Fit"): "aspectratio",
-        String(localized: "Present Mode"): "display",
-        String(localized: "Performance Monitor"): "gauge.with.dots.needle.67percent",
-    ]
+    #if os(macOS)
+    /// The Picture menu: one submenu per kind, each kind once, as the Game menu's Picture items
+    /// and Settings › Picture, from the settings as it opens.
+    private var pictureMenu: [PopMenu.Section] {
+        typealias Item = PopMenu.Item
+        let quality = quality, setQuality = setQuality, sharpen = sharpen, toggleSharpen = toggleSharpen
+        // The stream follows the HDR setting wherever it changes; no switch where HDR can't show.
+        let hidesHDRSwitch = hdr == nil
+        return [
+            PopMenu.Section(items: [
+                .submenu(String(localized: "Quality Settings"), symbol: "dial.medium") {
+                    [PopMenu.Section(items: StreamQuality.allCases.map { q in
+                        Item(title: q.title, checked: q == quality, run: { setQuality(q) })
+                    })]
+                },
+                .submenu(String(localized: "Color"), symbol: "paintpalette") {
+                    [PopMenu.Section(items: [
+                        .submenu("SDR") {
+                            PopMenu.choices(SettingKey.colorRange, ColorRange.auto, title: String(localized: "Range"))
+                                + PopMenu.choices(SettingKey.colorGamut, ColorGamut.standard, title: String(localized: "Gamut"))
+                        },
+                        .submenu("HDR") {
+                            let toggle = PopMenu.Section(items: [PopMenu.toggle(String(localized: "Use HDR"), SettingKey.hdr, true)])
+                            return (hidesHDRSwitch ? [] : [toggle])
+                                + PopMenu.choices(SettingKey.hdrColorRange, ColorRange.auto, title: String(localized: "Range"))
+                        },
+                    ])]
+                },
+                .submenu(String(localized: "Enhancement"), symbol: "wand.and.stars") {
+                    // Sharper Picture only where it does something: the built-in display, SDR.
+                    let sharper = sharpen.map { [Item(title: String(localized: "Sharper Picture"), checked: $0, run: toggleSharpen)] } ?? []
+                    return [PopMenu.Section(items: sharper + [
+                        .submenu(String(localized: "Picture Filters")) {
+                            [PopMenu.Section(items: [
+                                PopMenu.toggle(String(localized: "Smoother Skies and Shadows"), SettingKey.deband, false),
+                                PopMenu.toggle(String(localized: "Crisper Color Edges"), SettingKey.chroma, false),
+                            ])]
+                        },
+                        .submenu(String(localized: "Super Resolution")) {
+                            PopMenu.choices(SettingKey.superResolution, SuperResolution.off)
+                        },
+                        .submenu(String(localized: "Super Sampling")) {
+                            PopMenu.choices(SettingKey.superSampling, SuperSampling.off)
+                        },
+                    ])]
+                },
+                .submenu(String(localized: "Picture Fit"), symbol: "aspectratio") {
+                    PopMenu.choices(SettingKey.pictureFit, PictureFit.fit)
+                },
+                .submenu(String(localized: "Present Mode"), symbol: "display") {
+                    PopMenu.choices(SettingKey.presentMode, PresentMode.direct)
+                },
+                .submenu(String(localized: "Performance Monitor"), symbol: "gauge.with.dots.needle.67percent") {
+                    PopMenu.choices(SettingKey.performanceMonitor, PerformanceMonitor.off)
+                },
+            ]),
+        ]
+    }
+    #endif
 
-    private static let consoleButtons: [(title: String, symbol: String, bit: UInt32, help: String)] = [
-        ("PS", "playstation.logo", Controllers.psBit, String(localized: "Press the PS button on the console")),
-        (String(localized: "Create"), "camera.viewfinder", Controllers.createBit, String(localized: "Press Create to capture")),
-        (String(localized: "Options"), "line.3.horizontal", Controllers.optionsBit, String(localized: "Press Options")),
+    /// PS, Create and Options as on the pad, for a player with only a mouse.
+    private static let consoleButtons: [(title: String, label: String, symbol: String, bit: UInt32, help: String)] = [
+        ("PS", "PS", "playstation.logo", Controllers.psBit, String(localized: "Press the PS button on the console")),
+        (String(localized: "Create"), "CREATE", "camera.viewfinder", Controllers.createBit, String(localized: "Press Create to capture")),
+        (String(localized: "Options"), "OPTIONS", "line.3.horizontal", Controllers.optionsBit, String(localized: "Press Options")),
     ]
 
     private func readout(_ detail: StreamReadout.Detail) -> some View {
@@ -155,7 +209,15 @@ struct QuickMenu: View {
                           ? "Keys and the mouse play the game. Option-Command gives the pointer back."
                           : "Turn on to play with keys and the mouse")
                     #endif
-                    glassMenu(String(localized: "Picture"), symbol: "sparkles.tv", icons: Self.pictureIcons) {
+                    #if os(macOS)
+                    // Over the bar at the bottom of the game: a menu in a popover, opening upward.
+                    PopMenuButton(sections: { pictureMenu }) { pill(String(localized: "Picture"), symbol: "sparkles.tv") }
+                        .fixedSize()
+                        .glassPill()
+                        .accessibilityLabel("Picture, \(quality.title)\(hdr == true ? ", HDR" : "")")
+                        .help("Changing quality or HDR pauses the picture for a few seconds. Your game keeps running.")
+                    #else
+                    glassMenu(String(localized: "Picture"), symbol: "sparkles.tv") {
                         Menu(String(localized: "Quality Settings")) {
                             Picker(String(localized: "Quality"), selection: Binding(get: { quality }, set: { setQuality($0) })) {
                                 ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -185,12 +247,46 @@ struct QuickMenu: View {
                     }
                     .accessibilityLabel("Picture, \(quality.title)\(hdr == true ? ", HDR" : "")")
                     .help("Changing quality or HDR pauses the picture for a few seconds. Your game keeps running.")
+                    #endif
                     // Always there: a player with only a mouse needs them, and a pad's own may be
                     // taken by the system (PS) or mapped to something else.
-                    actionMenu(String(localized: "Buttons"), symbol: "gamecontroller.fill",
-                               Self.consoleButtons.map { b in MenuAction(title: b.title, symbol: b.symbol) { press(b.bit) } })
+                    // A panel above with the buttons laid out, round as the bar's, one click each;
+                    // open for the next press.
+                    #if os(macOS)
+                    PopMenuButton(sections: {
+                        [PopMenu.Section(tiles: true, items: Self.consoleButtons.map { b in
+                            // Under each, as printed on the pad, whatever the language.
+                            PopMenu.Item(title: b.title, symbol: b.symbol, caption: b.label, keepsOpen: true,
+                                         run: { press(b.bit) })
+                        })]
+                    }) { pill(String(localized: "Buttons"), symbol: "gamecontroller.fill") }
+                        .fixedSize()
+                        .glassPill()
+                        .accessibilityLabel("Console buttons")
+                        .help("Press PS, Create or Options on the console")
+                    #else
+                    Button { showsConsoleButtons.toggle() } label: {
+                        pill(String(localized: "Buttons"), symbol: "gamecontroller.fill")
+                    }
+                    .glassPill()
                     .accessibilityLabel("Console buttons")
                     .help("Press PS, Create or Options on the console")
+                    .popover(isPresented: $showsConsoleButtons, arrowEdge: .top) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(Self.consoleButtons, id: \.title) { b in
+                                VStack(spacing: 5) {
+                                    GlassIconButton(title: b.title, symbol: b.symbol, help: b.help) { press(b.bit) }
+                                    // As printed on the pad, whatever the language.
+                                    Text(verbatim: b.label)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityHidden(true)  // the button says it
+                                }
+                            }
+                        }
+                        .padding(10)
+                    }
+                    #endif
                 }
                 actionMenu(String(localized: "Stop"), symbol: "stop.fill", [
                     MenuAction(title: String(localized: "Stop Playing"), symbol: "xmark", run: end),
@@ -245,21 +341,15 @@ struct QuickMenu: View {
         #endif
     }
 
-    private func glassMenu(_ title: String, symbol: String, icons: [String: String] = [:],
-                           @ViewBuilder items: () -> some View) -> some View {
-        #if os(macOS)
-        // Over the bar at the bottom of the game: open upward, not down over the screen's edge.
-        MenuAbove(items: items, icons: icons) { pill(title, symbol: symbol) }
-            .fixedSize()
-            .glassPill()
-        #else
+    #if os(iOS)
+    private func glassMenu(_ title: String, symbol: String, @ViewBuilder items: () -> some View) -> some View {
         Menu(content: items) { pill(title, symbol: symbol) }
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
             .glassPill()
-        #endif
     }
+    #endif
 }
 
 /// One command in an `actionMenu`.
@@ -271,24 +361,14 @@ struct MenuAction {
 }
 
 #if os(macOS)
-/// A button whose menu opens above it. SwiftUI's `Menu` opens downward whenever the screen has
-/// room, with no way to ask otherwise; the same SwiftUI items go into an AppKit menu
-/// (`NSHostingMenu`) popped up from the button's top edge instead.
-private struct MenuAbove<Items: View, Label: View>: View {
-    let items: Items
-    /// Commands built as plain AppKit items instead, for their icons: an `NSHostingMenu` on
-    /// macOS 15 leaves out the icons of SwiftUI buttons and labels.
-    var actions: [MenuAction] = []
-    /// Icons for the menu's own items, by title: set on the AppKit items once they are made.
-    var icons: [String: String] = [:]
-    let label: Label
+/// A button whose menu of commands opens above it. SwiftUI's `Menu` opens downward whenever the
+/// screen has room, with no way to ask otherwise; an AppKit menu is popped up from the button's
+/// top edge instead. Plain AppKit items, for their icons: an `NSHostingMenu` on macOS 15 leaves
+/// out the icons of SwiftUI buttons and labels.
+private struct MenuAbove<Label: View>: View {
+    let actions: [MenuAction]
+    @ViewBuilder let label: Label
     @State private var anchor = Anchor()
-
-    init(@ViewBuilder items: () -> Items, icons: [String: String] = [:], @ViewBuilder label: () -> Label) {
-        self.items = items()
-        self.icons = icons
-        self.label = label()
-    }
 
     var body: some View {
         Button(action: open) { label }
@@ -297,11 +377,8 @@ private struct MenuAbove<Items: View, Label: View>: View {
 
     private func open() {
         guard let view = anchor.view else { return }
-        let menu: NSMenu = actions.isEmpty ? NSHostingMenu(rootView: items) : Self.menu(of: actions)
+        let menu = Self.menu(of: actions)
         menu.update()
-        for item in menu.items {
-            if let symbol = icons[item.title] { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
-        }
         let gap: CGFloat = 6
         let top = view.isFlipped ? -gap - menu.size.height : view.bounds.height + gap + menu.size.height
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: top), in: view)
@@ -342,13 +419,6 @@ private struct MenuAbove<Items: View, Label: View>: View {
     }
 }
 
-extension MenuAbove where Items == EmptyView {
-    init(actions: [MenuAction], @ViewBuilder label: () -> Label) {
-        self.items = EmptyView()
-        self.actions = actions
-        self.label = label()
-    }
-}
 #endif
 
 private extension View {

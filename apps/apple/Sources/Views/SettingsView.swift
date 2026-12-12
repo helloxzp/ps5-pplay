@@ -88,7 +88,7 @@ enum SettingKey {
     static let barPinned = "stream.barPinned"
     /// Mac: the library window steps aside while a game window is open (on by default).
     static let hideLibrary = "stream.hideLibrary"
-    /// Mac: windows open where they were last left, on the same display (on by default).
+    /// Mac: the main window opens where it was last left, on the same display (on by default).
     static let rememberWindowPlace = "window.rememberPlace"
     /// Mac: with a default console, the app opens straight into its game (on by default).
     static let quickLaunch = "stream.quickLaunch"
@@ -781,7 +781,7 @@ private struct PicturePage: View {
                 .padToggle("hideLibrary", $hideLibrary)
                 Toggle(isOn: $rememberWindowPlace) {
                     Text("Remember Window Position")
-                    Text("Windows open where you last left them, on the same display. If that display isn’t connected, they open on the main one.")
+                    Text("The main window opens where you last left it, on the same display. If that display isn’t connected, it opens on the main one.")
                 }
                 .padToggle("rememberWindowPlace", $rememberWindowPlace)
             }

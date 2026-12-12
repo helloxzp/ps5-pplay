@@ -87,6 +87,7 @@ struct CouchjetApp: App {
                 .handlesExternalEvents(preferring: ["couchjet://play"], allowing: ["*"])
         }
         .defaultSize(width: 1120, height: 740)
+        .defaultWindowPlacement { _, _ in WindowPlace.placement() }
         .environment(updater)
         .windowToolbarStyle(.unified)
         .commands {

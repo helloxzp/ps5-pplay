@@ -2346,12 +2346,12 @@
         }
       }
     },
-    "Windows open where you last left them, on the same display. If that display isn’t connected, they open on the main one.": {
+    "The main window opens where you last left it, on the same display. If that display isn’t connected, it opens on the main one.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "窗口会在上次关闭的位置和显示器上打开。如果那台显示器未连接，则在主显示器上打开。"
+            "value": "主窗口会在上次关闭的位置和显示器上打开。如果那台显示器未连接，则在主显示器上打开。"
           }
         }
       }
@@ -3065,6 +3065,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "移动鼠标即移动右摇杆。"
+          }
+        }
+      }
+    },
+    "Mute": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静音"
           }
         }
       }

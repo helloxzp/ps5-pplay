@@ -97,7 +97,7 @@ struct LibraryView: View {
         .background(WindowReader(window: $window))
         .onChange(of: window, initial: true) { _, window in
             library.libraryWindow = window
-            window?.remembersPlace(as: "library")
+            window?.remembersPlace()
             if let window { library.quickLaunch(hiding: window) }
         }
         #endif
