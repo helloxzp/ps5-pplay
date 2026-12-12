@@ -30,6 +30,31 @@ pub fn mark_stream_socket(sock: &UdpSocket) -> io::Result<()> {
     set_service_type(sock)
 }
 
+/// Receive buffer asked for the stream socket, halved on refusal down to [`RECV_BUFFER_MIN`].
+/// After Wi-Fi stalls for a few hundred milliseconds (seen up to 274 ms on a 5 GHz link,
+/// 2026-12-13) the packets held up arrive at once: at 30 Mbps a 250 ms stall is about 1 MB,
+/// more than macOS's default (`net.inet.udp.recvspace`, 768 KB), and what does not fit is
+/// dropped ("dropped due to full socket buffers" in `netstat -s -p udp`), which costs whole
+/// frames. macOS caps a socket at `kern.ipc.maxsockbuf` (8 MB) less overhead, so 8 MB is refused
+/// there and 4 MB taken.
+const RECV_BUFFER: usize = 8 << 20;
+const RECV_BUFFER_MIN: usize = 1 << 20;
+
+/// Gives the stream socket room for a burst of packets held up by the network. Returns the
+/// size the OS settled on (Linux reports double what was asked); an error when even
+/// [`RECV_BUFFER_MIN`] was refused.
+pub fn enlarge_receive_buffer(sock: &UdpSocket) -> io::Result<usize> {
+    let sock = socket2::SockRef::from(sock);
+    let mut size = RECV_BUFFER;
+    loop {
+        match sock.set_recv_buffer_size(size) {
+            Ok(()) => return sock.recv_buffer_size(),
+            Err(e) if size / 2 < RECV_BUFFER_MIN => return Err(e),
+            Err(_) => size /= 2,
+        }
+    }
+}
+
 /// `<sys/socket.h>`: `SO_NET_SERVICE_TYPE 0x1116`, `NET_SERVICE_TYPE_VI 3` (interactive video).
 #[cfg(target_vendor = "apple")]
 fn set_service_type(sock: &UdpSocket) -> io::Result<()> {
@@ -348,6 +373,14 @@ mod ifaddrs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stream_socket_gets_room_for_a_burst() {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let default = socket2::SockRef::from(&sock).recv_buffer_size().unwrap();
+        let got = enlarge_receive_buffer(&sock).unwrap();
+        assert!(got >= RECV_BUFFER_MIN && got > default, "{default} -> {got} bytes");
+    }
 
     #[test]
     fn dscp_is_af41() {

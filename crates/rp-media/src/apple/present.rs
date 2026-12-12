@@ -76,6 +76,28 @@ fn default_present(layer: &CAMetalLayer) -> &'static str {
 #[cfg(target_os = "macos")]
 const DISPLAY_SYNC_ENV: &str = "RP_MEDIA_DISPLAY_SYNC";
 
+/// Decoded frames are paced onto the refreshes of a screen at least this fast (`rpRefresh`,
+/// set by the app); see [`Flight::pace`].
+const PACE_MIN_REFRESH: f64 = 90.0;
+/// Diagnostic: `0` / `1` turns that pacing off or on whatever the screen (rp play sets no
+/// `rpRefresh`, and is then taken for 120 Hz).
+const PACE_ENV: &str = "RP_MEDIA_PACE";
+/// The deepest playback buffer `rpBuffer` may ask for, in milliseconds.
+const PLAYOUT_MAX_MS: i64 = 250;
+/// Diagnostic: an `rpBuffer` value (milliseconds, 0 none, -1 automatic) for rp play, which sets
+/// none on its layer; it wins over the layer's.
+const BUFFER_ENV: &str = "RP_MEDIA_BUFFER";
+
+/// What [`Flight::pace`] says to do with a decoded frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Pace {
+    Now,
+    /// At this time, in seconds on the `CACurrentMediaTime` clock.
+    At(f64),
+    /// Not at all: the playback buffer is full.
+    Drop,
+}
+
 /// Frames of latency the display link aims for between its callback and the screen
 /// (`CAMetalDisplayLink.preferredFrameLatency`). Diagnostic override: `RP_MEDIA_LINK_LATENCY`.
 const LINK_FRAME_LATENCY: f32 = 1.0;
@@ -549,6 +571,10 @@ pub(super) struct Flight {
     /// When a drawable last reached the screen: the bits of an `f64`, seconds on the
     /// `CACurrentMediaTime` clock; 0 before the first.
     shown_host: AtomicU64,
+    /// Where decoded frames go on a fast screen's refreshes (see [`Flight::pace`]).
+    pacer: Mutex<crate::pace::RefreshPacer>,
+    /// The playback buffer's turns (see [`Flight::pace`]).
+    playout: Mutex<crate::pace::Playout>,
 }
 
 // SAFETY: the layer is only used for `nextDrawable`, which CAMetalLayer provides for render
@@ -647,6 +673,8 @@ impl Presenter {
             decoded_at: Default::default(),
             claimed_at: Default::default(),
             shown_host: AtomicU64::new(0),
+            pacer: Mutex::default(),
+            playout: Mutex::default(),
         });
         // SAFETY: a class method that takes a valid device.
         let upscale = unsafe { MTLFXSpatialScalerDescriptor::supportsDevice(&device) };
@@ -1123,6 +1151,43 @@ impl Flight {
         (hz.is_finite() && hz >= 1.0).then_some(hz)
     }
 
+    /// When to present `frame`:
+    /// - With a playback buffer asked for (`rpBuffer`, milliseconds,
+    ///   [`crate::pace::Playout`]), its turn in the buffer, on any screen; [`Pace::Drop`] for a
+    ///   frame the buffer has no room for.
+    /// - On a fast screen, that time moved onto the screen's refreshes
+    ///   ([`crate::pace::RefreshPacer`]). A screen of under [`PACE_MIN_REFRESH`] keeps a 60 fps
+    ///   stream's beat by its own refresh.
+    ///
+    /// Never waits: the caller is the decoder, and holding its thread backed the decoder up until
+    /// a frame was dropped and the stream waited a second for an IDR (seen 2026-12-13).
+    fn pace(&self, frame: &Frame, now_us: u64) -> Pace {
+        let now = CACurrentMediaTime();
+        let ready = now - now_us.saturating_sub(frame.times.decoded_us) as f64 / 1e6;
+        // `rpBuffer`: milliseconds, 0 for none, negative for the automatic depth.
+        let asked = env_parse(BUFFER_ENV).unwrap_or_else(|| layer_int(&self.layer, ns_string!("rpBuffer")));
+        let depth = (asked >= 0).then(|| asked.min(PLAYOUT_MAX_MS) as f64 / 1e3);
+        // When the frame is free to go: decoded, or its turn in the buffer.
+        let mut at = now;
+        let mut free = ready;
+        if depth != Some(0.0) {
+            match lock(&self.playout).turn(ready, depth) {
+                Some(turn) => (at, free) = (turn.max(now), turn),
+                None => return Pace::Drop,
+            }
+        }
+        let refresh = self.refresh_hz();
+        // Kept with no buffer too: it holds each frame 10 ms on average (decode to glass 32
+        // against 23 ms in a window on a 120 Hz screen, rp, 2026-12-13), but without it the
+        // picture went 55 to 65 fps by turns (seen in the app the same day).
+        let fast = refresh.is_some_and(|hz| hz >= PACE_MIN_REFRESH);
+        if env_parse::<u8>(PACE_ENV).map_or(fast, |v| v != 0) {
+            at = lock(&self.pacer).slot(free, at, self.last_shown(), refresh.unwrap_or(120.0));
+        }
+        // Less than half a millisecond ahead is not worth a wait.
+        if at - now > 0.0005 { Pace::At(at) } else { Pace::Now }
+    }
+
     /// Whether the layer's owner asks for generated frames right now.
     pub(super) fn framegen_asked(&self) -> bool {
         framegen_asked(&self.layer)
@@ -1211,10 +1276,23 @@ impl Flight {
     }
 }
 
-/// Decode callback, `direct` mode: present `frame` now if a drawable is free, or leave it held
-/// for the present thread to draw when one is. The callback never waits for a drawable.
+/// Decode callback, `direct` mode: hands `frame` to the pace thread with the time [`Flight::pace`]
+/// gives it, or drops it when the playback buffer has no room. The callback never draws or
+/// waits.
 pub(super) fn on_frame(shared: &Shared, frame: Frame) {
-    on_frame_within(shared, frame, true, Duration::ZERO, 0);
+    let Some(flight) = &shared.flight else {
+        on_frame_within(shared, frame, true, Duration::ZERO, 0);
+        return;
+    };
+    // Drawn on the pace thread, never here: this is the decoder's callback thread, and the
+    // decoder delivers nothing more while it draws.
+    match flight.pace(&frame, shared.us(Instant::now())) {
+        Pace::Now => shared.paced.hold(0.0, frame, &shared.counters),
+        Pace::At(at) => shared.paced.hold(at, frame, &shared.counters),
+        Pace::Drop => {
+            shared.counters.dropped_superseded.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 /// [`on_frame`] for a caller that says how long a generated frame may be held and how many
@@ -1767,8 +1845,16 @@ fn on_display_tick(shared: &Shared, update: &CAMetalDisplayLinkUpdate) {
     let Some(presenter) = &shared.presenter else {
         return;
     };
-    let Some(frame) = lock(&shared.mailbox).take() else {
-        return; // nothing new: the previous picture stays up and the drawable is not taken
+    let frame = {
+        let mut mailbox = lock(&shared.mailbox);
+        let queued = mailbox.frames.len();
+        let step = mailbox.pacer.tick(update.targetPresentationTimestamp(), queued);
+        mailbox.frames.drain(..step.drop);
+        counters.dropped_superseded.fetch_add(step.drop as u64, Relaxed);
+        step.show.then(|| mailbox.frames.pop_front()).flatten()
+    };
+    let Some(frame) = frame else {
+        return; // nothing due: the previous picture stays up and the drawable is not taken
     };
     let drawable = update.drawable();
     counters
@@ -1852,6 +1938,8 @@ mod tests {
             decoded_at: Default::default(),
             claimed_at: Default::default(),
             shown_host: AtomicU64::new(0),
+            pacer: Mutex::default(),
+            playout: Mutex::default(),
         }
     }
 

@@ -280,10 +280,12 @@ impl Stream {
             tap.poll(now_us);
         }
         let media = &mut self.up.media;
-        if let Some(loss) = self.link.congestion(io, |cc| media.congestion(now_us, cc))
-            && self.up.watch.as_mut().is_some_and(|w| w.feed(now_us, loss.lost, loss.received))
-        {
-            return Err(End::StepDown);
+        if let Some(loss) = self.link.congestion(io, |cc| media.congestion(now_us, cc)) {
+            let frames = media.take_frames();
+            let tally = loss_watch::Tally { lost: loss.lost, received: loss.received, frames };
+            if self.up.watch.as_mut().is_some_and(|w| w.feed(now_us, tally)) {
+                return Err(End::StepDown);
+            }
         }
         self.link.heartbeat(now_us, io)?;
         if self.link.is_connected() {

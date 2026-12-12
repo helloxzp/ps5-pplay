@@ -76,7 +76,8 @@ final class EngineSessionRunner: Sendable {
             let config = EngineConfig(
                 host: console.address, registKey: keys.registKey, rpKey: keys.rpKey,
                 height: UInt32(options.resolution), fps: UInt32(options.fps), hdr: options.hdr,
-                microphone: microphone, highQuality: options.highQuality, bitrateKbps: options.bitrateKbps)
+                microphone: microphone, highQuality: options.highQuality, bitrateKbps: options.bitrateKbps,
+                h264: options.h264)
             return try EngineStream.start(config: config, events: relay, videoLayer: options.videoLayer)
         }
     }
@@ -90,7 +91,7 @@ final class EngineSessionRunner: Sendable {
             let config = EngineRemoteConfig(
                 consoleId: internetID, height: UInt32(options.resolution), fps: UInt32(options.fps),
                 hdr: options.hdr, microphone: microphone, highQuality: options.highQuality,
-                bitrateKbps: options.bitrateKbps)
+                bitrateKbps: options.bitrateKbps, h264: options.h264)
             return try EngineStream.startRemote(config: config, events: relay, videoLayer: options.videoLayer)
         }
     }

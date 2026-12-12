@@ -49,11 +49,14 @@ const SECOND_US: u64 = 1_000_000;
 /// Above 1080p: no video this long after the stream connected means restart at 1080p.
 const NO_VIDEO_US: u64 = 3 * SECOND_US;
 /// An incomplete frame is given up after this long without a unit (`FrameAssembler`'s
-/// deadline, counted from its latest unit). Normally the next frame's first unit ends it
-/// sooner; this covers a Wi-Fi pause in the middle of a frame, which a live 1080p60 recording
-/// had 28 times over 33 ms in 30 s, and 2 over 100 ms (2026-12-12). chiaki, which
-/// ConsoleRemote builds on, has no such deadline and waits for the next frame.
-const FRAME_STALL_US: u64 = 100_000;
+/// deadline, counted from its latest unit); the next frame's first unit ends it sooner. Only
+/// a backstop: a Wi-Fi pause in the middle of a frame holds the rest back, it does not lose
+/// it. At 100 ms, every one of 105 frames given up in 60 s on a 5 GHz link was one whose
+/// units were still coming after the pause, and each cost the frames predicting from it
+/// (2026-12-13). Waiting, as chiaki (and ConsoleRemote on it) does, alternating 100 and
+/// 1000 ms at 30 Mbps: skipped frames 44 and 67 against 26 and 3, IDR requests 3 and 5
+/// against 1 and 1.
+const FRAME_STALL_US: u64 = SECOND_US;
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const WAKE_RESEND: Duration = Duration::from_secs(5);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
@@ -1029,6 +1032,10 @@ fn stream(
     };
     if let Err(e) = rp_net::mark_stream_socket(&sock) {
         log!(v, "wifi priority not set: {e}");
+    }
+    match rp_net::enlarge_receive_buffer(&sock) {
+        Ok(bytes) => log!(v, "udp receive buffer {} KB", bytes / 1024),
+        Err(e) => log!(v, "udp receive buffer left at the default: {e}"),
     }
     // A VPN on the route is only worth turning off when the console is reachable without it:
     // through PSN, or on the same subnet as a Wi-Fi or Ethernet link. A tunnel back home is

@@ -1627,6 +1627,10 @@ public struct EngineConfig: Equatable, Hashable {
      * Loss step-downs still happen and scale it down with the size.
      */
     public var bitrateKbps: UInt32?
+    /**
+     * Ask a PS5 for H.264 (AVC) instead of H.265; `hdr` still asks for HEVC HDR.
+     */
+    public var h264: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1640,7 +1644,10 @@ public struct EngineConfig: Equatable, Hashable {
         /**
          * Asked bitrate in kbps, over the preset for the size and `high_quality`. `None`: the preset.
          * Loss step-downs still happen and scale it down with the size.
-         */bitrateKbps: UInt32? = nil) {
+         */bitrateKbps: UInt32? = nil, 
+        /**
+         * Ask a PS5 for H.264 (AVC) instead of H.265; `hdr` still asks for HEVC HDR.
+         */h264: Bool = false) {
         self.host = host
         self.registKey = registKey
         self.rpKey = rpKey
@@ -1650,6 +1657,7 @@ public struct EngineConfig: Equatable, Hashable {
         self.microphone = microphone
         self.highQuality = highQuality
         self.bitrateKbps = bitrateKbps
+        self.h264 = h264
     }
 
     
@@ -1676,7 +1684,8 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
                 hdr: FfiConverterBool.read(from: &buf), 
                 microphone: FfiConverterBool.read(from: &buf), 
                 highQuality: FfiConverterBool.read(from: &buf), 
-                bitrateKbps: FfiConverterOptionUInt32.read(from: &buf)
+                bitrateKbps: FfiConverterOptionUInt32.read(from: &buf), 
+                h264: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1690,6 +1699,7 @@ public struct FfiConverterTypeEngineConfig: FfiConverterRustBuffer {
         FfiConverterBool.write(value.microphone, into: &buf)
         FfiConverterBool.write(value.highQuality, into: &buf)
         FfiConverterOptionUInt32.write(value.bitrateKbps, into: &buf)
+        FfiConverterBool.write(value.h264, into: &buf)
     }
 }
 
@@ -1910,6 +1920,10 @@ public struct EngineRemoteConfig: Equatable, Hashable {
      * As in `EngineConfig`.
      */
     public var bitrateKbps: UInt32?
+    /**
+     * As in `EngineConfig`.
+     */
+    public var h264: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1922,7 +1936,10 @@ public struct EngineRemoteConfig: Equatable, Hashable {
          */height: UInt32, fps: UInt32, hdr: Bool, microphone: Bool, highQuality: Bool, 
         /**
          * As in `EngineConfig`.
-         */bitrateKbps: UInt32? = nil) {
+         */bitrateKbps: UInt32? = nil, 
+        /**
+         * As in `EngineConfig`.
+         */h264: Bool = false) {
         self.consoleId = consoleId
         self.height = height
         self.fps = fps
@@ -1930,6 +1947,7 @@ public struct EngineRemoteConfig: Equatable, Hashable {
         self.microphone = microphone
         self.highQuality = highQuality
         self.bitrateKbps = bitrateKbps
+        self.h264 = h264
     }
 
     
@@ -1954,7 +1972,8 @@ public struct FfiConverterTypeEngineRemoteConfig: FfiConverterRustBuffer {
                 hdr: FfiConverterBool.read(from: &buf), 
                 microphone: FfiConverterBool.read(from: &buf), 
                 highQuality: FfiConverterBool.read(from: &buf), 
-                bitrateKbps: FfiConverterOptionUInt32.read(from: &buf)
+                bitrateKbps: FfiConverterOptionUInt32.read(from: &buf), 
+                h264: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1966,6 +1985,7 @@ public struct FfiConverterTypeEngineRemoteConfig: FfiConverterRustBuffer {
         FfiConverterBool.write(value.microphone, into: &buf)
         FfiConverterBool.write(value.highQuality, into: &buf)
         FfiConverterOptionUInt32.write(value.bitrateKbps, into: &buf)
+        FfiConverterBool.write(value.h264, into: &buf)
     }
 }
 

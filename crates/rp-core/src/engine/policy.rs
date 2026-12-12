@@ -274,11 +274,11 @@ mod tests {
         // A picture change asks the manual value again at the new size.
         p.set_picture(pic(1080, false, false));
         assert_eq!(p.attempt().0, lv(1080, 5_000));
-        // Above the presets: the first step lands on the preset of the same size.
+        // Above the presets: the first step lands on the top rung of the same size.
         let c = SessionConfig { bitrate_kbps: Some(40_000), ..cfg(1080) };
         let mut p = ps5(&c);
         assert_eq!(p.after(Err(Fail::StepDown), UP, t), WAIT);
-        assert_eq!(p.attempt().0, lv(1080, 15_000));
+        assert_eq!(p.attempt().0, lv(1080, 20_000));
     }
 
     #[test]
@@ -331,11 +331,11 @@ mod tests {
     }
 
     #[test]
-    fn three_quick_step_downs_each_restart() {
-        // 3a86301: steps get a fresh budget each, so the third does not end as "connection lost".
+    fn quick_step_downs_each_restart() {
+        // 3a86301: steps get a fresh budget each, so a later one does not end as "connection lost".
         let mut t = Instant::now();
         let mut p = ps5(&SessionConfig { high_quality: true, ..cfg(1080) });
-        for to in [lv(1080, 15_000), lv(720, 10_000), lv(540, 6_000)] {
+        for to in [lv(1080, 20_000), lv(1080, 15_000), lv(720, 10_000), lv(540, 6_000)] {
             assert_eq!(p.after(Err(Fail::StepDown), SHORT, t), WAIT);
             assert_eq!(p.attempt().0, to);
             t += RECONNECT_WAIT + Duration::from_secs(11);
@@ -364,7 +364,7 @@ mod tests {
         let mut p = ps5(&cfg(1080));
         assert_eq!(p.after(Err(Fail::StepDown), UP, t), WAIT);
         assert_eq!(p.after(lost(), UP, t), WAIT);
-        assert_eq!(p.attempt().0, lv(1080, 15_000), "the level stays lowered");
+        assert_eq!(p.attempt().0, lv(1080, 20_000), "the level stays lowered");
     }
 
     #[test]
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(p.after(rejected(), None, t), FALLBACK);
         assert_eq!(p.after(rejected(), None, t), FALLBACK);
         assert_eq!(p.after(Err(Fail::StepDown), UP, t), WAIT);
-        assert_eq!(p.attempt(), (lv(1080, 15_000), ProtoCodec::H264, true));
+        assert_eq!(p.attempt(), (lv(1080, 20_000), ProtoCodec::H264, true));
         p.set_picture(pic(1440, false, false));
         assert_eq!(p.attempt(), (lv(1440, 30_000), ProtoCodec::H265, true));
         // A config bitrate stays the config's.

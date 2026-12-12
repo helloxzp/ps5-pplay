@@ -340,6 +340,42 @@ enum StreamQuality: String, CaseIterable {
     var highQuality: Bool { self == .sharp }
 }
 
+/// The Latency Mode setting: how far behind the stream the picture plays, so that a frame Wi-Fi
+/// holds up for less than that is still shown on its beat (rp-media's playback buffer, layer key
+/// `rpBuffer`). Replayed from a live session (2026-12-13), 50 ms took stutters from 112 to 33.
+enum LatencyMode: Int, CaseIterable {
+    // Raw values are stored: Automatic came last.
+    case auto = 3, lowest = 0, balanced = 1, smooth = 2
+
+    /// The buffer's depth in milliseconds; -1 lets the engine set it from how late frames come.
+    var bufferMs: Int {
+        switch self {
+        case .auto: -1
+        case .lowest: 0
+        case .balanced: 50
+        case .smooth: 100
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .auto: String(localized: "Automatic")
+        case .lowest: String(localized: "Lowest Latency")
+        case .balanced: String(localized: "Balanced")
+        case .smooth: String(localized: "Smoothest")
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .auto: String(localized: "Plays as soon as the connection allows: no delay while it is steady, up to 100 ms while Wi-Fi hiccups.")
+        case .lowest: String(localized: "Shows each frame as soon as it arrives. Wi-Fi hiccups show as stutters.")
+        case .balanced: String(localized: "Plays 50 ms behind, which hides most Wi-Fi hiccups.")
+        case .smooth: String(localized: "Plays 100 ms behind, which hides nearly all Wi-Fi hiccups. Better for slower games.")
+        }
+    }
+}
+
 /// The manual Bitrate setting: Automatic leaves the bitrate to the Picture setting, Manual asks
 /// for a fixed one at the starting size (the engine still steps down on loss).
 enum StreamBitrate {
@@ -356,10 +392,30 @@ enum StreamBitrate {
 }
 
 /// What the app asks the console for. Built from settings and the screen the stream window is on.
+/// The Streaming Codec setting, as ConsoleRemote lists it: AVC is H.264, HEVC H.265, and HEVC
+/// HDR is the HDR setting on. Stored as `SettingKey.h264` and `SettingKey.hdr`.
+enum StreamCodec: CaseIterable {
+    case avc, hevc, hevcHDR
+
+    var title: String {
+        switch self {
+        case .avc: "AVC"
+        case .hevc: "HEVC"
+        case .hevcHDR: "HEVC HDR"
+        }
+    }
+
+    init(h264: Bool, hdr: Bool) {
+        self = hdr ? .hevcHDR : h264 ? .avc : .hevc
+    }
+}
+
 struct StreamOptions: Sendable, Equatable {
     var resolution: Int = 1080
     var fps: Int = 60
     var hdr = false
+    /// Ask a PS5 for H.264 rather than H.265 (`StreamCodec.avc`); `hdr` wins over it.
+    var h264 = false
     var microphone = false
     /// More bitrate at 1080p; the engine applies it once the console settles the size.
     var highQuality = false

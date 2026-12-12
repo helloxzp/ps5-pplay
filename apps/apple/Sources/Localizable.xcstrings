@@ -557,26 +557,6 @@
         }
       }
     },
-    "As Direct, but each frame waits for the screen's refresh. No tearing, about 1 ms more.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同直接呈现，但每帧等屏幕刷新再上屏。不撕裂，多约 1 ms。"
-          }
-        }
-      }
-    },
-    "As Direct, but each frame waits for the screen’s refresh. No tearing, about 1 ms more.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同直接呈现，但每帧等屏幕刷新再上屏。不撕裂，多约 1 ms。"
-          }
-        }
-      }
-    },
     "Asking PlayStation Network…": {
       "localizations": {
         "zh-Hans": {
@@ -1670,16 +1650,6 @@
     "DualShock 4": {
       "shouldTranslate": false
     },
-    "Each frame goes up as soon as it is decoded. The best balance: every frame shown, about 22 ms.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每帧解码完立即上屏。最均衡：不丢帧，约 22 ms。"
-          }
-        }
-      }
-    },
     "Each number goes up to 255, as in 192.168.1.30.": {
       "localizations": {
         "zh-Hans": {
@@ -2646,6 +2616,16 @@
         }
       }
     },
+    "Latency Mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "延迟模式"
+          }
+        }
+      }
+    },
     "Latency Mode applies from the next game. Super Resolution and Super Sampling use MetalFX and cost GPU time; HDR pictures are not enlarged.": {
       "localizations": {
         "zh-Hans": {
@@ -2832,6 +2812,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "低"
+          }
+        }
+      }
+    },
+    "Lowest Latency": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低延迟"
           }
         }
       }
@@ -3884,16 +3874,6 @@
         }
       }
     },
-    "Present Mode": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上屏模式"
-          }
-        }
-      }
-    },
     "Press Create to capture": {
       "localizations": {
         "zh-Hans": {
@@ -3980,6 +3960,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "画质"
+          }
+        }
+      }
+    },
+    "Streaming Codec": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "流媒体解码器"
+          }
+        }
+      }
+    },
+    "HEVC looks clearer than AVC at the same bitrate. HEVC HDR needs an HDR screen, and a PS4 always sends AVC. Changes apply the next time you play.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同样码率下，HEVC 比 AVC 更清晰。HEVC HDR 需要支持 HDR 的屏幕；PS4 始终使用 AVC。下次开始游戏时生效。"
+          }
+        }
+      }
+    },
+    "Bitrate Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "码率设置"
           }
         }
       }
@@ -4840,6 +4850,56 @@
         }
       }
     },
+    "Plays 50 ms behind, which hides most Wi-Fi hiccups.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面晚 50 毫秒播放，可以掩盖大部分 Wi-Fi 卡顿。"
+          }
+        }
+      }
+    },
+    "Plays 100 ms behind, which hides nearly all Wi-Fi hiccups. Better for slower games.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面晚 100 毫秒播放，几乎可以掩盖所有 Wi-Fi 卡顿。更适合节奏较慢的游戏。"
+          }
+        }
+      }
+    },
+    "Shows each frame as soon as it arrives. Wi-Fi hiccups show as stutters.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每帧一到就显示。Wi-Fi 一有波动，画面就会卡顿。"
+          }
+        }
+      }
+    },
+    "Plays as soon as the connection allows: no delay while it is steady, up to 100 ms while Wi-Fi hiccups.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按网络状况自动调整：网络稳定时不额外延迟，Wi-Fi 波动时最多缓冲 100 毫秒。"
+          }
+        }
+      }
+    },
+    "Smoothest": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最流畅"
+          }
+        }
+      }
+    },
     "Smooths the stepped bands a compressed picture leaves in skies and shadows.": {
       "localizations": {
         "zh-Hans": {
@@ -5080,12 +5140,12 @@
         }
       }
     },
-    "Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged. Present Mode applies from the next game.": {
+    "Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "超分辨率和超采样使用 MetalFX 让放大后的画面更清晰，会占用显卡时间；HDR 画面不会被放大。上屏模式在下次开始游戏时生效。"
+            "value": "超分辨率和超采样使用 MetalFX 让放大后的画面更清晰，会占用显卡时间；HDR 画面不会被放大。"
           }
         }
       }

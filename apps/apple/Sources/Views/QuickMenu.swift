@@ -24,6 +24,10 @@ struct QuickMenu: View {
     /// Why the console didn't turn off, shown in place of the connection line.
     let notice: String?
     let setQuality: @MainActor (StreamQuality) -> Void
+    /// The bitrate asked for in Mbps; nil for Automatic.
+    let bitrateMbps: Int?
+    /// Restarts the stream at a bitrate in Mbps; nil for Automatic.
+    let setBitrate: @MainActor (Int?) -> Void
     /// A short press of a console button (rp-proto BUTTON_* bit) for a player without a pad.
     let press: (UInt32) -> Void
     let toggleMic: () -> Void
@@ -96,6 +100,7 @@ struct QuickMenu: View {
     private var pictureMenu: [PopMenu.Section] {
         typealias Item = PopMenu.Item
         let quality = quality, setQuality = setQuality, sharpens = sharpens
+        let bitrate = bitrateMbps, setBitrate = setBitrate
         // The stream follows the HDR setting wherever it changes; no switch where HDR can't show.
         let hidesHDRSwitch = hdr == nil
         return [
@@ -103,6 +108,11 @@ struct QuickMenu: View {
                 .submenu(String(localized: "Quality Settings"), symbol: "dial.medium") {
                     [PopMenu.Section(items: StreamQuality.allCases.map { q in
                         Item(title: q.title, checked: q == quality, run: { setQuality(q) })
+                    })]
+                },
+                .submenu(String(localized: "Bitrate Settings"), symbol: "speedometer") {
+                    [PopMenu.Section(items: Self.bitrateChoices.map { mbps in
+                        Item(title: Self.bitrateTitle(mbps), checked: mbps == bitrate, run: { setBitrate(mbps) })
                     })]
                 },
                 .submenu(String(localized: "Color"), symbol: "paintpalette") {
@@ -148,6 +158,14 @@ struct QuickMenu: View {
         ]
     }
     #endif
+
+    /// Automatic (nil), then every fixed bitrate Settings offers.
+    private static let bitrateChoices: [Int?] =
+        [nil] + stride(from: StreamBitrate.minMbps, through: StreamBitrate.maxMbps, by: StreamBitrate.stepMbps).map { $0 }
+
+    private static func bitrateTitle(_ mbps: Int?) -> String {
+        mbps.map { "\($0) Mbps" } ?? String(localized: "Automatic")
+    }
 
     /// PS, Create and Options as on the pad, for a player with only a mouse.
     private static let consoleButtons: [(title: String, label: String, symbol: String, bit: UInt32, help: String)] = [
@@ -218,6 +236,13 @@ struct QuickMenu: View {
                         Menu(String(localized: "Quality Settings")) {
                             Picker(String(localized: "Quality"), selection: Binding(get: { quality }, set: { setQuality($0) })) {
                                 ForEach(StreamQuality.allCases, id: \.self) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                        }
+                        Menu(String(localized: "Bitrate Settings")) {
+                            Picker(String(localized: "Bitrate"), selection: Binding(get: { bitrateMbps }, set: { setBitrate($0) })) {
+                                ForEach(Self.bitrateChoices, id: \.self) { Text(Self.bitrateTitle($0)).tag($0) }
                             }
                             .pickerStyle(.inline)
                             .labelsHidden()

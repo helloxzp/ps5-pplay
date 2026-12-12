@@ -10,6 +10,7 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(SettingKey.quality) private var quality = StreamQuality.auto
     @AppStorage(SettingKey.hdr) private var hdr = true
+    @AppStorage(SettingKey.h264) private var h264 = false
     @AppStorage(SettingKey.frameRate) private var frameRate = 60
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
@@ -304,6 +305,8 @@ struct StreamView: View {
                           turningOff: session.isTurningOff,
                           notice: session.turnOffError,
                           setQuality: { quickMenuOpen = false; switchPicture(to: $0) },
+                          bitrateMbps: askedBitrateMbps,
+                          setBitrate: { quickMenuOpen = false; switchBitrate(to: $0) },
                           press: { controllers.tap($0) },
                           toggleMic: toggleMic, toggleSound: { soundMuted.toggle() },
                           resume: toggleQuickMenu, end: { dismiss() }, endAndRest: endAndRest)
@@ -901,6 +904,31 @@ struct StreamView: View {
         restart(switchingTo: on ? "HDR" : String(localized: "standard color")) { hdr = old }
     }
 
+    /// The bitrate asked for, in Mbps; nil for Automatic. A console's own (Edit) over Settings'.
+    private var askedBitrateMbps: Int? {
+        ConsoleProfile.load(consoleID).bitrateKbps(manual: bitrateManual, mbps: bitrateMbps).map { Int($0) / 1000 }
+    }
+
+    /// The quick menu's Bitrate: `nil` for Automatic. Kept where Picture keeps its change, and
+    /// the stream restarts into it; a refused restart puts it back.
+    private func switchBitrate(to mbps: Int?) {
+        guard mbps != askedBitrateMbps, canRestart else { return }
+        let own = ConsoleProfile.load(consoleID), manual = bitrateManual, fixed = bitrateMbps
+        if own.bitrateMbps != nil {
+            var changed = own
+            changed.bitrateMbps = mbps ?? 0
+            changed.save(consoleID)
+        } else {
+            bitrateManual = mbps != nil
+            if let mbps { bitrateMbps = mbps }
+        }
+        restart(switchingTo: mbps.map { "\($0) Mbps" } ?? String(localized: "Automatic")) {
+            own.save(consoleID)
+            bitrateManual = manual
+            bitrateMbps = fixed
+        }
+    }
+
     /// A console with its own Picture (Edit) keeps the change there; else it is Settings'.
     private func setQuality(_ new: StreamQuality) {
         var own = ConsoleProfile.load(consoleID)
@@ -958,7 +986,7 @@ struct StreamView: View {
         let quality = own.quality ?? quality
         return StreamOptions(
             resolution: quality.resolution(max: maxRows) ?? fit, fps: own.fps ?? frameRate,
-            hdr: (own.hdr ?? hdr) && console.model == .ps5 && screenShowsHDR, microphone: microphone,
+            hdr: (own.hdr ?? hdr) && console.model == .ps5 && screenShowsHDR, h264: h264, microphone: microphone,
             highQuality: quality.highQuality,
             bitrateKbps: own.bitrateKbps(manual: bitrateManual, mbps: bitrateMbps),
             videoLayer: video.address,

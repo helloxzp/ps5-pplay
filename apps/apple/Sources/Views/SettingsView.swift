@@ -8,6 +8,8 @@ import SwiftUI
 enum SettingKey {
     static let quality = "stream.quality"
     static let hdr = "stream.hdr"
+    /// Ask a PS5 for H.264 instead of H.265 (Streaming Codec: AVC).
+    static let h264 = "stream.h264"
     /// Sharpen the enlarged picture on the built-in display. Never applied to HDR.
     static let sharpen = "picture.sharpen"
     /// The old "Cleaner picture when enlarged" switch, read once to move it to `superResolution`
@@ -20,6 +22,8 @@ enum SettingKey {
     /// Filter the picture's colour more finely, for crisper coloured text and icons.
     static let chroma = "picture.chroma"
     static let frameRate = "picture.frameRate"
+    /// How far behind the stream the picture plays (`LatencyMode`).
+    static let latencyMode = "stream.latencyMode"
     /// Ask for a fixed bitrate instead of the one the Picture setting picks.
     static let bitrateManual = "picture.bitrate.manual"
     /// The fixed bitrate in Mbps (`StreamBitrate`), used while `bitrateManual` is on.
@@ -633,6 +637,9 @@ private struct PicturePage: View {
     @AppStorage(SettingKey.quality) private var quality = StreamQuality.auto
     @AppStorage(SettingKey.generatedFrames) private var generatedFrames = false
     @AppStorage(SettingKey.frameRate) private var frameRate = 60
+    @AppStorage(SettingKey.h264) private var h264 = false
+    @AppStorage(SettingKey.hdr) private var hdr = true
+    @AppStorage(SettingKey.latencyMode) private var latencyMode = LatencyMode.lowest
     @AppStorage(SettingKey.bitrateManual) private var bitrateManual = false
     @AppStorage(SettingKey.bitrateMbps) private var bitrateMbps = StreamBitrate.defaultMbps
     @AppStorage(SettingKey.pictureInPicture) private var pictureInPicture = false
@@ -658,6 +665,14 @@ private struct PicturePage: View {
         guard bitrateManual else { return String(localized: "Uses the bitrate of the Picture setting.") }
         let overrides = quality == .sharp ? String(localized: " It replaces the extra bitrate of Sharp.") : ""
         return String(localized: "Asks for \(clampedMbps) Mbps whatever the Picture setting says, which still sets the size.\(overrides) A console sends less than it is asked, and a weak connection steps it down. Changes apply the next time you play.")
+    }
+
+    /// Streaming Codec over its two settings: HEVC HDR is HDR on, AVC is H.264 with HDR off.
+    private var codec: Binding<StreamCodec> {
+        Binding(get: { StreamCodec(h264: h264, hdr: hdr) }, set: { new in
+            h264 = new == .avc
+            hdr = new == .hevcHDR
+        })
     }
 
     private var clampedMbps: Int { min(max(bitrateMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps) }
@@ -691,6 +706,13 @@ private struct PicturePage: View {
                     Text("60 looks smoother. Changes apply the next time you play.")
                 }
                 .padChoice("frameRate", $frameRate, in: [60, 30])
+                Picker(selection: codec) {
+                    ForEach(StreamCodec.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Streaming Codec")
+                    Text("HEVC looks clearer than AVC at the same bitrate. HEVC HDR needs an HDR screen, and a PS4 always sends AVC. Changes apply the next time you play.")
+                }
+                .padChoice("codec", codec, in: StreamCodec.allCases)
                 Picker(selection: $bitrateManual) {
                     Text("Automatic").tag(false)
                     Text("Manual").tag(true)
@@ -714,6 +736,13 @@ private struct PicturePage: View {
                         bitrateMbps = min(max(clampedMbps + $0 * StreamBitrate.stepMbps, StreamBitrate.minMbps), StreamBitrate.maxMbps)
                     }) {}
                 }
+                Picker(selection: $latencyMode) {
+                    ForEach(LatencyMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Latency Mode")
+                    Text(latencyMode.note)
+                }
+                .padChoice("latencyMode", $latencyMode, in: LatencyMode.allCases)
                 PictureOptionPickers(group: .monitor)
             }
             Section {
@@ -745,7 +774,7 @@ private struct PicturePage: View {
             } header: {
                 Text("Enhancement")
             } footer: {
-                Text("Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged. Present Mode applies from the next game.")
+                Text("Super Resolution and Super Sampling use MetalFX for a sharper enlarged picture, at the cost of GPU time; HDR pictures are not enlarged.")
             }
             Section {
                 Toggle(isOn: $pictureInPicture) {

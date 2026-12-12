@@ -39,6 +39,9 @@ pub struct EngineConfig {
     /// Loss step-downs still happen and scale it down with the size.
     #[uniffi(default = None)]
     pub bitrate_kbps: Option<u32>,
+    /// Ask a PS5 for H.264 (AVC) instead of H.265; `hdr` still asks for HEVC HDR.
+    #[uniffi(default = false)]
+    pub h264: bool,
 }
 
 /// What the app asks for when the console is reached over the internet, through PSN. No
@@ -56,6 +59,9 @@ pub struct EngineRemoteConfig {
     /// As in `EngineConfig`.
     #[uniffi(default = None)]
     pub bitrate_kbps: Option<u32>,
+    /// As in `EngineConfig`.
+    #[uniffi(default = false)]
+    pub h264: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
@@ -375,6 +381,7 @@ impl EngineStream {
             microphone: config.microphone,
             high_quality: config.high_quality,
             bitrate_kbps: config.bitrate_kbps,
+            h264: config.h264,
         };
         // The address comes from the hole punch; this one only checks the rest.
         picture.config(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), [0; 16], [0; 16])?;
@@ -529,12 +536,24 @@ fn mic_encoder(on: bool) -> Result<Option<rp_mic::MicEncoder>, FfiError> {
     rp_mic::MicEncoder::new(false).map(Some).map_err(|e| FfiError::InvalidConfig { message: format!("microphone encoder: {e}") })
 }
 
+/// Diagnostic: set to anything, the engine logs to stderr as `rp play` does (loss, concealment,
+/// IDR requests, step-downs, the 1 Hz net line). Launch the app with
+/// `open --env RP_VERBOSE=1 --stderr <file> <app>` to keep it.
+const VERBOSE_ENV: &str = "RP_VERBOSE";
+
 /// The 1 Hz report goes to the app as log lines.
 fn tuning(events: Arc<dyn EngineEvents>) -> core::Tuning {
+    let verbose = std::env::var_os(VERBOSE_ENV).is_some();
     core::Tuning {
         report: Some(Box::new(move |r: &core::Report| {
-            events.on_event(EngineEvent::Diagnostics { lines: diagnostics(r) });
+            let lines = diagnostics(r);
+            if verbose {
+                // The same lines in the stderr log, timed against the person's actions.
+                lines.iter().for_each(|l| eprintln!("{l}"));
+            }
+            events.on_event(EngineEvent::Diagnostics { lines });
         })),
+        verbose,
         ..core::Tuning::default()
     }
 }
@@ -845,7 +864,7 @@ fn core_config(c: &EngineConfig) -> Result<core::SessionConfig, FfiError> {
         .host
         .parse()
         .map_err(|_| FfiError::InvalidConfig { message: format!("not an IP address: {}", c.host) })?;
-    let picture = Picture { height: c.height, fps: c.fps, hdr: c.hdr, microphone: c.microphone, high_quality: c.high_quality, bitrate_kbps: c.bitrate_kbps };
+    let picture = Picture { height: c.height, fps: c.fps, hdr: c.hdr, microphone: c.microphone, high_quality: c.high_quality, bitrate_kbps: c.bitrate_kbps, h264: c.h264 };
     picture.config(host, key("regist_key", &c.regist_key)?, key("rp_key", &c.rp_key)?)
 }
 
@@ -858,6 +877,7 @@ struct Picture {
     microphone: bool,
     high_quality: bool,
     bitrate_kbps: Option<u32>,
+    h264: bool,
 }
 
 impl Picture {
@@ -872,9 +892,9 @@ impl Picture {
             height: self.height,
             fps: self.fps,
             hdr: self.hdr,
-            // H.265 looks better than H.264 at the same bitrate; the engine uses H.264 on a PS4
-            // and falls back to it if a PS5 refuses.
-            codec_pref: core::Codec::H265,
+            // H.265 looks better than H.264 at the same bitrate, unless the person asks for
+            // H.264; the engine uses H.264 on a PS4 and falls back to it if a PS5 refuses.
+            codec_pref: if self.h264 { core::Codec::H264 } else { core::Codec::H265 },
             bitrate_kbps: self.bitrate_kbps,
             high_quality: self.high_quality,
             microphone: self.microphone,
@@ -972,6 +992,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn avc_asks_for_h264_and_hevc_is_the_default() {
+        assert_eq!(core_config(&config()).unwrap().codec_pref, core::Codec::H265);
+        let avc = EngineConfig { h264: true, ..config() };
+        assert_eq!(core_config(&avc).unwrap().codec_pref, core::Codec::H264);
+    }
+
     fn config() -> EngineConfig {
         EngineConfig {
             host: "192.0.2.1".into(),
@@ -983,6 +1010,7 @@ mod tests {
             microphone: true,
             high_quality: false,
             bitrate_kbps: None,
+            h264: false,
         }
     }
 
@@ -1137,7 +1165,7 @@ mod tests {
 
     #[test]
     fn debug_hides_the_console_id() {
-        let cfg = EngineRemoteConfig { console_id: "00aa11bb".into(), height: 1080, fps: 60, hdr: false, microphone: false, high_quality: false, bitrate_kbps: None };
+        let cfg = EngineRemoteConfig { console_id: "00aa11bb".into(), height: 1080, fps: 60, hdr: false, microphone: false, high_quality: false, bitrate_kbps: None, h264: false };
         let text = format!("{cfg:?}");
         assert!(text.contains("<redacted>") && !text.contains("00aa11bb"), "{text}");
     }

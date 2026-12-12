@@ -160,6 +160,8 @@ pub struct VtMetalSink {
     /// held frames (the kept one on `Visible` among them) and runs the recovery probe in
     /// `direct` mode.
     present_thread: Option<JoinHandle<()>>,
+    /// The pace thread (`rp-media-pace`, [`run_paced`]), in `direct` mode.
+    pace_thread: Option<JoinHandle<()>>,
     /// Picture in Picture's copy of the stream ([`pip`]).
     mirror: pip::Mirror,
 }
@@ -214,6 +216,12 @@ impl VtMetalSink {
         let thread =
             spawned.map_err(|_| Error::Unsupported("could not start the present thread"))?;
         sink.present_thread = Some(thread);
+        if !sink.shared.display_link {
+            let shared = Arc::downgrade(&sink.shared);
+            let paced = std::thread::Builder::new().name("rp-media-pace".into()).spawn(move || run_paced(&shared));
+            sink.pace_thread =
+                Some(paced.map_err(|_| Error::Unsupported("could not start the pace thread"))?);
+        }
         Ok(sink)
     }
 
@@ -240,7 +248,8 @@ impl VtMetalSink {
             presenter: presenter.map(Mutex::new),
             flight,
             display_link,
-            mailbox: Mutex::new(None),
+            mailbox: Mutex::default(),
+            paced: Paced::default(),
             present_stop: AtomicBool::new(false),
             presenting,
             newest: Arc::new(Newest::new()),
@@ -258,6 +267,7 @@ impl VtMetalSink {
             waiting_idr: true,
             synchronous: false,
             present_thread: None,
+            pace_thread: None,
             mirror: pip::Mirror::default(),
         }
     }
@@ -613,16 +623,102 @@ impl Drop for VtMetalSink {
         if let Some(flight) = &self.shared.flight {
             flight.wake_all();
         }
-        if let Some(thread) = self.present_thread.take() {
+        self.shared.paced.wake.notify_all();
+        for thread in [self.present_thread.take(), self.pace_thread.take()].into_iter().flatten() {
             let _ = thread.join();
         }
         if let Some(framegen) = &self.shared.framegen {
             framegen.stop();
         }
-        lock(&self.shared.mailbox).take();
+        lock(&self.shared.mailbox).frames.clear();
+        lock(&self.shared.paced.due).clear();
         let frames = lock(&self.shared.presenting).take_frames();
         drop(frames);
     }
+}
+
+/// Most decoded frames queued for the display link: the pacer keeps it at one or two, so more
+/// means the link is paused or stuck, and the oldest give way.
+const LINK_QUEUE_MAX: usize = 3;
+
+/// Most frames waiting for their time ([`Paced`]): the deepest playback buffer (250 ms) and two
+/// periods more is 17 at 60 fps, so more means the pace thread is held up, and the oldest give
+/// way.
+const PACED_MAX: usize = 20;
+/// The longest the pace thread sleeps without a frame, to see whether the sink is gone.
+const PACED_POLL: Duration = Duration::from_millis(50);
+/// A frame due sooner than this is waited for with a plain sleep, which a newer frame cannot cut
+/// short; it would be queued behind this one anyway.
+const PACED_SLEEP_UNDER: Duration = Duration::from_millis(2);
+
+/// Decoded frames on their way to the screen, in order, with the time each is due
+/// (`present::Flight::pace`: the playback buffer, a fast screen's refreshes, or 0 for now); the
+/// pace thread ([`run_paced`]) presents them, so the decoder's thread never draws or waits.
+#[derive(Default)]
+struct Paced {
+    due: Mutex<std::collections::VecDeque<(f64, Frame)>>,
+    wake: std::sync::Condvar,
+}
+
+impl Paced {
+    /// Queues `frame` to be presented at `at` (seconds on the `CACurrentMediaTime` clock).
+    fn hold(&self, at: f64, frame: Frame, counters: &Counters) {
+        let mut due = lock(&self.due);
+        due.push_back((at, frame));
+        if due.len() > PACED_MAX {
+            due.pop_front();
+            counters.dropped_superseded.fetch_add(1, Relaxed);
+        }
+        drop(due);
+        self.wake.notify_one();
+    }
+}
+
+/// Body of the pace thread: presents each held frame once its time has come.
+fn run_paced(shared: &std::sync::Weak<Shared>) {
+    // At the default class a wake-up came a few milliseconds late, onto the next refresh of a
+    // 120 Hz screen: a fifth of the frames 8 or 25 ms apart instead of 17 (2026-12-13).
+    interactive_qos();
+    loop {
+        let Some(strong) = shared.upgrade() else {
+            return;
+        };
+        if strong.present_stop.load(Relaxed) {
+            return;
+        }
+        let mut due = lock(&strong.paced.due);
+        let now = objc2_quartz_core::CACurrentMediaTime();
+        let wait = due.front().map_or(PACED_POLL.as_secs_f64(), |(at, _)| at - now);
+        if wait <= 0.0 {
+            if let Some((_, frame)) = due.pop_front() {
+                drop(due);
+                present::on_frame_within(&strong, frame, true, Duration::ZERO, 0);
+            }
+            continue;
+        }
+        if wait < PACED_SLEEP_UNDER.as_secs_f64() {
+            // The last stretch on the timer alone, not the condition variable's.
+            drop(due);
+            drop(strong);
+            std::thread::sleep(Duration::from_secs_f64(wait));
+            continue;
+        }
+        let wait = Duration::from_secs_f64(wait - PACED_SLEEP_UNDER.as_secs_f64() / 2.0).min(PACED_POLL);
+        drop(
+            strong
+                .paced
+                .wake
+                .wait_timeout(due, wait)
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+    }
+}
+
+/// Decoded frames waiting for the display link, oldest first, and their pacing.
+#[derive(Default)]
+struct LinkQueue {
+    frames: std::collections::VecDeque<Frame>,
+    pacer: crate::pace::LinkPacer,
 }
 
 /// State reachable from the decoder's output callback.
@@ -645,9 +741,11 @@ struct Shared {
     /// with frame generation asked for); false when the decode callback and the presented
     /// handler draw.
     display_link: bool,
-    /// The newest decoded frame not yet drawn. The decode callback fills it, the display link
-    /// empties it; neither holds the lock for longer than the swap.
-    mailbox: Mutex<Option<Frame>>,
+    /// Decoded frames not yet drawn, for the display link. The decode callback fills it, the
+    /// display link empties it; neither holds the lock for longer than a push or a pop.
+    mailbox: Mutex<LinkQueue>,
+    /// Frames waiting for their place on a fast screen's refreshes, in `direct` mode.
+    paced: Paced,
     /// Tells the display-link thread to wind up.
     present_stop: AtomicBool,
     /// The present policy, which also says whether the sink is hidden (`set_presenting`), and
@@ -708,9 +806,12 @@ impl Shared {
     /// Hands a decoded frame to whichever present path this sink uses.
     fn show(&self, frame: Frame) {
         if self.display_link {
-            // Newest frame wins: the display link draws what is here at its next callback.
-            let unshown = lock(&self.mailbox).replace(frame);
-            if unshown.is_some() {
+            // Queued for the display link, which paces them out (`pace::LinkPacer`).
+            let mut mailbox = lock(&self.mailbox);
+            mailbox.pacer.arrived(self.us(Instant::now()) as f64 / 1e6);
+            mailbox.frames.push_back(frame);
+            if mailbox.frames.len() > LINK_QUEUE_MAX {
+                mailbox.frames.pop_front(); // the link is paused or stuck
                 self.counters.dropped_superseded.fetch_add(1, Relaxed);
             }
         } else {

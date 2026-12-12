@@ -662,6 +662,247 @@ impl DueFrame {
     }
 }
 
+/// Frames that wait while the queue has had more than one in it at this many shows in a row:
+/// past it the oldest are dropped, back to one. Moonlight's pacer (pacer.cpp) waits half a
+/// second; this is about that for a 60 fps stream. Replayed on 320 s of decode times on a
+/// 120 Hz tick grid (tmp/lat tick.awk, 2026-12-13): frames off the beat 23% shown at each
+/// tick, 1.5% paced, for 8 ms more wait and fewer frames dropped.
+const CROWDED_SHOWS: u32 = 30;
+
+/// Paces decoded frames onto the display link's callbacks. A callback whose target is less
+/// than a stream period after the last frame's (less half a callback, for the target's jitter)
+/// shows nothing new: at 120 Hz a 60 fps stream then goes up every second refresh instead of
+/// whichever refresh it happened to beat, 8 and 25 ms apart. Frames queue in arrival order.
+/// The display link meets its targets to within a fraction of a millisecond, so the spacing of
+/// the targets is the spacing on the glass, in a window too (measured, 2026-12-13).
+#[derive(Debug)]
+pub struct LinkPacer {
+    period: StreamPeriod,
+    /// The time between callbacks, learned from their targets; and the last callback's.
+    tick: f64,
+    last_tick: f64,
+    /// The target of the last callback that showed a frame (0: none yet).
+    last_shown: f64,
+    /// Shows in a row that found more than one frame queued.
+    crowded: u32,
+}
+
+impl Default for LinkPacer {
+    fn default() -> Self {
+        Self { period: StreamPeriod::default(), tick: 1.0 / 120.0, last_tick: 0.0, last_shown: 0.0, crowded: 0 }
+    }
+}
+
+/// The time between a stream's frames, learned from the gaps between them as they come (60 or
+/// 30 fps, or a console's clock a hair off either).
+#[derive(Debug, Clone, Copy)]
+struct StreamPeriod {
+    period: f64,
+    last: f64,
+}
+
+impl Default for StreamPeriod {
+    fn default() -> Self {
+        Self { period: 1.0 / 60.0, last: 0.0 }
+    }
+}
+
+impl StreamPeriod {
+    /// A frame came at `at` (seconds). A pause or a stall says nothing about the rate, and a
+    /// burst only a little: each gap counts within half and twice the period so far.
+    fn arrived(&mut self, at: f64) {
+        let gap = at - self.last;
+        self.last = at;
+        if gap > 0.0 && gap < 0.1 {
+            self.period += 0.02 * (gap.clamp(self.period / 2.0, self.period * 2.0) - self.period);
+        }
+    }
+}
+
+/// How much faster or slower than the stream a [`Playout`] plays while its buffer is off depth:
+/// 3% of a 60 fps period is half a millisecond a frame, too little to see.
+const PLAYOUT_STRETCH: f64 = 0.03;
+/// A pause this long (seconds) starts the buffer over: the stream stopped, not stalled.
+const PLAYOUT_RESET: f64 = 1.0;
+/// How much deeper than asked (seconds) a buffer may stay before it drains: above the few
+/// milliseconds decode times wander, so it does not speed up and slow down by turns.
+const PLAYOUT_SLACK: f64 = 0.004;
+/// The automatic depth's ceiling, in seconds.
+const AUTO_DEPTH_MAX: f64 = 0.1;
+/// How fast the automatic depth forgets a late frame: it halves every this many seconds. Replayed
+/// from two live sessions on a jittery link (2026-12-13), 1 s let more stutters through than a
+/// fixed 50 ms buffer, 4 s waited longer than it; 2 s was about even with it there, and goes
+/// down to nothing on a calm link.
+const AUTO_HALF_LIFE: f64 = 2.0;
+/// Lateness past this (seconds) is a stall no buffer is meant to hide: not counted.
+const AUTO_IGNORE: f64 = 0.25;
+/// Per frame, how much of a frame's lateness moves the on-time clock: slow enough that one late
+/// frame does not count as on time, fast enough to follow the console's clock.
+const AUTO_CLOCK_FOLLOW: f64 = 0.002;
+
+/// The depth a [`Playout`] asks for itself (the "Automatic" latency mode): how late frames have
+/// come lately. Each frame's lateness is measured against a clock ticking one stream period a
+/// frame from the earliest frame; the depth is the latest peak, which halves every
+/// [`AUTO_HALF_LIFE`]. A calm link brings it down to nothing; a late frame raises it at once,
+/// so the next one like it is hidden.
+#[derive(Debug, Default)]
+struct AutoDepth {
+    /// When the frame being measured would come if on time (0: none yet), in seconds.
+    clock: f64,
+    peak: f64,
+}
+
+impl AutoDepth {
+    fn depth(&mut self, ready: f64, period: f64) -> f64 {
+        if self.clock <= 0.0 {
+            self.clock = ready;
+            return self.peak;
+        }
+        self.clock += period;
+        let mut late = ready - self.clock;
+        if !(0.0..=AUTO_IGNORE).contains(&late) {
+            // Early: the clock was behind. Far too late: a stall. Either way, start from here.
+            self.clock = ready;
+            late = 0.0;
+        }
+        self.clock += late * AUTO_CLOCK_FOLLOW;
+        self.peak *= 0.5f64.powf(period / AUTO_HALF_LIFE);
+        self.peak = self.peak.max(late).min(AUTO_DEPTH_MAX);
+        self.peak
+    }
+}
+
+/// A playback buffer: shows decoded frames one stream period apart, `depth` behind the first,
+/// so a frame held up on the network by less than the buffer still makes its turn. Wi-Fi holds
+/// the rest of a frame back by 40 to 290 ms at times (2026-12-13); replayed from a live 114 s
+/// session, stalls went from 112 to 33 at 50 ms, and to 14 at 100 ms.
+///
+/// - A frame later than its turn is shown when it comes, and the buffer, empty now, refills by
+///   playing [`PLAYOUT_STRETCH`] slower; a buffer deeper than asked drains by playing as much
+///   faster.
+/// - A frame that would wait more than two periods past `depth` (a burst after a stall) is
+///   dropped, as Moonlight's pacer drops while its queue runs long.
+#[derive(Debug, Default)]
+pub struct Playout {
+    period: StreamPeriod,
+    /// When the frame before is shown (0: none yet), in seconds.
+    turn: f64,
+    auto: AutoDepth,
+}
+
+impl Playout {
+    /// The time to show a frame decoded at `ready` (seconds), `depth` seconds of buffer asked,
+    /// `None` for the automatic depth ([`AutoDepth`]); `None` to drop the frame.
+    pub fn turn(&mut self, ready: f64, depth: Option<f64>) -> Option<f64> {
+        let depth = depth.unwrap_or_else(|| self.auto.depth(ready, self.period.period));
+        self.period.arrived(ready);
+        let period = self.period.period;
+        if self.turn <= 0.0 || ready - self.turn > PLAYOUT_RESET {
+            self.turn = ready + depth;
+            return Some(self.turn);
+        }
+        let next = self.turn + period;
+        let wait = next - ready;
+        if wait > depth + 2.0 * period {
+            return None;
+        }
+        // Back towards `depth` from either side: left deeper, the picture stayed 50 ms later than
+        // asked (105 ms decode to screen at 50 asked, 2026-12-13).
+        let step = if wait < depth {
+            period * (1.0 + PLAYOUT_STRETCH)
+        } else if wait > depth + PLAYOUT_SLACK {
+            period * (1.0 - PLAYOUT_STRETCH)
+        } else {
+            period
+        };
+        self.turn = (self.turn + step).max(ready);
+        Some(self.turn)
+    }
+}
+
+/// Where in a refresh frames presented straight away go: the middle. Replayed live in a window
+/// on a 120 Hz screen (2026-12-13), half a refresh (4 ms) gave 34 ms decode to glass, 1 ms 37.
+const REFRESH_PHASE: f64 = 0.5;
+
+/// Paces decoded frames that are presented straight away onto a screen that refreshes faster
+/// than the stream. Shown the moment it is decoded, a frame lands on whichever refresh it beat,
+/// and a window's compositor takes it a refresh early or late by turns: 27% of a 60 fps stream
+/// off the beat in a window on a 120 Hz screen. [`RefreshPacer::slot`] holds each frame to a
+/// fixed point in a refresh (the refreshes are counted from the last time a drawable reached
+/// the screen), at least a stream period after the frame before: 6% off the beat, the rest
+/// frames that came late, for 12 ms more to the glass and no frame dropped (measured,
+/// 2026-12-13). Scheduling the same times with `presentDrawable:atTime:` did not help: the
+/// compositor then took frames a refresh apart at random.
+#[derive(Debug, Default)]
+pub struct RefreshPacer {
+    period: StreamPeriod,
+    /// The time the frame before was presented at (0: none yet).
+    last: f64,
+}
+
+impl RefreshPacer {
+    /// When to present a frame decoded at `ready`, now that it is `now` (seconds; the caller
+    /// may have been held up by the frame before): `now` or a moment later. `anchor` is the last
+    /// time a drawable reached the screen (0: none), on the same clock.
+    pub fn slot(&mut self, ready: f64, now: f64, anchor: f64, refresh_hz: f64) -> f64 {
+        // Decode times, not `now`: the gaps between calls are this pacer's own.
+        self.period.arrived(ready);
+        if anchor <= 0.0 || now - anchor > ANCHOR_FRESH || refresh_hz <= 0.0 {
+            self.last = now;
+            return now;
+        }
+        let tick = 1.0 / refresh_hz;
+        let phase = REFRESH_PHASE * tick;
+        // The first point at `phase` into a refresh at or after `t`.
+        let at_or_after = |t: f64| anchor + ((t - anchor - phase) / tick).ceil() * tick + phase;
+        let period = self.period.period;
+        let mut slot = at_or_after(now.max(self.last + period - tick / 2.0));
+        if slot - ready > period + tick / 2.0 {
+            // Frames come faster than they go (the console's clock runs a hair fast, or a burst
+            // after a stall): give a refresh back rather than let the delay grow.
+            slot = at_or_after(now.max(self.last + tick / 2.0));
+        }        self.last = slot;
+        slot
+    }
+}
+
+/// What a display link callback does with the queue: drop the oldest `drop` frames, then show
+/// the next one or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkTick {
+    pub drop: usize,
+    pub show: bool,
+}
+
+impl LinkPacer {
+    /// A decoded frame was queued at `at` (seconds).
+    pub fn arrived(&mut self, at: f64) {
+        self.period.arrived(at);
+    }
+
+    /// A callback for the refresh at `target` (seconds) finds `queued` frames waiting.
+    pub fn tick(&mut self, target: f64, queued: usize) -> LinkTick {
+        let since = target - self.last_tick;
+        self.last_tick = target;
+        if since > 0.001 && since < 0.1 {
+            // Down at once (a faster screen), up slowly (a skipped callback is not a slower one).
+            self.tick = if since < self.tick { since } else { self.tick + 0.01 * (since - self.tick) };
+        }
+        let idle = LinkTick { drop: 0, show: false };
+        if queued == 0 {
+            self.crowded = 0;
+            return idle;
+        }
+        if self.last_shown > 0.0 && target - self.last_shown < self.period.period - self.tick / 2.0 {
+            return idle;
+        }
+        self.crowded = if queued > 1 { self.crowded + 1 } else { 0 };
+        let drop = if self.crowded >= CROWDED_SHOWS { queued - 1 } else { 0 };
+        self.last_shown = target;
+        LinkTick { drop, show: true }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -958,6 +1199,111 @@ mod sim {
         Arrival, DueFrame, DueVerdict, GENERATED_LATE, Gone, MAX_GAP_US, Pacer, REST_FRAMES, Turn, WAKE_EARLY, due_in,
     };
     use crate::dedup::Seen;
+
+    /// Gaps between the turns a [`super::Playout`] gives a 60 fps stream whose frames 100 to 103
+    /// are held up on the network and come together, 60 ms after frame 100 was due; `None` for
+    /// the first frame and a dropped one.
+    fn playout_gaps(depth: Option<f64>) -> Vec<Option<f64>> {
+        playout_gaps_held(depth, &[(100, 0.06)])
+    }
+
+    /// As [`playout_gaps`], frames `h..h + 4` coming together `by` seconds after frame `h` was
+    /// due, for each `(h, by)` of `held`.
+    fn playout_gaps_held(depth: Option<f64>, held: &[(u32, f64)]) -> Vec<Option<f64>> {
+        let mut p = super::Playout::default();
+        let mut last = None;
+        (0..400)
+            .map(|i| {
+                let on_time = 10.0 + f64::from(i) / 60.0;
+                let ready = match held.iter().find(|&&(h, _)| (h..h + 4).contains(&i)) {
+                    Some(&(h, by)) => 10.0 + f64::from(h) / 60.0 + by,
+                    None => on_time,
+                };
+                let turn = p.turn(ready, depth)?;
+                assert!(turn >= ready, "frame {i} shown before it was decoded");
+                let gap = last.map(|l| turn - l);
+                last = Some(turn);
+                gap
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_playback_buffer_hides_frames_held_up_less_than_it() {
+        let longest = |gaps: &[Option<f64>]| gaps.iter().flatten().copied().fold(0.0, f64::max);
+        let unbuffered = playout_gaps(Some(0.0));
+        assert!(longest(&unbuffered) > 0.05, "without a buffer the hold-up shows: {}", longest(&unbuffered));
+        let buffered = playout_gaps(Some(0.1));
+        // At most a period played a few percent slow while the buffer refills.
+        assert!(longest(&buffered) < 1.0 / 60.0 * 1.1, "a 100 ms buffer hides it: {}", longest(&buffered));
+        assert_eq!(buffered.iter().filter(|g| g.is_none()).count(), 1, "only the first frame has no gap");
+    }
+
+    #[test]
+    fn a_playback_buffer_left_too_deep_drains_back_to_its_depth() {
+        let mut p = super::Playout::default();
+        let depth = 0.05;
+        let period = 1.0 / 60.0;
+        // Frame 0 is held up 60 ms, the next four come right behind it: the buffer is left
+        // about two frames deeper than asked.
+        let mut wait = 0.0;
+        for i in 0..400 {
+            let on_time = 10.0 + f64::from(i) / 60.0;
+            let ready = if i < 5 { 10.06 } else { on_time };
+            if let Some(turn) = p.turn(ready, Some(depth)) {
+                wait = turn - ready;
+            }
+        }
+        assert!(wait <= depth + period, "settled {wait} s behind, {depth} asked");
+        assert!(wait >= depth - period, "settled {wait} s behind, {depth} asked");
+    }
+
+    #[test]
+    fn a_playback_buffer_drops_a_burst_it_cannot_hold() {
+        let mut p = super::Playout::default();
+        assert!(p.turn(10.0, Some(0.05)).is_some());
+        // Ten frames at once: those that would wait past depth + two periods are dropped.
+        let shown = (0..10).filter(|_| p.turn(10.001, Some(0.05)).is_some()).count();
+        assert_eq!(shown, 2, "{shown} of a 10-frame burst shown");
+    }
+
+    #[test]
+    fn the_automatic_depth_is_nothing_on_a_calm_link() {
+        let mut p = super::Playout::default();
+        let waits: Vec<f64> = (0..600)
+            .filter_map(|i| {
+                let ready = 10.0 + f64::from(i) / 60.0;
+                Some(p.turn(ready, None)? - ready)
+            })
+            .collect();
+        assert!(waits.iter().all(|&w| w < 0.001), "longest wait {}", waits.iter().copied().fold(0.0, f64::max));
+    }
+
+    #[test]
+    fn the_automatic_depth_hides_a_hold_up_that_came_before() {
+        let longest = |gaps: &[Option<f64>]| gaps.iter().flatten().copied().fold(0.0, f64::max);
+        // The first hold-up (60 ms) shows; a smaller one (40 ms) a second later is hidden, the
+        // depth having come down only to about 42 ms by then.
+        let once = playout_gaps_held(None, &[(100, 0.06)]);
+        assert!(longest(&once) > 0.05, "the first one shows: {}", longest(&once));
+        let twice = playout_gaps_held(None, &[(100, 0.06), (160, 0.04)]);
+        let after: Vec<Option<f64>> = twice[150..].to_vec();
+        assert!(longest(&after) < 1.0 / 60.0 * 1.1, "the second is hidden: {}", longest(&after));
+    }
+
+    #[test]
+    fn the_automatic_depth_forgets_a_hold_up_in_seconds() {
+        let mut p = super::Playout::default();
+        let mut wait = 1.0;
+        // A 60 ms hold-up at frame 100, then 10 s of calm.
+        for i in 0..700 {
+            let ready = 10.0 + f64::from(i) / 60.0 + if (100..104).contains(&i) { 0.06 } else { 0.0 };
+            if let Some(turn) = p.turn(ready, None) {
+                wait = turn - ready;
+            }
+        }
+        assert!(wait < 0.01, "still {wait} s behind 10 s later");
+    }
 
     const FRAME_US: u64 = 16_667;
     const REFRESH: f64 = 1.0 / 120.0;
@@ -1634,6 +1980,95 @@ mod sim {
             assert!(longest(&out) <= VSYNC, "waited {} s with {cost} us", longest(&out));
             if cost >= TEGRA_US {
                 assert!(longest(&before) > VSYNC, "the bad decision: {} s", longest(&before));
+            }
+        }
+    }
+
+    /// A 60 fps stream decoded up to 3 ms early or late, onto 120 Hz display link callbacks:
+    /// shown at the first callback after it is ready, frames land one or three refreshes apart
+    /// by turns; paced, every one is two refreshes after the last, and the queue stays short.
+    #[test]
+    fn display_link_callbacks_show_a_jittery_stream_on_its_beat() {
+        use super::LinkPacer;
+        use std::collections::VecDeque;
+
+        const TICK: f64 = 1.0 / 120.0;
+        let jitter = |k: u32| {
+            let seed = k.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (f64::from(seed >> 16 & 0x7fff) / 32_768.0 - 0.5) * 0.006
+        };
+        let ready: Vec<f64> = (0..1200).map(|k| 10.001 + f64::from(k) / 60.0 + jitter(k)).collect();
+        // Refreshes between consecutive frames shown, after the first second.
+        let off_beat = |paced: bool| {
+            let mut pacer = LinkPacer::default();
+            let (mut queue, mut next, mut last, mut off, mut longest) = (VecDeque::new(), 0, None, 0, 0);
+            for tick in 1_200..3_000u32 {
+                let target = f64::from(tick) * TICK;
+                while next < ready.len() && ready[next] <= target {
+                    pacer.arrived(ready[next]);
+                    queue.push_back(next);
+                    next += 1;
+                }
+                longest = longest.max(queue.len());
+                let shown = if paced {
+                    let step = pacer.tick(target, queue.len());
+                    queue.drain(..step.drop);
+                    if step.show { queue.pop_front() } else { None }
+                } else {
+                    queue.drain(..queue.len().saturating_sub(1));
+                    queue.pop_front()
+                };
+                if shown.is_some() {
+                    if let Some(prev) = last.filter(|_| tick > 1_320) {
+                        off += usize::from(tick - prev != 2);
+                    }
+                    last = Some(tick);
+                }
+            }
+            (off, longest)
+        };
+        let (at_once, _) = off_beat(false);
+        let (paced, longest) = off_beat(true);
+        assert!(at_once > 100, "the jitter shows when each callback takes the newest: {at_once}");
+        assert_eq!(paced, 0, "every frame two refreshes after the last");
+        assert!(longest <= 2, "queued {longest}");
+    }
+
+    /// Frames presented straight away on a 120 Hz screen: a 60 fps stream decoded up to 3 ms
+    /// early or late goes up every second refresh, and one whose console runs 0.3% fast keeps
+    /// its delay bounded instead of piling up.
+    #[test]
+    fn frames_presented_at_once_keep_the_beat_on_a_faster_screen() {
+        use super::RefreshPacer;
+
+        const TICK: f64 = 1.0 / 120.0;
+        let jitter = |k: u32| {
+            let seed = k.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (f64::from(seed >> 16 & 0x7fff) / 32_768.0 - 0.5) * 0.006
+        };
+        for fps in [60.0, 60.18] {
+            let mut pacer = RefreshPacer::default();
+            let (mut free, mut anchor, mut prev, mut off, mut longest) = (0.0_f64, 0.0, 0.0, 0, 0.0_f64);
+            for k in 0..3_000u32 {
+                let ready = 10.001 + f64::from(k) / fps + jitter(k);
+                // The caller is the decode thread: it waits out each frame's slot in turn.
+                let now = ready.max(free);
+                let slot = pacer.slot(ready, now, anchor, 120.0);
+                assert!(slot >= now, "slot before now");
+                free = slot;
+                // The compositor takes it at the next refresh.
+                let shown = (slot / TICK).ceil();
+                if k > 120 {
+                    off += usize::from(shown - prev != 2.0);
+                    longest = longest.max(slot - ready);
+                }
+                (anchor, prev) = (shown * TICK, shown);
+            }
+            assert!(longest < 1.0 / 60.0 + TICK, "{fps} fps: held {longest} s");
+            if fps == 60.0 {
+                assert_eq!(off, 0, "every frame two refreshes after the last");
+            } else {
+                assert!(off < 30, "{fps} fps: {off} off the beat");
             }
         }
     }

@@ -201,6 +201,11 @@ impl MediaRx {
         Some(p)
     }
 
+    /// Video frames `(given up, all)` since the last call, for the loss watch.
+    pub(crate) fn take_frames(&mut self) -> (u64, u64) {
+        self.out.net.take_frames()
+    }
+
     /// The stream's network facts at `now_us`: its media counters and the assembler's skips,
     /// with what the link measured.
     pub fn sample(&mut self, now_us: u64, stream_end: bool, link: LinkFacts) -> NetSample {
@@ -291,16 +296,35 @@ pub(crate) struct NetMeter {
     received: u64,
     /// The connection verdict's measurement.
     check: netcheck::Window,
+    /// Frames given up (reported corrupt, or held back for a missing reference) and frames in
+    /// all, since the loss watch last took them ([`NetMeter::take_frames`]).
+    frames_bad: u64,
+    frames_all: u64,
 }
 
 impl NetMeter {
     pub(crate) fn new(fps: u32) -> Self {
-        Self { net: Counters::default(), lost: 0, received: 0, check: netcheck::Window::new(fps) }
+        Self {
+            net: Counters::default(),
+            lost: 0,
+            received: 0,
+            check: netcheck::Window::new(fps),
+            frames_bad: 0,
+            frames_all: 0,
+        }
+    }
+
+    /// `(given up, all)` frames since the last call.
+    pub(crate) fn take_frames(&mut self) -> (u64, u64) {
+        let taken = (self.frames_bad, self.frames_all);
+        (self.frames_bad, self.frames_all) = (0, 0);
+        taken
     }
 
     /// A complete frame from the assembler at `now_us`: FEC-recovered units, first unit to complete.
     pub(crate) fn frame(&mut self, now_us: u64, fec: u64, latency_us: u64) {
         self.check.frame(now_us);
+        self.frames_all += 1;
         self.net.frames += 1;
         self.net.fec += fec;
         self.net.latency_sum_us += latency_us;
@@ -308,10 +332,14 @@ impl NetMeter {
 
     /// A whole frame held back from the decoder: it predicts from a picture that never arrived.
     pub(crate) fn concealed(&mut self) {
+        self.frames_bad += 1;
+        self.frames_all += 1;
         self.net.concealed += 1;
     }
 
     pub(crate) fn corrupt_frame(&mut self) {
+        self.frames_bad += 1;
+        self.frames_all += 1;
         self.net.corrupt += 1;
     }
 

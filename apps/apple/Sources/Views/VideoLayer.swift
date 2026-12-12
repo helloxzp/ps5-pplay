@@ -45,6 +45,7 @@ struct VideoLayerView: PlatformViewWrapper {
     var zoom = PictureZoom.none
     @AppStorage(SettingKey.deband) private var deband = false
     @AppStorage(SettingKey.chroma) private var chroma = false
+    @AppStorage(SettingKey.latencyMode) private var latencyMode = LatencyMode.lowest
     @AppStorage(SettingKey.colorRange) private var colorRange = ColorRange.auto
     @AppStorage(SettingKey.colorGamut) private var colorGamut = ColorGamut.standard
     @AppStorage(SettingKey.hdrColorRange) private var hdrColorRange = ColorRange.auto
@@ -66,6 +67,8 @@ struct VideoLayerView: PlatformViewWrapper {
         /// `PictureColor.layerCode`s, for SDR and HDR streams; rp-media reads the one that applies.
         var color = 0 { didSet { metal.setValue(color, forKey: "rpColor") } }
         var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
+        /// The playback buffer's depth in milliseconds (`LatencyMode.bufferMs`).
+        var buffer = 0 { didSet { metal.setValue(buffer, forKey: "rpBuffer") } }
         var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
         var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
         var fit = PictureFit.fit { didSet { if fit != oldValue { place() } } }
@@ -169,17 +172,44 @@ struct VideoLayerView: PlatformViewWrapper {
             pip.frame = bounds
             #endif
             metal.contentsScale = layerScale
-            place()
+            place(settling: true)
         }
+
+        /// A pending `place()` once a resize has stopped (see `place(settling:)`), and the
+        /// drawable size it waits to set.
+        private var settle: Task<Void, Never>?
+        private var settleTarget: CGSize?
 
         /// Sizes the drawable to the picture as laid out (see `PictureGeometry`) and shows the
         /// part of it on screen. No extra pass: the presenter draws into the drawable as for Fit,
         /// and a crop or pinch only changes which part of it the layer shows.
-        private func place() {
+        ///
+        /// `settling`: called from layout, which a resize (a drag, a zoom, going full screen)
+        /// runs at every step. A new drawable size there waits until the size has held for
+        /// 150 ms, and the layer meanwhile fits the last drawable to the view: each new size
+        /// makes the engine build its MetalFX scaler again, and a build a step stuttered
+        /// (seen 2026-12-13). Only a new size restarts the wait: layout runs for other reasons
+        /// too (the performance overlay updating), and restarting on each one kept the full
+        /// screen drawable in the window for good after leaving full screen.
+        private func place(settling: Bool = false) {
             guard let placed = PictureGeometry.layer(in: bounds.size, fit: fit, zoom: zoom,
                                                      pixelScale: layerScale * superSampling.factor,
                                                      drawableHeight: superResolution.height)
             else { return }
+            if settling, metal.drawableSize != placed.drawable, metal.drawableSize.width > 0 {
+                if settleTarget == placed.drawable { return } // already waiting for this size
+                settle?.cancel()
+                settleTarget = placed.drawable
+                settle = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    self?.place()
+                }
+                return
+            }
+            settle?.cancel()
+            settle = nil
+            settleTarget = nil
             CATransaction.begin()
             defer { CATransaction.commit() }
             // A pinch follows the fingers: no implicit animation of `contentsRect`.
@@ -201,6 +231,7 @@ struct VideoLayerView: PlatformViewWrapper {
         view.generatedFrames = generatedFrames
         view.deband = deband
         view.chroma = chroma
+        view.buffer = latencyMode.bufferMs
         view.color = PictureColor.layerCode(colorRange, colorGamut)
         view.hdrColor = PictureColor.layerCode(hdrColorRange)
         view.superResolution = superResolution

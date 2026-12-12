@@ -19,13 +19,19 @@ pub(crate) struct Level {
     pub kbps: u32,
 }
 
-/// Rungs below the starting level: the console's presets, 1080p down to 540p.
-/// Below 540p the picture is not worth keeping a game on.
-const LADDER: [Level; 3] =
-    [Level { height: 1080, kbps: 15_000 }, Level { height: 720, kbps: 10_000 }, Level { height: 540, kbps: 6_000 }];
+/// Rungs below the starting level, by falling bitrate: 1080p at 20 Mbps, then the console's
+/// presets, 1080p down to 540p. Below 540p the picture is not worth keeping a game on. On a
+/// 5 GHz link where 30 Mbps gave up 40% of the frames, 20 Mbps gave up 1%, as 15 did
+/// (2026-12-13): the 20 Mbps rung keeps the sharper picture.
+const LADDER: [Level; 4] = [
+    Level { height: 1080, kbps: 20_000 },
+    Level { height: 1080, kbps: 15_000 },
+    Level { height: 720, kbps: 10_000 },
+    Level { height: 540, kbps: 6_000 },
+];
 
 /// The next rung down: no taller and strictly less bitrate. 1440p and "Sharpest" 1080p (50 Mbps)
-/// both step to 1080p at 15 Mbps first, so the size only shrinks from there.
+/// both step to 1080p at 20 Mbps first, then 15, so the size only shrinks from there.
 ///
 /// A manual bitrate can sit below the rung of its own size or between two rungs. Then the next
 /// size down is asked at the same share of its preset (5 Mbps at 1080p becomes 3.3 at 720p),
@@ -37,8 +43,9 @@ pub(crate) fn lower(l: Level) -> Option<Level> {
     match by_preset {
         Some(r) if r.height >= next_size.height => Some(r),
         _ => {
-            // The preset of the size being left, which `l.kbps` is a share of.
-            let from = LADDER.into_iter().find(|r| r.height <= l.height)?;
+            // The preset of the size being left (its last rung), which `l.kbps` is a share of.
+            let size = LADDER.into_iter().find(|r| r.height <= l.height)?.height;
+            let from = LADDER.into_iter().rev().find(|r| r.height == size)?;
             let kbps = (u64::from(l.kbps) * u64::from(next_size.kbps) / u64::from(from.kbps)) as u32;
             Some(Level { height: next_size.height, kbps: kbps.min(next_size.kbps) })
         }
@@ -105,8 +112,11 @@ mod tests {
 
     #[test]
     fn ladder_steps_size_last() {
-        assert_eq!(lower(HQ), Some(Level { height: 1080, kbps: 15_000 }));
-        assert_eq!(lower(Level { height: 1440, kbps: 30_000 }), Some(Level { height: 1080, kbps: 15_000 }));
+        assert_eq!(lower(HQ), Some(Level { height: 1080, kbps: 20_000 }));
+        assert_eq!(lower(Level { height: 1440, kbps: 30_000 }), Some(Level { height: 1080, kbps: 20_000 }));
+        // The 1080p preset (30 Mbps) steps to 20, then 15, then the size shrinks.
+        assert_eq!(lower(Level { height: 1080, kbps: 30_000 }), Some(Level { height: 1080, kbps: 20_000 }));
+        assert_eq!(lower(Level { height: 1080, kbps: 20_000 }), Some(Level { height: 1080, kbps: 15_000 }));
         assert_eq!(lower(Level { height: 1080, kbps: 15_000 }), Some(Level { height: 720, kbps: 10_000 }));
         assert_eq!(lower(Level { height: 720, kbps: 10_000 }), Some(Level { height: 540, kbps: 6_000 }));
         assert_eq!(lower(Level { height: 540, kbps: 6_000 }), None);
@@ -118,7 +128,7 @@ mod tests {
         assert_eq!(lower(Level { height: 540, kbps: 20_000 }), Some(Level { height: 540, kbps: 6_000 }));
         // Above the preset of its size, a manual value drops to the preset, not below it.
         assert_eq!(lower(Level { height: 720, kbps: 20_000 }), Some(Level { height: 720, kbps: 10_000 }));
-        assert_eq!(lower(Level { height: 1080, kbps: 40_000 }), Some(Level { height: 1080, kbps: 15_000 }));
+        assert_eq!(lower(Level { height: 1080, kbps: 40_000 }), Some(Level { height: 1080, kbps: 20_000 }));
     }
 
     #[test]

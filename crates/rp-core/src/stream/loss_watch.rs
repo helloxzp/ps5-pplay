@@ -15,13 +15,38 @@ const BAD_SECONDS: usize = 3;
 /// Packets every second of the window must have; fewer and the ratio means nothing (a 1080p
 /// stream sends a few thousand a second).
 const MIN_PACKETS: u64 = 300;
+/// The same rule on video frames given up (reported corrupt, or held back for a missing
+/// reference), above 5% of the frames. Packet loss misses a link that delivers every packet but
+/// late: on a 5 GHz link (2026-12-13), 30 Mbps asked gave up 40% of the frames, 37.6 fps, with
+/// no packet counted lost; 20 Mbps gave up 1%, 58.1 fps. Runs at 30 Mbps on a good day gave up
+/// 1 to 2%, with single seconds higher.
+const MAX_BAD_FRAMES: f64 = 0.05;
+/// Frames every second of the window must have for the frame rule (a 30 fps stream has 30).
+const MIN_FRAMES: u64 = 20;
+
+/// What a congestion report brings: packets lost and received, and video frames `(given up,
+/// all)`, since the report before.
+pub(super) struct Tally {
+    pub lost: u64,
+    pub received: u64,
+    pub frames: (u64, u64),
+}
+
+/// One second's counts.
+#[derive(Default, Clone, Copy)]
+struct Second {
+    lost: u64,
+    packets: u64,
+    bad_frames: u64,
+    frames: u64,
+}
 
 /// One per stream attempt that has a lower level to go to. Fed every congestion report; says
 /// once when to step down.
 pub(super) struct LossWatch {
     start_us: u64,
-    /// Completed whole seconds since warmup, (lost, total), plus the current one at the back.
-    secs: VecDeque<(u64, u64)>,
+    /// Completed whole seconds since warmup, plus the current one at the back.
+    secs: VecDeque<Second>,
     /// Index of the second at the back.
     cur: Option<u64>,
     fired: bool,
@@ -34,7 +59,7 @@ impl LossWatch {
     }
 
     /// Counts since the last report, at `now_us`. True once: time to step down.
-    pub(super) fn feed(&mut self, now_us: u64, lost: u64, received: u64) -> bool {
+    pub(super) fn feed(&mut self, now_us: u64, t: Tally) -> bool {
         if self.fired || now_us < self.start_us + WARMUP_US {
             return false;
         }
@@ -46,10 +71,10 @@ impl LossWatch {
                 step = self.judge();
                 // Silent seconds count as empty, not as clean: they fail MIN_PACKETS.
                 for _ in c..sec {
-                    self.secs.push_back((0, 0));
+                    self.secs.push_back(Second::default());
                 }
             }
-            None => self.secs.push_back((0, 0)),
+            None => self.secs.push_back(Second::default()),
             _ => {}
         }
         self.cur = Some(sec);
@@ -57,8 +82,10 @@ impl LossWatch {
             self.secs.pop_front();
         }
         if let Some(b) = self.secs.back_mut() {
-            b.0 += lost;
-            b.1 += lost + received;
+            b.lost += t.lost;
+            b.packets += t.lost + t.received;
+            b.bad_frames += t.frames.0;
+            b.frames += t.frames.1;
         }
         self.fired = step;
         step
@@ -69,32 +96,70 @@ impl LossWatch {
         if self.secs.len() < WINDOW_S {
             return false;
         }
-        let (mut lost, mut total, mut bad, mut full) = (0u64, 0u64, 0usize, true);
-        for &(l, t) in self.secs.iter().rev().take(WINDOW_S) {
-            lost += l;
-            total += t;
-            bad += (t > 0 && l as f64 > t as f64 * MAX_LOSS) as usize;
-            full &= t >= MIN_PACKETS;
-        }
-        full && lost as f64 > total as f64 * MAX_LOSS && bad >= BAD_SECONDS
+        let window = || self.secs.iter().rev().take(WINDOW_S);
+        sustained(window().map(|s| (s.lost, s.packets)), MAX_LOSS, MIN_PACKETS)
+            || sustained(window().map(|s| (s.bad_frames, s.frames)), MAX_BAD_FRAMES, MIN_FRAMES)
     }
+}
+
+/// Over seconds of `(bad, all)`: every second has at least `min` in all, more than `max` of the
+/// whole window is bad, and so are at least [`BAD_SECONDS`] of the seconds on their own.
+fn sustained(secs: impl Iterator<Item = (u64, u64)>, max: f64, min: u64) -> bool {
+    let (mut bad, mut all, mut bad_secs, mut full) = (0u64, 0u64, 0usize, true);
+    for (b, a) in secs {
+        bad += b;
+        all += a;
+        bad_secs += (a > 0 && b as f64 > a as f64 * max) as usize;
+        full &= a >= min;
+    }
+    full && bad as f64 > all as f64 * max && bad_secs >= BAD_SECONDS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Feeds `secs` seconds at 5 reports a second with `loss` (0..1), 1000 packets a second.
-    /// Returns the second it stepped down in.
+    /// Feeds `secs` seconds at 5 reports a second with `loss` (0..1), 1000 packets a second,
+    /// and no frame given up of 60 a second. Returns the second it stepped down in.
     fn run(w: &mut LossWatch, from_s: u64, secs: u64, loss: f64) -> Option<u64> {
+        run_with(w, from_s, secs, loss, 0)
+    }
+
+    /// As [`run`], with no packet lost and `bad` of every report's 12 frames given up.
+    fn run_frames(w: &mut LossWatch, from_s: u64, secs: u64, bad: u64) -> Option<u64> {
+        run_with(w, from_s, secs, 0.0, bad)
+    }
+
+    fn run_with(w: &mut LossWatch, from_s: u64, secs: u64, loss: f64, bad: u64) -> Option<u64> {
         for i in 0..secs * 5 {
             let t = (from_s * 5 + i) * 200_000;
             let lost = (200.0 * loss) as u64;
-            if w.feed(t, lost, 200 - lost) {
+            if w.feed(t, Tally { lost, received: 200 - lost, frames: (bad, 12) }) {
                 return Some(t / SECOND_US);
             }
         }
         None
+    }
+
+    #[test]
+    fn frames_given_up_without_packet_loss_step_down() {
+        let mut w = LossWatch::new(0);
+        // 5 of 12 a report: the 40% of the 30 Mbps run on 2026-12-13.
+        let at = run_frames(&mut w, 0, 30, 5).expect("steps down");
+        assert!((8..=9).contains(&at), "{at}");
+    }
+
+    #[test]
+    fn a_few_frames_given_up_or_one_bad_second_does_not_step() {
+        let mut w = LossWatch::new(0);
+        // One frame in two seconds (under 1%), as a good 30 Mbps run.
+        for i in 0..300u64 {
+            let frames = (u64::from(i % 10 == 0), 12);
+            assert!(!w.feed(i * 200_000, Tally { lost: 0, received: 200, frames }), "report {i}");
+        }
+        // A burst: one second with half the frames given up.
+        assert_eq!(run_frames(&mut w, 60, 1, 6), None);
+        assert_eq!(run_frames(&mut w, 61, 10, 0), None);
     }
 
     #[test]
@@ -127,7 +192,7 @@ mod tests {
     fn too_few_packets_never_step() {
         let mut w = LossWatch::new(0);
         for i in 0..200u64 {
-            assert!(!w.feed(i * 200_000, 5, 5));
+            assert!(!w.feed(i * 200_000, Tally { lost: 5, received: 5, frames: (1, 1) }));
         }
     }
 
