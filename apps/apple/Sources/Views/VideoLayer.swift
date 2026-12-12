@@ -20,9 +20,6 @@ final class VideoLayer {
     #if os(iOS)
     /// Picture in Picture's copy of the picture, laid out under `layer`.
     let pip = PictureInPicture()
-    #else
-    /// The view hosting the layer: menus of the overlay's buttons open from it.
-    weak var view: NSView?
     #endif
 
     /// For `StreamOptions.videoLayer`.
@@ -327,13 +324,7 @@ struct VideoLayerView: PlatformViewWrapper {
         }
     }
 
-    func make(_ context: Context) -> Host {
-        let host = Host(video: video)
-        #if os(macOS)
-        video.view = host
-        #endif
-        return host
-    }
+    func make(_ context: Context) -> Host { Host(video: video) }
 
     func update(_ view: Host, _ context: Context) {
         #if os(macOS)

@@ -10,6 +10,7 @@ mod bar;
 mod fonts;
 pub mod link;
 mod paint;
+mod popover;
 mod ui;
 
 use std::collections::HashMap;

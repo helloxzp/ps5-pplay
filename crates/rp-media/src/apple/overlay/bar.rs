@@ -113,8 +113,9 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         painter.galley(pos2(at + title_width + GAP, text_top), d, fade(SECONDARY));
                     }
                     let response = ui.interact(rect, Id::unique("bar.status"), Sense::click());
-                    if response.clicked() {
-                        actions.push(("details".into(), rect));
+                    if response.clicked() && !s.details.is_empty() {
+                        let open = matches!(popped(ctx), Some(Popped::Details(_)));
+                        set_popped(ctx, (!open).then_some(Popped::Details(rect)), actions);
                     }
                     tooltip(ctx, &response, &s.help, size);
                 }
@@ -134,7 +135,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                 Item::Button(b) => {
                     let circle = Rect::from_center_size(rect.center(), Vec2::splat(CIRCLE));
                     let response = ui.interact(circle, Id::unique(("bar.button", &b.id)), Sense::click());
-                    let pressed = !b.menu && !b.disabled && response.is_pointer_button_down_on();
+                    let pressed = !b.plain && !b.disabled && response.is_pointer_button_down_on();
                     // `PressableStyle`: brighter and 0.92 the size while pressed.
                     let p = ctx.animate_bool_with_time(response.id.with("pressed"), pressed, 0.12);
                     let fill = CIRCLE_FILL + (CIRCLE_PRESSED - CIRCLE_FILL) * p;
@@ -145,24 +146,83 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         let tint = if b.dim { SECONDARY } else { Color32::WHITE };
                         draw_icon(painter, tex, g * scale, circle.center(), tint.gamma_multiply(t * enabled));
                     }
-                    if !b.disabled {
-                        press(ctx, &response, b, circle, actions);
+                    if !b.disabled && press(ctx, &response, b, circle, actions) {
+                        set_popped(ctx, Some(Popped::Menu(b.id.clone(), circle)), actions);
                     }
                     tooltip(ctx, &response, &b.help, size);
                 }
             }
         }
     });
+
+    // What a click or a hold opened, until a choice, a press elsewhere or the bar going.
+    let Some(open) = popped(ctx) else { return };
+    if !bar.shown {
+        set_popped(ctx, None, actions);
+        return;
+    }
+    let id = Id::unique("bar.popover");
+    let outcome = match &open {
+        Popped::Details(anchor) => super::popover::panel(ctx, id, *anchor, &bar.status.details, icons, size),
+        Popped::Menu(button, anchor) => match bar.buttons.iter().find(|b| &b.id == button) {
+            Some(b) if !b.menu.is_empty() => super::popover::menu(ctx, id, *anchor, &b.menu, size),
+            _ => super::popover::Outcome { dismissed: true, ..Default::default() },
+        },
+    };
+    let anchor = match &open {
+        Popped::Details(r) | Popped::Menu(_, r) => *r,
+    };
+    if let Some(chosen) = outcome.chosen {
+        actions.push((chosen, anchor));
+        // A menu closes on a choice; the details stay, as the system's popover does.
+        if matches!(open, Popped::Menu(..)) {
+            set_popped(ctx, None, actions);
+        }
+    } else if outcome.dismissed {
+        set_popped(ctx, None, actions);
+    }
 }
 
-/// A click sends the button's id; with `hold`, a press held `HOLD` sends `"<id>.hold"` instead.
-fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, frame: Rect, actions: &mut Vec<(String, Rect)>) {
+/// A popover of the bar's, and what it opened from.
+#[derive(Debug, Clone, PartialEq)]
+enum Popped {
+    Details(Rect),
+    /// A button's menu, by the button's id.
+    Menu(String, Rect),
+}
+
+fn popped(ctx: &Context) -> Option<Popped> {
+    ctx.data(|d| d.get_temp::<Popped>(Id::unique("bar.popped")))
+}
+
+/// Opens or closes the bar's popover; the app hears `"popover.open"` and `"popover.closed"`, so
+/// the bar stays up while one is open.
+fn set_popped(ctx: &Context, to: Option<Popped>, actions: &mut Vec<(String, Rect)>) {
+    let was = popped(ctx);
+    let key = Id::unique("bar.popped");
+    ctx.data_mut(|d| match &to {
+        Some(p) => {
+            d.insert_temp(key, p.clone());
+        }
+        None => d.remove::<Popped>(key),
+    });
+    match (was.is_some(), to.is_some()) {
+        (false, true) => actions.push(("popover.open".into(), Rect::NOTHING)),
+        (true, false) => actions.push(("popover.closed".into(), Rect::NOTHING)),
+        _ => {}
+    }
+}
+
+/// A click sends the button's id; a press held `HOLD` on one with a menu returns true (once)
+/// instead, for the menu to open.
+fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, frame: Rect, actions: &mut Vec<(String, Rect)>) -> bool {
     let held = response.id.with("held");
     let fired = ctx.data(|d| d.get_temp::<bool>(held)).unwrap_or(false);
+    let mut opened = false;
     if response.is_pointer_button_down_on() {
         let (now, start) = ctx.input(|i| (i.time, i.pointer.press_start_time()));
-        if button.hold && !fired && start.is_some_and(|s| now - s >= HOLD) {
-            actions.push((format!("{}.hold", button.id), frame));
+        if !button.menu.is_empty() && !fired && start.is_some_and(|s| now - s >= HOLD) {
+            opened = true;
             ctx.data_mut(|d| d.insert_temp(held, true));
         }
         // To see the hold through while the picture stands still.
@@ -175,18 +235,27 @@ fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, f
             ctx.data_mut(|d| d.insert_temp(held, false));
         }
     }
+    opened
 }
 
 /// The system's tooltip, after the pointer rests on `response` for a second: below the pointer,
 /// kept inside the view.
 fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
     let since = response.id.with("hover");
-    if !response.hovered() || text.is_empty() || ctx.input(|i| i.pointer.any_down()) {
+    if !response.hovered() || text.is_empty() {
         ctx.data_mut(|d| d.remove_temp::<f64>(since));
+        return;
+    }
+    // As the system's: a click puts it away until the pointer leaves.
+    if ctx.input(|i| i.pointer.any_down()) {
+        ctx.data_mut(|d| d.insert_temp(since, f64::INFINITY));
         return;
     }
     let now = ctx.input(|i| i.time);
     let start = ctx.data_mut(|d| *d.get_temp_mut_or(since, now));
+    if start.is_infinite() {
+        return;
+    }
     if now - start < TOOLTIP_DELAY {
         ctx.request_repaint();
         return;
@@ -232,10 +301,22 @@ mod tests {
     use super::*;
 
     fn bar(shown: bool) -> Bar {
-        let button = |id: &str| Button { id: id.into(), icon: String::new(), dim: false, disabled: false, hold: id == "sound", menu: false, help: String::new() };
+        let volume = vec![super::super::popover::Section {
+            title: None,
+            items: vec![super::super::popover::Item { id: "mute".into(), title: "静音".into(), checked: false }],
+        }];
+        let button = |id: &str| Button {
+            id: id.into(),
+            icon: String::new(),
+            dim: false,
+            disabled: false,
+            menu: if id == "sound" { volume.clone() } else { vec![] },
+            plain: false,
+            help: String::new(),
+        };
         Bar {
             shown,
-            status: Status { icon: String::new(), text: "极佳".into(), detail: Some("12 ms · 60 fps".into()), help: String::new() },
+            status: Status { icon: String::new(), text: "极佳".into(), detail: Some("12 ms · 60 fps".into()), help: String::new(), details: vec![] },
             battery: Some(Battery { icon: String::new(), text: "85%".into(), low: false, help: String::new() }),
             buttons: ["mic", "sound", "ps", "menu", "pin", "end"].map(button).to_vec(),
         }
@@ -277,12 +358,20 @@ mod tests {
         assert_eq!(got.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["end"]);
         assert!((got[0].1.center() - end).length() < 0.01);
 
-        // Sound, held: its menu, and no mute on letting go.
+        // Sound, held: its menu opens (and the app hears so), and letting go doesn't mute.
         let sound = end - vec2((CIRCLE + GAP) * 4.0, 0.0);
         pass(&ctx, &state, 2.0, vec![egui::Event::PointerMoved(sound), click(sound, true)]);
         let held = pass(&ctx, &state, 2.5, vec![]);
-        assert_eq!(held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["sound.hold"]);
+        assert_eq!(held.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["popover.open"]);
         assert!(pass(&ctx, &state, 2.6, vec![click(sound, false)]).is_empty());
+        assert!(matches!(popped(&ctx), Some(Popped::Menu(id, _)) if id == "sound"));
+        // Its first row, chosen: the row's id, and the menu closes.
+        pass(&ctx, &state, 2.7, vec![]);
+        let menu = ctx.memory(|m| m.area_rect(Id::unique("bar.popover"))).expect("the menu");
+        let row = pos2(menu.center().x, menu.top() + 5.0 + 11.0);
+        pass(&ctx, &state, 2.8, vec![egui::Event::PointerMoved(row), click(row, true)]);
+        let chose = pass(&ctx, &state, 2.9, vec![click(row, false)]);
+        assert_eq!(chose.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["mute", "popover.closed"]);
 
         // Away above the view once hidden; the pointer then goes to the game.
         let hidden = State { monitor: None, bar: Some(bar(false)) };

@@ -40,6 +40,9 @@ pub(super) struct Status {
     #[serde(default)]
     pub detail: Option<String>,
     pub help: String,
+    /// The details panel a click opens.
+    #[serde(default)]
+    pub details: Vec<super::popover::Block>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -56,7 +59,7 @@ pub(super) struct Battery {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Button {
-    /// Sent when clicked; `"<id>.hold"` when held, if `hold`.
+    /// Sent when clicked.
     pub id: String,
     pub icon: String,
     /// The icon in the secondary colour (muted).
@@ -64,12 +67,12 @@ pub(super) struct Button {
     pub dim: bool,
     #[serde(default)]
     pub disabled: bool,
-    /// Holding it opens a menu.
+    /// Opened by holding it; its rows send their ids.
     #[serde(default)]
-    pub hold: bool,
+    pub menu: Vec<super::popover::Section>,
     /// A menu's button: no pressed look, as SwiftUI draws a menu before glass.
     #[serde(default)]
-    pub menu: bool,
+    pub plain: bool,
     pub help: String,
 }
 

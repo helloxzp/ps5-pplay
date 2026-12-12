@@ -206,30 +206,31 @@ struct StreamView: View {
     }
 
     #if os(macOS)
-    /// The bar's status, clicked: where the details open from (y down from the view's top).
-    @State private var detailsFrame: CGRect?
     /// Takes the overlay's button presses to `overlayAction`, on the main thread.
     @State private var overlayActions = OverlayActionRouter()
 
-    /// A button of the bar the overlay draws, clicked or held (`HUD.overlayBar`); `frame` in the
-    /// video view's points.
-    private func overlayAction(_ id: String, frame: CGRect) {
-        guard let console = library.console(consoleID) else { return }
-        let hud = hud(console)
+    /// A button or menu row of the bar the overlay draws (`HUD.overlayBar`).
+    private func overlayAction(_ id: String) {
         switch id {
-        case "details":
-            detailsFrame = frame
-            detailsOpen.toggle()
+        // A popover of the bar's keeps it up, as the details popover did.
+        case "popover.open": detailsOpen = true
+        case "popover.closed": detailsOpen = false
         case "mic": toggleMic()
-        case "sound": soundMuted.toggle()
-        case "sound.hold": if let view = video.view { hud.showVolumeMenu(from: view, at: frame) }
+        case "sound", "mute": soundMuted.toggle()
         case "ps": controllers.tap(Controllers.psBit)
         case "menu": toggleQuickMenu()
         case "pip": pipAction?()
         case "pin": togglePin()
-        case "end": dismiss()
-        case "end.hold": if let view = video.view { hud.showEndMenu(from: view, at: frame) }
-        default: break
+        case "end", "end.stop": dismiss()
+        case "end.rest": endAndRest()
+        default:
+            let parts = id.split(separator: ".", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            if parts[0] == "volume", let step = Int(parts[1]), GameVolume.steps.indices.contains(step) {
+                soundVolume = GameVolume.steps[step]
+            } else if parts[0] == "quality", let quality = StreamQuality(rawValue: parts[1]) {
+                switchPicture(to: quality)
+            }
         }
     }
     #endif
@@ -243,7 +244,7 @@ struct StreamView: View {
                            if pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld { clickedGame() }
                        })
             .onAppear {
-                overlayActions.handler = { overlayAction($0, frame: $1) }
+                overlayActions.handler = { id, _ in overlayAction(id) }
                 overlaySetActions(actions: overlayActions)
             }
         #else
@@ -438,26 +439,7 @@ struct StreamView: View {
                               dismiss()
                           })
         }
-        #if os(macOS)
-        // The bar is drawn into the picture (`overlay`); its status opens the details here, under
-        // where it was clicked.
-        .overlay {
-            if let frame = detailsFrame {
-                // In the video view's points, as the overlay reports them.
-                Color.clear
-                    .frame(width: frame.width, height: frame.height)
-                    .offset(x: frame.minX, y: frame.minY)
-                    .allowsHitTesting(false)
-                    .popover(isPresented: $detailsOpen, arrowEdge: .bottom) {
-                        StreamDetails(stats: session.stats, netCheck: session.netCheck, route: session.route,
-                                      picture: session.format?.summary ?? "–", quality: runningQuality,
-                                      setQuality: switchPicture, pad: controllers.primary, playingSince: playingSince)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .ignoresSafeArea()
-            }
-        }
-        #else
+        #if !os(macOS) // the Mac's bar, its details and menus are drawn into the picture (`overlay`)
         .overlay(alignment: .top) {
             if hudShown, let console {
                 hud(console)
@@ -1885,7 +1867,14 @@ private struct HUD: View {
                                   help: micMuted ? String(localized: "Your party can’t hear you. Click to talk (⇧⌘M).")
                                                  : String(localized: "Your party can hear you. Click to mute (⇧⌘M).")))
         }
-        buttons.append(Button(id: "sound", icon: soundIcon, dim: soundMuted, hold: true,
+        let chosen = GameVolume.nearest(volume)
+        let volumeMenu = [
+            OverlayState.Section(items: [.init(id: "mute", title: String(localized: "Mute"), checked: soundMuted)]),
+            OverlayState.Section(title: String(localized: "Volume"), items: GameVolume.steps.enumerated().map { i, step in
+                .init(id: "volume.\(i)", title: GameVolume.title(step), checked: step == chosen)
+            }),
+        ]
+        buttons.append(Button(id: "sound", icon: soundIcon, dim: soundMuted, menu: volumeMenu,
                               help: soundMuted ? String(localized: "Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume.")
                                                : String(localized: "Click to mute game sound (⌃⌘M). Click and hold for volume.")))
         buttons.append(Button(id: "ps", icon: "playstation.logo", help: String(localized: "Press the PS button on the console")))
@@ -1897,27 +1886,69 @@ private struct HUD: View {
         buttons.append(Button(id: "pin", icon: pinned ? "pin.fill" : "pin",
                               help: pinned ? String(localized: "The toolbar stays on screen. Click to let it hide.")
                                            : String(localized: "Keep the toolbar on screen")))
-        buttons.append(Button(id: "end", icon: "xmark", disabled: turningOff, hold: true, menu: true,
+        let endMenu = [OverlayState.Section(items: [
+            .init(id: "end.stop", title: String(localized: "Stop Playing")),
+            .init(id: "end.rest", title: String(localized: "Stop and Turn Off \(consoleName)")),
+        ])]
+        buttons.append(Button(id: "end", icon: "xmark", disabled: turningOff, menu: endMenu, plain: true,
                               help: String(localized: "Stop playing. Click and hold for more.")))
         return OverlayState.Bar(
             shown: shown,
-            status: .init(icon: statusIcon, text: statusText, detail: detail, help: String(localized: "Connection details")),
+            status: .init(icon: statusIcon, text: statusText, detail: detail, help: String(localized: "Connection details"),
+                          details: details),
             battery: battery, buttons: buttons)
     }
 
-    /// Mute, then every level, as the bar's volume menu (`volumeMenu`), opened at `frame` of
-    /// `view` (y down from its top).
-    func showVolumeMenu(from view: NSView, at frame: CGRect) {
-        PopMenu.shared.toggle(volumeMenu, from: view, rect: frame, edge: .bottom)
-    }
-
-    /// End's menu, held: stop, or stop and turn the console off.
-    func showEndMenu(from view: NSView, at frame: CGRect) {
-        let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(title: String(localized: "Stop Playing"), run: end))
-        menu.addItem(ClosureMenuItem(title: String(localized: "Stop and Turn Off \(consoleName)"), run: endAndRest))
-        let below = NSPoint(x: frame.minX, y: view.isFlipped ? frame.maxY + 4 : view.bounds.height - frame.maxY - 4)
-        menu.popUp(positioning: nil, at: below, in: view)
+    /// `StreamDetails`, as the overlay's panel: the picture, the link, the session.
+    private var details: [OverlayState.Block] {
+        typealias Row = OverlayState.Row
+        typealias Span = OverlayState.Span
+        let measured = stats.fps > 0 && stats.rttMs.isFinite
+        let qualities = [OverlayState.Section(items: StreamQuality.allCases.map {
+            .init(id: "quality.\($0.rawValue)", title: $0.title, checked: $0 == quality)
+        })]
+        var blocks: [OverlayState.Block] = [
+            .card(rows: [
+                Row(label: String(localized: "Picture"), value: [Span(text: quality.title)], choices: qualities),
+                Row(label: String(localized: "Resolution"), value: [Span(text: picture)]),
+            ]),
+            .note(text: String(localized: "Changing the picture pauses it for a few seconds. Your game keeps running.")),
+        ]
+        var link: [Row] = []
+        if let route {
+            link.append(Row(label: String(localized: "Connection"), value: [Span(text: route.title, icon: route.symbol)]))
+        }
+        link.append(Row(label: String(localized: "Delay"), value: measured
+            ? [Span(text: "\(stats.rttMs.formatted(.number.precision(.fractionLength(0)))) ms"),
+               Span(text: LinkInfo.Quality(rttMs: stats.rttMs).label, quiet: true)]
+            : [Span(text: "–")]))
+        link.append(Row(label: String(localized: "Frame rate"), value: [Span(text: !measured ? "–"
+            : stats.fpsGenerated > 0 ? String(localized: "\(stats.fps) fps · \(stats.fpsGenerated) made smoother")
+            : "\(stats.fps) fps")]))
+        link.append(Row(label: String(localized: "Data"),
+                        value: [Span(text: measured ? "\(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps" : "–")]))
+        blocks.append(.card(rows: link))
+        if let netCheck { blocks.append(.note(text: netCheck.advice)) }
+        var session: [Row] = []
+        if let pad {
+            session.append(Row(label: String(localized: "Controller"), value: [Span(text: pad.displayName)]))
+            if let level = pad.battery {
+                var value = [Span(text: level.formatted(.percent.precision(.fractionLength(0))))]
+                if pad.charging {
+                    // The card's key, spaced for SwiftUI's run-on text.
+                    value.append(Span(text: String(localized: "  Charging").trimmingCharacters(in: .whitespaces), quiet: true))
+                }
+                session.append(Row(label: String(localized: "Battery"), value: value))
+            }
+        }
+        if let playingSince {
+            let seconds = max(0, Int(Date().timeIntervalSince(playingSince)))
+            let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60)
+            let time = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+            session.append(Row(label: String(localized: "Playing for"), value: [Span(text: time)]))
+        }
+        if !session.isEmpty { blocks.append(.card(rows: session)) }
+        return blocks
     }
     #endif
 
@@ -2071,21 +2102,6 @@ final class OverlayActionRouter: OverlayActions, @unchecked Sendable {
     }
 }
 
-/// A menu item that runs a closure.
-private final class ClosureMenuItem: NSMenuItem {
-    private let run: () -> Void
-
-    init(title: String, run: @escaping () -> Void) {
-        self.run = run
-        super.init(title: title, action: #selector(choose), keyEquivalent: "")
-        target = self
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError() }
-
-    @objc private func choose() { run() }
-}
 #endif
 
 enum BatteryGlyph {

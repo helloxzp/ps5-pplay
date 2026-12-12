@@ -418,6 +418,8 @@ struct OverlayState: Encodable, Equatable {
             var text: String
             var detail: String?
             var help: String
+            /// The details panel a click opens.
+            var details: [Block] = []
         }
 
         struct Battery: Encodable, Equatable {
@@ -427,21 +429,56 @@ struct OverlayState: Encodable, Equatable {
             var help: String
         }
 
-        /// Clicked, rp-media sends `id`; held, `"<id>.hold"` when `hold`.
+        /// Clicked, rp-media sends `id`; held, it opens `menu`, whose rows send theirs.
         struct Button: Encodable, Equatable {
             var id: String
             var icon: String
             var dim = false
             var disabled = false
-            var hold = false
+            var menu: [Section] = []
             /// A menu's button: no pressed look.
-            var menu = false
+            var plain = false
             var help: String
         }
 
         var symbols: [String] {
-            [status.icon] + (battery.map { [$0.icon] } ?? []) + buttons.map(\.icon)
+            let spans = status.details.flatMap { block -> [Span] in
+                if case .card(let rows) = block { rows.flatMap(\.value) } else { [] }
+            }
+            return [status.icon] + (battery.map { [$0.icon] } ?? []) + buttons.map(\.icon) + spans.compactMap(\.icon)
         }
+    }
+
+    /// A menu's rows under an optional title (`PopMenu.Section`); a row chosen sends its id.
+    struct Section: Encodable, Equatable {
+        var title: String?
+        var items: [Item]
+    }
+
+    struct Item: Encodable, Equatable {
+        var id: String
+        var title: String
+        var checked = false
+    }
+
+    /// A panel's cards and the notes between them.
+    enum Block: Encodable, Equatable {
+        case card(rows: [Row])
+        case note(text: String)
+    }
+
+    /// A name and its value; with `choices`, a pop-up button opening them.
+    struct Row: Encodable, Equatable {
+        var label: String
+        var value: [Span]
+        var choices: [Section]?
+    }
+
+    struct Span: Encodable, Equatable {
+        var text: String
+        var icon: String?
+        /// `.tertiary`.
+        var quiet = false
     }
 
     /// The JSON the layer's `rpOverlay` key takes; empty when there is nothing to draw.
