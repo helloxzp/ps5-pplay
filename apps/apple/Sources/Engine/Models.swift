@@ -392,6 +392,25 @@ enum StreamBitrate {
 }
 
 /// What the app asks the console for. Built from settings and the screen the stream window is on.
+/// What rp-media draws into the picture on the Mac (crates/rp-media/src/apple/overlay/ui.rs,
+/// `State`): every word already in the person's language, every figure already formatted.
+/// Drawn into the frame itself, nothing sits above the video layer, and full screen goes straight
+/// to the display.
+struct OverlayState: Encodable, Equatable {
+    var monitor: Monitor?
+
+    enum Monitor: Encodable, Equatable {
+        /// The Metal-style performance monitor; `top` in points from the top of the view.
+        case metal(top: Double, fps: Int, frame: String, graph: [Int], rows: [[String]])
+    }
+
+    /// The JSON the layer's `rpOverlay` key takes; empty when there is nothing to draw.
+    var json: String {
+        guard self != OverlayState(), let data = try? JSONEncoder().encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 /// The Streaming Codec setting, as ConsoleRemote lists it: AVC is H.264, HEVC H.265, and HEVC
 /// HDR is the HDR setting on. Stored as `SettingKey.h264` and `SettingKey.hdr`.
 enum StreamCodec: CaseIterable {

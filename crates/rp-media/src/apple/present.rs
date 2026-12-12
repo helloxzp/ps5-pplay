@@ -382,6 +382,9 @@ pub(super) struct Presenter {
     flight: Arc<Flight>,
     /// One block for every drawable, so registering it allocates nothing.
     on_presented: Option<PresentedBlock>,
+    /// Drawn over each picture (see [`super::overlay`]); made at the first frame, `Err` if it
+    /// could not be (its shader did not compile), and then never tried again.
+    overlay: Option<std::result::Result<super::overlay::Overlay, ()>>,
 }
 
 /// The present policy, the frame it holds for a drawable and the one frame kept while the sink
@@ -704,6 +707,7 @@ impl Presenter {
             display_link,
             flight,
             on_presented: None,
+            overlay: None,
         })
     }
 
@@ -921,6 +925,10 @@ impl Presenter {
         // SAFETY: index 0 is always a valid colour attachment slot. The reused descriptor must not
         // keep the drawable's texture alive until the next frame.
         unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
+        let device = &self.device;
+        if let Ok(overlay) = self.overlay.get_or_insert_with(|| super::overlay::Overlay::new(device.clone()).ok_or(())) {
+            overlay.draw(&commands, &target, &self.layer, hdr);
+        }
 
         // The decoder may reuse the IOSurface as soon as the pixel buffer is released, so the
         // buffer and its texture wrappers must live until the GPU has sampled them. The block

@@ -1,0 +1,147 @@
+//! What the overlay shows, laid out by hand to match the SwiftUI views it replaces point for
+//! point. The app sends every word already in the person's language and every figure already
+//! formatted (see [`State`]); this side only draws.
+
+use egui::epaint::text::VariationCoords;
+use egui::text::LayoutJob;
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Rect, TextFormat, pos2, vec2};
+use serde::Deserialize;
+
+/// The app's view of the overlay, as JSON in the layer's `rpOverlay` key.
+#[derive(Debug, Default, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct State {
+    #[serde(default)]
+    pub monitor: Option<Monitor>,
+}
+
+/// The performance monitor, in one of the app's styles.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Monitor {
+    /// The Metal-style panel: frame rate large, a minute's graph, one row per figure.
+    Metal {
+        /// From the top of the view, in points.
+        top: f32,
+        fps: u32,
+        /// "16.67 ms".
+        frame: String,
+        /// A reading a second, oldest first, up to a minute.
+        graph: Vec<u32>,
+        /// Name and value.
+        rows: Vec<[String; 2]>,
+    },
+}
+
+/// SwiftUI's `.secondary` on white in a dark panel.
+const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
+/// SF's semibold on its weight axis.
+const SEMIBOLD: f32 = 590.0;
+/// From the view's trailing edge, in points.
+const TRAILING: f32 = 12.0;
+
+/// Draws `state` into a view `size` points large.
+pub(super) fn draw(painter: &Painter, size: egui::Vec2, state: &State) {
+    if let Some(Monitor::Metal { top, fps, frame, graph, rows }) = &state.monitor {
+        metal_hud(painter, size, *top, *fps, frame, graph, rows);
+    }
+}
+
+/// `MetalStyleHUD`: 230 points wide, 10 of padding, rows 3 apart in 11-point SF Mono.
+fn metal_hud(painter: &Painter, size: egui::Vec2, top: f32, fps: u32, frame: &str, graph: &[u32], rows: &[[String; 2]]) {
+    const WIDTH: f32 = 230.0;
+    const PAD: f32 = 10.0;
+    const GAP: f32 = 3.0;
+    const GRAPH: f32 = 34.0;
+    let mono = |size: f32| FontId::new(size, FontFamily::Monospace);
+    let small = mono(11.0);
+    let row_height = painter.ctx().fonts_mut(|f| f.row_height(&small));
+    let big = text(painter, &fps.to_string(), mono(26.0), Color32::WHITE, SEMIBOLD);
+    let header = big.size().y;
+    let height = PAD * 2.0 + header + GAP + GRAPH + rows.len() as f32 * (GAP + row_height);
+    let panel = Rect::from_min_size(pos2(size.x - TRAILING - WIDTH, top), vec2(WIDTH, height));
+    painter.rect_filled(panel, CornerRadius::same(10), Color32::from_black_alpha(158));
+
+    let inner = panel.shrink(PAD);
+    // First line: the figures on one baseline, the large one's.
+    let baseline = inner.top() + header * 0.8;
+    painter.galley(inner.left_top(), big.clone(), Color32::WHITE);
+    let small_up = row_height * 0.8;
+    let fps_label = pos2(inner.left() + big.size().x + 8.0, baseline - small_up);
+    painter.text(fps_label, Align2::LEFT_TOP, "FPS", small.clone(), SECONDARY);
+    painter.text(pos2(inner.right(), baseline - small_up), Align2::RIGHT_TOP, frame, small.clone(), Color32::WHITE);
+
+    let graph_rect = Rect::from_min_size(pos2(inner.left(), inner.top() + header + GAP), vec2(inner.width(), GRAPH));
+    frame_graph(painter, graph_rect, graph);
+
+    let mut y = graph_rect.bottom() + GAP;
+    for [name, value] in rows {
+        painter.text(pos2(inner.left(), y), Align2::LEFT_TOP, name, small.clone(), SECONDARY);
+        painter.text(pos2(inner.right(), y), Align2::RIGHT_TOP, value, small.clone(), Color32::WHITE);
+        y += row_height + GAP;
+    }
+}
+
+/// Frame rate over the last minute, green near its best and red where it fell: one bar a
+/// reading, a sixtieth of the width each, newest on the right.
+fn frame_graph(painter: &Painter, rect: Rect, history: &[u32]) {
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(15));
+    let best = history.iter().copied().max().unwrap_or(1).max(1) as f32;
+    let w = rect.width() / 60.0;
+    for (i, &fps) in history.iter().enumerate() {
+        let fps = fps as f32;
+        let h = (rect.height() * fps / best).max(1.0);
+        let x = rect.right() - (history.len() - i) as f32 * w;
+        let color = if fps >= best * 0.9 {
+            Color32::from_rgb(52, 199, 89)
+        } else if fps >= best * 0.6 {
+            Color32::from_rgb(255, 204, 0)
+        } else {
+            Color32::from_rgb(255, 59, 48)
+        };
+        painter.rect_filled(Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + w - 1.0, rect.bottom())), CornerRadius::ZERO, color);
+    }
+}
+
+/// `s` in `font` at `weight` on SF's weight axis.
+fn text(painter: &Painter, s: &str, font: FontId, color: Color32, weight: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = LayoutJob::default();
+    job.append(s, 0.0, TextFormat { font_id: font, color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
+    painter.layout_job(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_apps_json_reads() {
+        let json = r#"{"monitor":{"metal":{"top":30,"fps":60,"frame":"16.67 ms","graph":[60,59],"rows":[["画面","1920 × 1080"]]}}}"#;
+        let state: State = serde_json::from_str(json).unwrap();
+        let Some(Monitor::Metal { fps, rows, .. }) = state.monitor else { panic!("no monitor") };
+        assert_eq!((fps, rows[0][0].as_str()), (60, "画面"));
+        assert_eq!(serde_json::from_str::<State>("{}").unwrap(), State::default());
+    }
+
+    #[test]
+    fn the_metal_hud_sits_at_the_top_right() {
+        let ctx = egui::Context::default();
+        let state = State {
+            monitor: Some(Monitor::Metal { top: 30.0, fps: 60, frame: "16.67 ms".into(), graph: vec![60; 60], rows: vec![["a".into(), "b".into()]; 8] }),
+        };
+        let size = vec2(1000.0, 600.0);
+        let out = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() }, |ui| {
+            draw(ui.painter(), size, &state);
+        });
+        let mut out = out;
+        out.textures_delta.clear();
+        let shapes = ctx.tessellate(out.shapes, 2.0);
+        let bounds = shapes.iter().fold(Rect::NOTHING, |r, p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(m) => r.union(m.calc_bounds()),
+            _ => r,
+        });
+        // Within the half pixel of anti-aliasing egui feathers edges with.
+        assert!((bounds.right() - (1000.0 - TRAILING)).abs() <= 0.5, "{bounds:?}");
+        assert!((bounds.top() - 30.0).abs() <= 0.5 && (bounds.width() - 230.0).abs() <= 1.0, "{bounds:?}");
+    }
+}

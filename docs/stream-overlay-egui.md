@@ -1,0 +1,56 @@
+# 串流画面改用 egui 绘制（Mac）
+
+## 为什么
+
+macOS 只有在全屏、且 Metal 图层上面没有任何会绘制内容的图层时，才把画面直接交给屏幕（direct to display）。实测（2026-12-13，120 Hz 内建屏，App 日志的 commit→上屏耗时）：
+
+| 状态 | 耗时 |
+|---|---|
+| 串流栏显示（SwiftUI 图层盖在视频上） | 约 21 ms |
+| 串流栏隐藏 | 约 9 ms |
+
+把串流画面上的所有界面画进视频帧自己的 drawable，图层树里就只剩视频这一层，串流栏、菜单显示时也能保持直出。
+
+范围：只做 Mac。iPad 和 iPhone 由系统硬件叠加层合成，继续用 SwiftUI。
+
+## 结构
+
+```
+Swift（StreamView）
+  │ 状态：要显示什么、文案（已本地化）、数值（已格式化）──► OverlayState JSON
+  │ 输入：鼠标移动、按下、抬起、滚轮、键盘、手柄方向键  ──► rp-ffi StreamOverlay
+  ◄── 操作：按钮 id（"end"、"quality.sharp"、"mute"……）── OverlayActions 回调
+rp-media apple/overlay
+  ui.rs     按 State 用 egui 画，手工排版，1:1 对齐原 SwiftUI
+  paint.rs  egui 网格 → Metal，画进同一个 drawable；HDR 时换算到 PQ、203 尼特
+  blur      玻璃材质：视频按 1/4 分辨率画到离屏纹理，再做模糊，玻璃面板从中取样
+  fonts.rs  运行时加载系统的 SF Pro、SF Mono、苹方（苹方经 CoreText 按名字查找）
+present.rs 每帧视频画完后画浮层；没有新视频帧但浮层需要重绘时（动画、悬停、菜单），
+           用上一帧画面（没有时用黑底）单独出一帧
+```
+
+原则：
+
+- Swift 只负责状态和执行操作；Rust 只负责画和命中测试。文案的本地化仍走 `Localizable.xcstrings`。
+- SF Symbols 图标由 Swift 渲染成图片，按名字缓存后传给 Rust（苹果允许在苹果平台 App 中这样使用）。
+- 无障碍：egui 画出来的控件 VoiceOver 读不到。Swift 端保留透明的无障碍元素，和 egui 里的控件一一对应。
+
+## 阶段
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| 1 | 渲染器、字体、Metal 风格性能监视器 | 已完成 |
+| 2 | 交互基础：rp-ffi 浮层对象、输入转发、操作回调、无视频帧时单独出帧 | |
+| 3 | 毛玻璃材质；串流栏（主机状态、电量、音量菜单、PS 键、快捷菜单、画中画、固定、关闭） | |
+| 4 | 性能监视器另两种样式（紧凑、详细） | |
+| 5 | 快捷菜单：统计面板、按键指南、画面菜单（画质、码率、色彩、增强、适配）、按钮面板 | |
+| 6 | 连接动画、重连提示、画质切换过渡、提示条、详情面板 | |
+| 7 | 删除 Mac 上对应的 SwiftUI 视图；直出实测 | |
+
+每个阶段：单元测试和 GPU 读回测试 → 门禁 → 和原 SwiftUI 截图对比 → 提交。
+
+## 已知差异
+
+- Liquid Glass 的折射、高光是系统私有效果，只能近似：模糊 + 半透明着色 + 边缘高光。
+- SF Symbols 的替换动画（`contentTransition(.symbolEffect)`）用淡入淡出代替。
+- 系统悬停提示（`.help`）改成 egui 自绘的提示框。

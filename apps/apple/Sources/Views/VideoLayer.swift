@@ -43,6 +43,8 @@ struct VideoLayerView: PlatformViewWrapper {
     var fit = PictureFit.fit
     /// A pinch on top of it (iPad and iPhone).
     var zoom = PictureZoom.none
+    /// Drawn into the picture by rp-media (`OverlayState.json`).
+    var overlay = ""
     @AppStorage(SettingKey.deband) private var deband = false
     @AppStorage(SettingKey.chroma) private var chroma = false
     @AppStorage(SettingKey.latencyMode) private var latencyMode = LatencyMode.lowest
@@ -69,6 +71,10 @@ struct VideoLayerView: PlatformViewWrapper {
         var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
         /// The playback buffer's depth in milliseconds (`LatencyMode.bufferMs`).
         var buffer = 0 { didSet { metal.setValue(buffer, forKey: "rpBuffer") } }
+        /// What rp-media draws over the picture (`OverlayState`), as JSON; empty for nothing.
+        var overlay = "" {
+            didSet { if overlay != oldValue { metal.setValue(overlay.isEmpty ? nil : overlay, forKey: "rpOverlay") } }
+        }
         var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
         var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
         var fit = PictureFit.fit { didSet { if fit != oldValue { place() } } }
@@ -232,6 +238,7 @@ struct VideoLayerView: PlatformViewWrapper {
         view.deband = deband
         view.chroma = chroma
         view.buffer = latencyMode.bufferMs
+        view.overlay = overlay
         view.color = PictureColor.layerCode(colorRange, colorGamut)
         view.hdrColor = PictureColor.layerCode(hdrColorRange)
         view.superResolution = superResolution

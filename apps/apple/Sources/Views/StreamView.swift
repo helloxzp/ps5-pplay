@@ -184,6 +184,33 @@ struct StreamView: View {
         session.phase == .waking || session.phase == .connecting || arrivalPending
     }
 
+    /// Frame rate, a reading a second, for the last minute (the Metal-style monitor's graph).
+    @State private var fpsHistory: [Int] = []
+
+    /// What rp-media draws into the picture: on the Mac, the Metal-style monitor, so that it
+    /// sits in the frame rather than over the layer (see `OverlayState`).
+    private var overlay: OverlayState {
+        #if os(macOS)
+        guard monitor == .metalHUD, session.phase == .streaming else { return OverlayState() }
+        let stats = session.stats
+        let rows: [[String]] = [
+            [String(localized: "Picture"), session.format?.summary ?? "–"],
+            [String(localized: "Network"), "\(stats.fpsNet) fps · \(stats.mbps.formatted(.number.precision(.fractionLength(1)))) Mbps"],
+            [String(localized: "RTT"), String(format: "%.1f ms", stats.rttMs)],
+            [String(localized: "Receive"), String(format: "%.1f ms", stats.receiveMs)],
+            [String(localized: "Decode"), String(format: "%.1f ms", stats.decodeMs)],
+            [String(localized: "Display"), String(format: "%.1f ms", stats.displayMs)],
+            [String(localized: "Dropped"), "\(stats.framesDropped) · \(String(localized: "late")) \(stats.framesLate)"],
+            [String(localized: "Loss"), String(format: "%.1f%%", stats.lossPct)],
+        ]
+        let frame = stats.fps > 0 ? String(format: "%.2f ms", 1000 / Double(stats.fps)) : "– ms"
+        return OverlayState(monitor: .metal(top: max(barMidY - 22, 8), fps: stats.fps, frame: frame,
+                                            graph: fpsHistory, rows: rows))
+        #else
+        return OverlayState()
+        #endif
+    }
+
     /// Performance Monitor, its middle on the bar's (`barMidY`) whether the bar is up or not.
     @ViewBuilder private func performanceMonitor(_ console: Console) -> some View {
         let stats = session.stats
@@ -204,8 +231,12 @@ struct StreamView: View {
                     .scaleEffect(0.8, anchor: .topTrailing)
                     .padding(.top, max(barMidY - 22, 8))
             case .metalHUD:
+                #if os(macOS)
+                EmptyView() // drawn into the picture (`overlay`)
+                #else
                 MetalStyleHUD(stats: stats, picture: session.format?.summary)
                     .padding(.top, max(barMidY - 22, 8))
+                #endif
             case .off:
                 EmptyView()
             }
@@ -230,8 +261,9 @@ struct StreamView: View {
             // Picture in Picture shows the whole picture: the Mac's small window is 16:9 anyway,
             // and the iPad's has a layer of its own (`PictureInPicture`).
             VideoLayerView(video: video, sharpen: sharpen, generatedFrames: generatedFrames,
-                           fit: inPiP ? .fit : pictureFit, zoom: zoom)
+                           fit: inPiP ? .fit : pictureFit, zoom: zoom, overlay: overlay.json)
                 .ignoresSafeArea()
+                .onChange(of: session.stats, initial: true) { _, s in fpsHistory = Array((fpsHistory + [s.fps]).suffix(60)) }
                 // A new fit starts unzoomed.
                 .onChange(of: pictureFit) { zoom = .none }
             #if os(iOS)

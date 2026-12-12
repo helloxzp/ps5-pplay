@@ -89,6 +89,7 @@ mod framegen;
 pub mod pip;
 mod hud;
 mod ledger;
+mod overlay;
 mod policy;
 mod present;
 mod still;
