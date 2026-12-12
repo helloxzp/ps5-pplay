@@ -23,10 +23,13 @@ const CIRCLE: f32 = 32.0;
 const TILE_GAP: f32 = 12.0;
 /// A submenu laps over its parent this much, as a menu's does.
 const OVERLAP: f32 = 2.0;
-/// The pointer rests on another row this long before it takes over from an open submenu.
-// ponytail: a delay, not PopMenu's aim triangle (PopMenuGeometry.isAiming); add the triangle
-// if a diagonal move to a submenu still loses it.
-const SWITCH: f64 = 0.25;
+/// While the pointer heads for an open submenu, rows it crosses wait this long, once, before
+/// one takes over (PopMenu's `holdUntil`).
+const HOLD: f64 = 0.3;
+/// The pointer's way over this long tells where it heads.
+const TRAIL: f64 = 0.1;
+/// Toward the submenu by at least this much across, or it is a drift along the list.
+const PROGRESS: f32 = 6.0;
 /// Levels deeper than this aren't looked for under the pointer.
 const DEEPEST: usize = 8;
 
@@ -37,6 +40,15 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
     let open_id = id.with("open");
     let mut open: Vec<usize> = ctx.data(|d| d.get_temp(open_id)).unwrap_or_default();
     let was = open.clone();
+    // Where the pointer has been over the last moment, oldest first.
+    let trail_id = id.with("trail");
+    let (now, at) = ctx.input(|i| (i.time, i.pointer.hover_pos()));
+    let mut trail: Vec<(f64, Pos2)> = ctx.data(|d| d.get_temp(trail_id)).unwrap_or_default();
+    trail.retain(|(t, _)| now - t <= TRAIL);
+    if let Some(at) = at {
+        trail.push((now, at));
+    }
+    ctx.data_mut(|d| d.insert_temp(trail_id, trail.clone()));
 
     // The first level under its arrow, then each open submenu beside its row.
     let first = lay_out(&painter, sections);
@@ -82,32 +94,17 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
         }
     } else if let Some((depth, k)) = hovered {
         let has_submenu = !items(levels[depth].0).nth(k).expect("a row drawn").0.submenu.is_empty();
-        let pending_id = id.with("pending");
+        let child = levels.get(depth + 1).map(|(_, _, r)| *r);
         if open.get(depth) == Some(&k) {
-            ctx.data_mut(|d| d.remove::<(usize, usize, f64)>(pending_id));
-        } else if open.len() <= depth {
-            // Nothing open at this level: a submenu opens at once.
+            // Back on the row whose submenu is open: that one stays, the levels under it go.
+            open.truncate(depth + 1);
+        } else if child.is_some_and(|c| held(ctx, id, &trail, c)) {
+            // Heading for the open submenu: the rows on the way don't take over.
+            ctx.request_repaint();
+        } else {
+            open.truncate(depth);
             if has_submenu {
                 open.push(k);
-            }
-        } else {
-            // Another row of a level with a submenu open: it takes over once the pointer rests.
-            let now = ctx.input(|i| i.time);
-            let since = match ctx.data(|d| d.get_temp::<(usize, usize, f64)>(pending_id)) {
-                Some((pd, pk, since)) if (pd, pk) == (depth, k) => since,
-                _ => {
-                    ctx.data_mut(|d| d.insert_temp(pending_id, (depth, k, now)));
-                    now
-                }
-            };
-            if now - since >= SWITCH {
-                open.truncate(depth);
-                if has_submenu {
-                    open.push(k);
-                }
-                ctx.data_mut(|d| d.remove::<(usize, usize, f64)>(pending_id));
-            } else {
-                ctx.request_repaint();
             }
         }
     }
@@ -127,6 +124,42 @@ pub(super) fn is_over(ctx: &Context, id: Id) -> bool {
 /// Forgets which submenus were open, for the menu to open fresh next time.
 pub(super) fn reset(ctx: &Context, id: Id) {
     ctx.data_mut(|d| d.remove::<Vec<usize>>(id.with("open")));
+}
+
+/// The pointer heads for the open submenu at `child`, and the moment's grace that gives the
+/// rows on the way hasn't run out. The grace starts once: moves within it don't stretch it,
+/// or a hand's tremor toward a tall submenu would hold the row under the pointer off for good.
+fn held(ctx: &Context, id: Id, trail: &[(f64, Pos2)], child: Rect) -> bool {
+    let key = id.with("hold");
+    let now = ctx.input(|i| i.time);
+    let aiming = match (trail.first(), trail.last()) {
+        (Some((_, from)), Some((_, to))) => is_aiming(*from, *to, child),
+        _ => false,
+    };
+    if !aiming {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return false;
+    }
+    let until = ctx.data_mut(|d| *d.get_temp_mut_or(key, now + HOLD));
+    now < until
+}
+
+/// Moving from `from` to `to`, the pointer heads for `target`: `to` lies in the triangle
+/// between `from` and the target's near edge, and it made some way toward it across
+/// (`PopMenuGeometry.isAiming`).
+fn is_aiming(from: Pos2, to: Pos2, target: Rect) -> bool {
+    let right = target.center().x >= from.x;
+    let toward = if right { to.x - from.x } else { from.x - to.x };
+    if toward < PROGRESS {
+        return false;
+    }
+    let x = if right { target.left() } else { target.right() };
+    let (a, b, c) = (from, pos2(x, target.top()), pos2(x, target.bottom()));
+    let side = |p: Pos2, q: Pos2, r: Pos2| (p.x - r.x) * (q.y - r.y) - (q.x - r.x) * (p.y - r.y);
+    let (d1, d2, d3) = (side(to, a, b), side(to, b, c), side(to, c, a));
+    let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(negative && positive)
 }
 
 fn level_id(id: Id, depth: usize) -> Id {
@@ -257,7 +290,8 @@ fn draw_level(
         for (k, (item, tile)) in items(sections).enumerate() {
             let r = laid.rows[k].translate(at);
             let response = ui.interact(r, id.with(k), Sense::click());
-            let lit = item.enabled && (response.hovered() || open == Some(k));
+            // One row lit a level: the one whose submenu is open, else the one under the pointer.
+            let lit = item.enabled && open.map_or(response.hovered(), |o| o == k);
             if item.enabled && response.hovered() {
                 hovered = Some(k);
             }
@@ -400,5 +434,48 @@ mod tests {
         pass(&ctx, 0.1, vec![egui::Event::PointerMoved(high), press(high, true)], draw);
         let outcome = pass(&ctx, 0.12, vec![press(high, false)], draw);
         assert_eq!((outcome.chosen.as_deref(), outcome.keep_open, outcome.dismissed), (Some("q.high"), false, false));
+    }
+
+    #[test]
+    fn back_on_an_open_row_its_submenu_stays_and_the_ones_under_it_close() {
+        let ctx = Context::default();
+        let sdr = Item { submenu: vec![rows(vec![item("range.auto", "自动")])], ..item("sdr", "SDR") };
+        let color = Item { submenu: vec![rows(vec![sdr])], ..item("color", "色彩空间") };
+        let sections = vec![rows(vec![item("quality", "画质设置"), color])];
+        let anchor = Rect::from_min_size(pos2(200.0, 540.0), vec2(100.0, 36.0));
+        let id = Id::unique("test.levels");
+        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0), Edge::Above, &Icons::new());
+        let mut time = 0.0;
+        let mut step = |events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            pass(&ctx, time, events, draw);
+        };
+        step(vec![]);
+        step(vec![]);
+        let first = ctx.memory(|m| m.area_rect(id)).expect("the menu");
+        let colour_row = pos2(first.center().x, first.top() + PAD + ROW * 1.5);
+        step(vec![egui::Event::PointerMoved(colour_row)]);
+        step(vec![]);
+        step(vec![]);
+        let second = ctx.memory(|m| m.area_rect(level_id(id, 1))).expect("SDR's level");
+        step(vec![egui::Event::PointerMoved(pos2(second.center().x, second.top() + PAD + ROW / 2.0))]);
+        step(vec![]);
+        step(vec![]);
+        assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![1, 0]), "three levels open");
+
+        // The pointer back on 色彩空间: SDR's level stays, its own submenu goes.
+        step(vec![egui::Event::PointerMoved(colour_row)]);
+        step(vec![]);
+        assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![1]));
+    }
+
+    #[test]
+    fn heading_for_a_submenu_is_told_from_drifting_along_the_list() {
+        let submenu = Rect::from_min_size(pos2(300.0, 100.0), vec2(150.0, 200.0));
+        // Across toward it, within the triangle.
+        assert!(is_aiming(pos2(200.0, 150.0), pos2(220.0, 160.0), submenu));
+        // Down the list, or away from it.
+        assert!(!is_aiming(pos2(200.0, 150.0), pos2(202.0, 180.0), submenu));
+        assert!(!is_aiming(pos2(200.0, 150.0), pos2(180.0, 150.0), submenu));
     }
 }
