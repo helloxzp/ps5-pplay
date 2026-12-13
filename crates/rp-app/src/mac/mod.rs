@@ -271,7 +271,12 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
     let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
     let (tx, events) = mpsc::channel();
     // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
-    let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
+    let tuning = rp_core::Tuning {
+        verbose: std::env::var_os("RP_VERBOSE").is_some(),
+        // Diagnostic: `RP_RECORD=<file.rprec>` records the stream's media for rp-bench.
+        record: std::env::var_os("RP_RECORD").map(Into::into),
+        ..Default::default()
+    };
     let started = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
     pad::set_session(Some(Arc::clone(&started)));
     feedback::apply_session(&started);
@@ -380,6 +385,10 @@ fn keep_for_report(event: &SessionEvent) {
         }
         SessionEvent::Rumble(_) | SessionEvent::Triggers(_) => return,
     };
+    // Diagnostic: `RP_STATS_LOG=1` also prints each line (stats every second), for measuring.
+    if std::env::var_os("RP_STATS_LOG").is_some() {
+        eprintln!("{line}");
+    }
     report::note(line);
 }
 

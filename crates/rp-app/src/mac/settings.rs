@@ -55,21 +55,24 @@ fn defaults() -> Option<Retained<NSUserDefaults>> {
     NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))
 }
 
-fn number(key: &str) -> Option<Retained<NSNumber>> {
-    let object = defaults()?.objectForKey(&NSString::from_str(key))?;
-    object.downcast::<NSNumber>().ok()
+/// `key` read as `bool(forKey:)`, `double(forKey:)` and `integer(forKey:)` read it when it is set
+/// at all: a number, or a string such as `YES` or `30` (a `-key value` launch argument is one).
+fn read<T>(key: &str, default: T, get: impl FnOnce(&NSUserDefaults, &NSString) -> T) -> T {
+    let Some(d) = defaults() else { return default };
+    let key = NSString::from_str(key);
+    if d.objectForKey(&key).is_some() { get(&d, &key) } else { default }
 }
 
 pub fn bool(key: &str, default: bool) -> bool {
-    number(key).map_or(default, |n| n.boolValue())
+    read(key, default, |d, k| d.boolForKey(k))
 }
 
 pub fn f64(key: &str, default: f64) -> f64 {
-    number(key).map_or(default, |n| n.doubleValue())
+    read(key, default, |d, k| d.doubleForKey(k))
 }
 
 pub fn int(key: &str, default: i64) -> i64 {
-    number(key).map_or(default, |n| n.integerValue() as i64)
+    read(key, default, |d, k| d.integerForKey(k) as i64)
 }
 
 pub fn string(key: &str, default: &str) -> String {

@@ -388,7 +388,24 @@ impl App {
     /// The stream is up: `finishArrival`. The bar waits for the person.
     pub fn on_streaming(&mut self, format: String) {
         self.format = Some(format);
+        // Settings › Start in Full Screen: the first picture fills the screen, which also lets
+        // the system put it on the display without compositing it (much less to the glass).
+        let first = self.playing_since.is_none();
         self.playing_since.get_or_insert_with(Instant::now);
+        if first && crate::mac::settings::bool(crate::mac::settings::AUTO_FULL_SCREEN, false) && !self.window.is_full_screen() {
+            // Once the window has finished coming in: asked during its opening animation, AppKit
+            // marks it full screen and never moves it there.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                run_on_main(|| {
+                    crate::mac::with_app(|app| {
+                        if !app.window.is_full_screen() {
+                            app.window.toggle_full_screen();
+                        }
+                    })
+                });
+            });
+        }
         // The new session landed: the switching screen goes.
         self.switching_to = None;
         // The first picture opens the connecting screen onto the game; back from reconnecting,

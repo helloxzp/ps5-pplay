@@ -9,7 +9,17 @@
 #[cfg(target_os = "macos")]
 fn main() {
     use rp_app::mac::{Source, Target};
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `-key value` pairs are Cocoa's own (a setting for this run only, NSArgumentDomain): left
+    // to it.
+    let mut args: Vec<String> = Vec::new();
+    let mut all = std::env::args().skip(1);
+    while let Some(a) = all.next() {
+        if a.starts_with('-') && !a.starts_with("--") {
+            all.next();
+        } else {
+            args.push(a);
+        }
+    }
     let target = || -> Result<Option<Target>, String> {
         match args.as_slice() {
             [] => Ok(None),

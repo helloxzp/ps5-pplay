@@ -605,6 +605,10 @@ impl StreamWindow {
         self.window.toggleFullScreen(None);
     }
 
+    pub fn is_full_screen(&self) -> bool {
+        self.window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen)
+    }
+
     pub fn minimize(&self) {
         self.window.miniaturize(None);
     }
