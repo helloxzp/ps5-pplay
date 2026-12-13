@@ -155,6 +155,52 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
 
 // MARK: Page
 
+/// A button's symbol with `.symbolEffect(.bounce.byLayer)` on each press (`pressed` this pass):
+/// it dips, springs past its size and settles. Not under Reduce Motion. `key` keeps buttons apart.
+fn bouncing_symbol(ui: &egui::Ui, key: &str, name: &str, centre: Pos2, tint: Color32, pressed: bool) {
+    let pressed_at = egui::Id::unique(("bounce", key));
+    let now = ui.input(|i| i.time);
+    if pressed && !objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() {
+        ui.ctx().data_mut(|d| d.insert_temp(pressed_at, now));
+    }
+    let since = ui.ctx().data(|d| d.get_temp::<f64>(pressed_at)).map(|t| now - t);
+    if since.is_some_and(|t| t < BOUNCE) {
+        ui.ctx().request_repaint();
+    }
+    let scale = since.map_or(1.0, |t| bounce(t as f32));
+    // The symbol made once at its size, drawn scaled: a texture per frame's size would pile up.
+    if let Some((texture, size)) = ui::symbol(ui.ctx(), name, TITLE3, SYMBOL_SEMIBOLD) {
+        let at = Rect::from_center_size(centre, size * scale);
+        ui.painter().image(texture, at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    }
+}
+
+/// How long a symbol's bounce lasts, in seconds.
+const BOUNCE: f64 = 0.8;
+
+/// The bounce's size at `t` seconds: a damped spring from 1, down to about 0.84 first, a little
+/// past 1 after, and 1 again by the end.
+fn bounce(t: f32) -> f32 {
+    if t >= BOUNCE as f32 {
+        return 1.0;
+    }
+    1.0 - 0.32 * (std::f32::consts::TAU * 1.5 * t).sin() * (-5.0 * t).exp()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_play_symbol_dips_springs_back_and_settles() {
+        let at = |t: f32| super::bounce(t);
+        let lowest = (0..80).map(|i| at(i as f32 / 100.0)).fold(f32::MAX, f32::min);
+        let highest = (0..80).map(|i| at(i as f32 / 100.0)).fold(f32::MIN, f32::max);
+        assert!((0.82..0.9).contains(&lowest), "dips to {lowest}");
+        assert!((1.01..1.08).contains(&highest), "springs to {highest}");
+        assert_eq!(at(0.0), 1.0);
+        assert!((at(0.79) - 1.0).abs() < 0.01 && at(0.8) == 1.0, "no jump at the end");
+    }
+}
+
 fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let painter = ui.painter().clone();
     // `Console.palette`. ponytail: no game's own tone while it plays.
@@ -195,7 +241,8 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let shown = ui::pressed(ui, &response, play, Color32::WHITE, 1.0);
     painter.rect_filled(shown, shown.height() / 2.0, fill);
     let start = shown.center().x - inner / 2.0;
-    paint_symbol(ui, symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(start + 10.0, shown.center().y), Color32::BLACK);
+    let pressed = response.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
+    bouncing_symbol(ui, "play", symbol, pos2(start + 10.0, shown.center().y), Color32::BLACK, pressed);
     painter.galley(pos2(start + 26.0, shown.center().y - words.size().y / 2.0), words, Color32::WHITE);
     if response.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         act(Act::Play(c.id.clone()));
@@ -205,7 +252,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let fill = if response.is_pointer_button_down_on() { Color32::from_white_alpha(77) } else { Color32::from_white_alpha(36) };
     let shown = ui::pressed(ui, &response, more, Color32::WHITE, 1.0);
     painter.circle_filled(more.center(), shown.height() / 2.0, fill);
-    paint_symbol(ui, "ellipsis", TITLE3, SYMBOL_SEMIBOLD, more.center(), Color32::WHITE);
+    bouncing_symbol(ui, "more", "ellipsis", more.center(), Color32::WHITE, response.clicked());
     if response.clicked() {
         act(Act::Menu(c.id.clone(), more));
     }

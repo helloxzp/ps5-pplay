@@ -612,10 +612,16 @@ fn play(id: &str) {
         return;
     }
     settings::set_string(LAST_PLAYED, id);
-    with(|l| {
-        if settings::bool(HIDE_LIBRARY, true) {
-            l.window.window.orderOut(None);
-        }
-        l.save();
-    });
+    with(|l| l.save());
+    // The library steps aside once Play's bounce has been seen, if the game is still on.
+    if settings::bool(HIDE_LIBRARY, true) {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(800));
+            run_on_main(|| {
+                if super::playing() {
+                    with(|l| l.window.window.orderOut(None));
+                }
+            });
+        });
+    }
 }
