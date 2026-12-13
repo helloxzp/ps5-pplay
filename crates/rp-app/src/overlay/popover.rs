@@ -5,12 +5,12 @@
 //!
 //! The app sends the content; which popover is open, and where, is kept here.
 
-use egui::epaint::text::{TextWrapping, VariationCoords};
+use egui::epaint::text::TextWrapping;
 use egui::epaint::{Mesh, Vertex};
 use egui::text::LayoutJob;
 use egui::{
     Area, Color32, Context, FontFamily, FontId, Galley, Id, Order, Painter, Pos2, Rect, Sense,
-    Stroke, TextFormat, Vec2, pos2, vec2,
+    Stroke, Vec2, pos2, vec2,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -428,7 +428,7 @@ fn popup(painter: &Painter, value: &[Span], font: &FontId, right_mid: Pos2) -> R
 /// `s` at `weight` on SF's weight axis, wrapped at `width`.
 pub(super) fn weighted(painter: &Painter, s: &str, font: &FontId, color: Color32, weight: f32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::default();
-    job.append(s, 0.0, TextFormat { font_id: font.clone(), color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
+    job.append(s, 0.0, super::fonts::format(font.clone(), color, weight));
     job.wrap = TextWrapping { max_width: width, ..Default::default() };
     painter.layout_job(job)
 }

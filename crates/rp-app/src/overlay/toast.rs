@@ -47,12 +47,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, toast: Option<&Toast>, icons: &Ico
     let glyph = icons.get(&shown.symbol).copied();
     let taken = glyph.map_or(0.0, |(_, g)| g.x + LABEL_SPACING);
     let mut job = egui::text::LayoutJob::default();
-    job.append(&shown.text, 0.0, egui::TextFormat {
-        font_id: font,
-        color: Color32::WHITE,
-        coords: egui::epaint::text::VariationCoords::new([("wght", SEMIBOLD)]),
-        ..Default::default()
-    });
+    job.append(&shown.text, 0.0, super::fonts::format(font, Color32::WHITE, SEMIBOLD));
     job.wrap = egui::text::TextWrapping {
         max_width: (size.x - 2.0 * (PAD + TOP_GAP) - taken).max(0.0),
         max_rows: 1,

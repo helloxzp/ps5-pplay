@@ -3,9 +3,8 @@
 //! line in a capsule, and the detailed panel, the readout at its timing detail drawn at 0.8 its
 //! size. Both monitors hug the view's right edge, 12 points in.
 
-use egui::epaint::text::VariationCoords;
 use egui::text::LayoutJob;
-use egui::{Color32, CornerRadius, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, TextFormat, Vec2, pos2, vec2};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Galley, Painter, Pos2, Rect, Shape, Vec2, pos2, vec2};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -125,7 +124,7 @@ pub(super) fn readout(painter: &Painter, d: &Detailed, icons: &Icons, detail: De
     let font = |size: f32, family: FontFamily| FontId::new(size * s, family);
     let text = |t: &str, f: FontId, color: Color32, weight: f32, wrap: f32| -> Arc<Galley> {
         let mut job = LayoutJob::default();
-        job.append(t, 0.0, TextFormat { font_id: f, color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
+        job.append(t, 0.0, super::fonts::format(f, color, weight));
         job.wrap.max_width = wrap * s;
         if wrap.is_infinite() {
             job.wrap.max_rows = 1;

@@ -3,11 +3,11 @@
 //! it, and round buttons in a faint white (`glassCircle`). Sizes are the SwiftUI view's points.
 
 use egui::epaint::RectShape;
-use egui::epaint::text::{TextWrapping, VariationCoords};
+use egui::epaint::text::TextWrapping;
 use egui::text::LayoutJob;
 use egui::{
     Area, Color32, Context, CornerRadius, FontFamily, FontId, Galley, Id, LayerId, Order, Painter, Pos2, Rect,
-    Sense, Stroke, StrokeKind, TextFormat, Vec2, pos2, vec2,
+    Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -390,7 +390,7 @@ fn draw_icon(painter: &Painter, texture: egui::TextureId, size: Vec2, center: Po
 /// `s` in semibold on one line, cut with an ellipsis past `width`.
 fn line(painter: &Painter, s: &str, font: &FontId, color: Color32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::default();
-    job.append(s, 0.0, TextFormat { font_id: font.clone(), color, coords: VariationCoords::new([("wght", SEMIBOLD)]), ..Default::default() });
+    job.append(s, 0.0, super::fonts::format(font.clone(), color, SEMIBOLD));
     job.wrap = TextWrapping { max_width: width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     painter.layout_job(job)
 }

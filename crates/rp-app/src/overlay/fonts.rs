@@ -2,10 +2,16 @@
 //! SF Mono for figures, PingFang SC for Chinese. Read from disk at run time, nothing bundled.
 //! PingFang comes in a downloaded font asset whose path changes between systems, so Core Text
 //! finds it by name; its collection holds several faces, picked by PostScript name.
+//!
+//! SF Pro takes any weight on its `wght` axis; PingFang has none, a face per weight. So each
+//! family comes in three, one per PingFang face (Regular, Medium, Semibold), and [`format`]
+//! picks the one for a weight, as the system pairs them: medium Chinese beside SF's medium,
+//! Semibold beside its semibold and bold.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use egui::{FontData, FontDefinitions, FontFamily};
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, TextFormat};
+use egui::epaint::text::VariationCoords;
 use objc2_core_foundation::{CFString, CFURL};
 use objc2_core_text::{CTFont, kCTFontURLAttribute};
 use read_fonts::{FileRef, FontRef, TableProvider, types::NameId};
@@ -14,8 +20,9 @@ use read_fonts::{FileRef, FontRef, TableProvider, types::NameId};
 const SF_PRO: &str = "/System/Library/Fonts/SFNS.ttf";
 const SF_MONO: &str = "/System/Library/Fonts/SFNSMono.ttf";
 const SF_ROUNDED: &str = "/System/Library/Fonts/SFNSRounded.ttf";
-/// Found through Core Text (see the module docs).
-const PINGFANG: &str = "PingFangSC-Regular";
+/// Found through Core Text (see the module docs), lightest first; each with the least weight on
+/// SF's axis it goes beside.
+const PINGFANG: [(&str, f32); 3] = [("PingFangSC-Regular", 0.0), ("PingFangSC-Medium", 500.0), ("PingFangSC-Semibold", 590.0)];
 
 /// The overlay's family for SF Pro text.
 pub(super) const TEXT: &str = "sf";
@@ -39,23 +46,47 @@ pub(crate) fn definitions() -> FontDefinitions {
     let text = add(TEXT, std::fs::read(SF_PRO).ok().map(FontData::from_owned));
     let mono = add(MONO, std::fs::read(SF_MONO).ok().map(FontData::from_owned));
     let rounded = add(ROUNDED, std::fs::read(SF_ROUNDED).ok().map(FontData::from_owned));
-    let cjk = add("pingfang", pingfang());
-    let family = |first: Option<&str>| {
-        first.into_iter().chain(cjk.then_some("pingfang")).map(String::from).collect::<Vec<_>>()
-    };
-    fonts.families.insert(FontFamily::Proportional, family(text.then_some(TEXT)));
-    fonts.families.insert(FontFamily::Monospace, family(mono.then_some(MONO).or(text.then_some(TEXT))));
-    fonts.families.insert(FontFamily::Name(ROUNDED.into()), family(rounded.then_some(ROUNDED).or(text.then_some(TEXT))));
+    let cjk: Vec<bool> = PINGFANG.iter().map(|&(face, _)| add(face, pingfang(face))).collect();
+    for band in 0..PINGFANG.len() {
+        // A face missing on this system: the nearest lighter one.
+        let chinese = PINGFANG[..=band].iter().zip(&cjk).rev().find(|(_, found)| **found).map(|((f, _), _)| *f);
+        let family = |first: Option<&str>| first.into_iter().chain(chinese).map(String::from).collect::<Vec<_>>();
+        fonts.families.insert(family_in(FontFamily::Proportional, band), family(text.then_some(TEXT)));
+        fonts.families.insert(family_in(FontFamily::Monospace, band), family(mono.then_some(MONO).or(text.then_some(TEXT))));
+        fonts.families.insert(family_in(FontFamily::Name(ROUNDED.into()), band), family(rounded.then_some(ROUNDED).or(text.then_some(TEXT))));
+    }
     fonts
 }
 
-/// PingFang SC Regular: its file through Core Text, its face in the collection by name.
-fn pingfang() -> Option<FontData> {
-    let path = font_path(PINGFANG)?;
-    let bytes = std::fs::read(path).ok()?;
-    let index = face_index(&bytes, PINGFANG)?;
-    let mut data = FontData::from_owned(bytes);
-    data.index = index;
+/// `family` for PingFang's `band` (an index of [`PINGFANG`]): itself for Regular, else a named
+/// family of its own.
+fn family_in(family: FontFamily, band: usize) -> FontFamily {
+    if band == 0 {
+        return family;
+    }
+    let base = match &family {
+        FontFamily::Proportional => TEXT,
+        FontFamily::Monospace => MONO,
+        FontFamily::Name(name) => name,
+    };
+    FontFamily::Name(format!("{base}+{}", PINGFANG[band].0).into())
+}
+
+/// Text in `font` at `weight` on SF's weight axis, its Chinese in the PingFang face for that
+/// weight.
+pub(crate) fn format(font: FontId, color: Color32, weight: f32) -> TextFormat {
+    let band = PINGFANG.iter().rposition(|&(_, from)| weight >= from).unwrap_or(0);
+    let font_id = FontId::new(font.size, family_in(font.family, band));
+    TextFormat { font_id, color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() }
+}
+
+/// The PingFang face named `face`: its collection read once for all of them, its index by name.
+fn pingfang(face: &str) -> Option<FontData> {
+    static BYTES: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+    // Kept for the app's life: every egui context's fonts share it.
+    let bytes = (*BYTES.get_or_init(|| Some(&*std::fs::read(font_path(PINGFANG[0].0)?).ok()?.leak())))?;
+    let mut data = FontData::from_static(bytes);
+    data.index = face_index(bytes, face)?;
     Some(data)
 }
 
@@ -93,9 +124,23 @@ mod tests {
     #[test]
     fn the_system_faces_are_found() {
         let fonts = definitions();
-        for name in [TEXT, MONO, "pingfang"] {
+        for name in [TEXT, MONO].into_iter().chain(PINGFANG.map(|(face, _)| face)) {
             assert!(fonts.font_data.contains_key(name), "{name} not found");
         }
-        assert_ne!(fonts.font_data["pingfang"].index, u32::MAX);
+        // Different faces of the one collection.
+        let [regular, _, semibold] = PINGFANG.map(|(face, _)| fonts.font_data[face].index);
+        assert_ne!(regular, semibold);
+    }
+
+    #[test]
+    fn a_heavier_weight_takes_the_heavier_chinese_face() {
+        let fonts = definitions();
+        let chinese = |weight: f32| {
+            let family = format(FontId::proportional(13.0), Color32::WHITE, weight).font_id.family;
+            fonts.families[&family].last().cloned()
+        };
+        assert_eq!(chinese(400.0).as_deref(), Some("PingFangSC-Regular"));
+        assert_eq!(chinese(510.0).as_deref(), Some("PingFangSC-Medium"));
+        assert_eq!(chinese(700.0).as_deref(), Some("PingFangSC-Semibold"));
     }
 }

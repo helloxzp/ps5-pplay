@@ -2,9 +2,8 @@
 //! point. The app sends every word already in the person's language and every figure already
 //! formatted (see [`State`]); this side only draws.
 
-use egui::epaint::text::VariationCoords;
 use egui::text::LayoutJob;
-use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Rect, TextFormat, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Rect, pos2, vec2};
 use serde::Deserialize;
 
 /// The app's view of the overlay, as JSON in the layer's `rpOverlay` key.
@@ -279,7 +278,7 @@ pub(super) fn bounced_icon(ctx: &egui::Context, id: egui::Id, clicked: bool) -> 
 /// `s` in `font` at `weight` on SF's weight axis.
 pub(super) fn text(painter: &Painter, s: &str, font: FontId, color: Color32, weight: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob::default();
-    job.append(s, 0.0, TextFormat { font_id: font, color, coords: VariationCoords::new([("wght", weight)]), ..Default::default() });
+    job.append(s, 0.0, super::fonts::format(font, color, weight));
     painter.layout_job(job)
 }
 

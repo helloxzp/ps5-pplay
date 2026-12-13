@@ -71,12 +71,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, switching: Option<&Switching>) {
 
     let text = |s: &str, size: f32, weight: f32, color: Color32| {
         let mut job = egui::text::LayoutJob::default();
-        job.append(s, 0.0, egui::TextFormat {
-            font_id: FontId::new(size, FontFamily::Proportional),
-            color,
-            coords: egui::epaint::text::VariationCoords::new([("wght", weight)]),
-            ..Default::default()
-        });
+        job.append(s, 0.0, super::fonts::format(FontId::new(size, FontFamily::Proportional), color, weight));
         job.halign = egui::Align::Center;
         painter.layout_job(job)
     };

@@ -12,8 +12,7 @@ use std::cell::RefCell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-use egui::epaint::text::VariationCoords;
-use egui::text::{LayoutJob, TextFormat};
+use egui::text::LayoutJob;
 use egui::{Align, Color32, FontFamily, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSView;
@@ -91,6 +90,7 @@ const BLUE: [f32; 3] = [0.0, 0x70 as f32 / 255.0, 0xD1 as f32 / 255.0];
 /// The accent colour, as the prominent capsule fills.
 const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 const SECONDARY: Color32 = crate::overlay::ui::SECONDARY;
+const SEMIBOLD: f32 = crate::overlay::ui::SEMIBOLD;
 /// The Mac's `.title3`, `.body`; `screenTitle`.
 const TITLE3: f32 = 15.0;
 const BODY: f32 = 13.0;
@@ -152,7 +152,8 @@ fn connecting(ui: &mut egui::Ui, rect: Rect, now: f64, shown: &mut Shown, name: 
     let below = 1.0 - lift;
     let step = galley(ui, step, TITLE3, 400.0, SECONDARY.gamma_multiply(below), room);
     let cancel = tr("Cancel");
-    let button = vec2(galley(ui, &cancel, BODY, 400.0, Color32::WHITE, f32::INFINITY).size().x + 32.0, 28.0);
+    // `glassCapsuleButton`: as wide as its word, 26 either side, 40 tall.
+    let button = vec2(galley(ui, &cancel, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x + 52.0, 40.0);
     let height = title.size().y + 6.0 + step.size().y + 28.0 + button.y;
     let mut y = middle.y - height / 2.0;
     centred(&painter, &title, middle.x, y);
@@ -372,13 +373,17 @@ fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str
     y += title.size().y + 8.0;
     centred(&painter, &message, x, y);
     y += message.size().y + 32.0;
-    let primary = Rect::from_min_size(pos2(x - 140.0, y), vec2(280.0, 40.0));
+    // One width for both, from the longer word, 26 either side: a set, not a full-width bar.
+    let close_title = tr("Close");
+    let word = |s: &str| galley(ui, s, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x;
+    let width = (word(retry).max(word(&close_title)) + 52.0).max(160.0);
+    let primary = Rect::from_min_size(pos2(x - width / 2.0, y), vec2(width, 40.0));
     let close = primary.translate(vec2(0.0, 52.0));
     let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
     if capsule(ui, primary, retry, true, 1.0, true) || enter {
         report("retry");
     }
-    if capsule(ui, close, &tr("Close"), false, 1.0, true) || escape {
+    if capsule(ui, close, &close_title, false, 1.0, true) || escape {
         report("close");
     }
 }
@@ -392,13 +397,14 @@ fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity:
     let fill = match (prominent, response.is_pointer_button_down_on()) {
         (true, false) => ACCENT,
         (true, true) => ACCENT.gamma_multiply(0.75),
-        (false, false) => Color32::from_white_alpha(if response.hovered() { 46 } else { 36 }),
-        (false, true) => Color32::from_white_alpha(70),
+        // `CapsuleButtonStyle`: white at 14%, 30% pressed.
+        (false, false) => Color32::from_white_alpha(36),
+        (false, true) => Color32::from_white_alpha(77),
     };
     let painter = ui.painter();
     painter.rect_filled(rect, rect.height() / 2.0, fill.gamma_multiply(opacity));
-    let weight = if prominent { 590.0 } else { 400.0 };
-    let text = galley(ui, title, BODY, weight, Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
+    // Semibold on every one, as the SwiftUI screen's.
+    let text = galley(ui, title, BODY, SEMIBOLD,Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
     centred(painter, &text, rect.center().x, rect.center().y - text.size().y / 2.0);
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
@@ -410,13 +416,7 @@ fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity:
 fn galley(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, wrap: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob { halign: Align::Center, ..Default::default() };
     job.wrap.max_width = wrap;
-    let format = TextFormat {
-        font_id: FontId::new(size, FontFamily::Proportional),
-        color,
-        coords: VariationCoords::new([("wght", weight)]),
-        ..Default::default()
-    };
-    job.append(s, 0.0, format);
+    job.append(s, 0.0, crate::overlay::fonts::format(FontId::new(size, FontFamily::Proportional), color, weight));
     ui.ctx().fonts_mut(|f| f.layout_job(job))
 }
 
