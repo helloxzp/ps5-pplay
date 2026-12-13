@@ -1,0 +1,51 @@
+# Mac 版改用 Rust 实现
+
+2026-12-13 决定：Mac 版 App 整体改用 Rust 原地重写。
+
+## 范围
+
+- **只做 Mac。** iPad 版暂时保留 SwiftUI。Mac 完成后再评估 iPad。
+- **小组件和快捷指令保留极薄的 Swift。** 桌面小组件（WidgetKit）和快捷指令（App Intents）只能用 Swift 写，这是苹果的限制。两者合计约 250 行，通过 `couchjet://` 链接唤起 Rust App。App 本体不再有 Swift。
+- **原地替换。** 不并行做一个新 App，而是逐块把 Mac 上的 Swift 换成 Rust。迁移期间允许暂时缺功能。
+
+## 现状（2026-12-13）
+
+Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件：
+
+| 部分 | 文件 | 行数 |
+|---|---|---|
+| 串流画面 | StreamView、QuickMenu、PopMenu、MiniWindow、PictureFit、VideoLayer、Toast | 约 5000 |
+| 主机库 | Library、LibraryView、ConsoleDetail、ConsoleEditor、ConsoleTransfer、FirstRun | 约 2300 |
+| 设置 | SettingsView、PictureOptions、ControllerOptions | 约 2100 |
+| 手柄和输入 | Controllers、ButtonMap、PadFocus、BluetoothBattery | 约 2700 |
+| 引擎桥接 | RustEngine、Engine、LANEngine、Pairing、Models、SessionSummary | 约 2400 |
+| 外观 | Gloss、GlassCompat、Backdrop、Sheets | 约 1400 |
+| App 服务 | CouchjetApp、Platform、Intents、UpdateNotice、DiagnosticsReport、LastCrash、PostHog、InstallCount、LocalNetworkAccess、VPN、PSNSignIn、UpdatesPage | 约 1900 |
+| iPad 专用 | TouchPad、PictureInPicture | 约 900，不迁移 |
+
+串流画面的绘制已经全部交给 egui（`crates/rp-media/src/apple/overlay`，见 `stream-overlay-egui.md`）。
+
+## 架构
+
+- **新 crate `crates/rp-app`**：Mac App 的可执行文件。
+  - winit 负责窗口和事件。
+  - 每个窗口一个 CAMetalLayer，egui 用 rp-media 现有的 Metal 绘制器来画（`overlay/paint.rs`）。这样不引入 wgpu，串流窗口和其他窗口走同一套绘制。
+  - 系统接口用 objc2 直接调用：AppKit（菜单、全屏、标题栏、Dock）、GameController（手柄）、AVFoundation（麦克风）、AuthenticationServices（PSN 登录）、UserDefaults、Network（本地网络权限）。
+- **引擎直接调用。** rp-core、rp-media、rp-mic、rp-psn 都在 Rust 进程内调用。Mac 不再需要 rp-ffi 的 Swift 绑定；iPad 继续使用。
+- **可共享的界面部分**（字体、SF Symbols 渲染、毛玻璃、弹窗、菜单、提示条）从 `rp-media/overlay` 移到一个界面 crate，串流浮层和 App 的其他窗口共用。
+- **文案**：在构建时读取 `apps/apple/Sources/Localizable.xcstrings`，生成 Rust 的中英文文案表。Mac 和 iPad 共用同一份文案。
+- **设置**：继续存在 UserDefaults 里，使用相同的键名。用户升级后原有设置保留。
+- **打包**：用脚本把 Rust 可执行文件组装成 `Couchjet.app`，包括 Info.plist、权限声明（entitlements）、图标，并放入由 Xcode 构建的小组件和快捷指令扩展，然后统一签名。
+
+## 阶段
+
+每个阶段都能单独测试、提交。完成一个阶段，就删掉 Mac 上对应的 Swift。
+
+0. **骨架**：`rp-app` 能打开一个 winit 窗口，用 egui 绘制；能打包成 `.app` 并签名启动；SF Symbols 改由 Rust 渲染。
+1. **主机库**：主机列表、发现、唤醒、状态、主机详情、编辑、导入导出、首次启动引导。
+2. **配对和 PSN 登录**：PIN 配对、PSN 网页登录。
+3. **串流窗口**：把 StreamView 的状态、计时和动作处理搬进 Rust。浮层直接读取引擎状态，不再经过 JSON。另外包括连接、重连和失败画面，以及小窗。
+4. **手柄和输入**：GameController、按键映射、手柄焦点导航、键盘鼠标捕获、手柄电量、麦克风。
+5. **设置**：设置窗口、画面选项、手柄选项。
+6. **App 服务**：菜单栏、Dock、更新提示、诊断报告、崩溃上报、统计、本地网络权限、VPN 检测、快速启动，以及唤起 App 的 `couchjet://` 链接。
+7. **收尾**：从 Mac 目标里去掉所有 Swift。Xcode 工程只保留 iPad、小组件和快捷指令。

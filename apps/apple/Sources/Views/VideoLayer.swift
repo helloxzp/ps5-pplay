@@ -29,6 +29,42 @@ final class VideoLayer {
 #if os(macOS)
 /// The SF Symbols the overlay draws, drawn here once each in white and handed to rp-media
 /// (`overlay_set_image`), which tints them.
+/// In full screen, the game window keeps the menu bar and the Dock hidden even with the pointer
+/// at the top edge: the menu bar slid down over the picture (seen 2026-12-13) and took it off
+/// the direct path. In a full-screen space macOS asks only the window's delegate
+/// (`window(_:willUseFullScreenPresentationOptions:)`), and SwiftUI owns that delegate, so the
+/// method is added to its class (or wrapped, if it has one) for the game windows alone.
+@MainActor
+enum FullScreenMenuBar {
+    private static let games = NSHashTable<NSWindow>.weakObjects()
+    private static var classes = Set<ObjectIdentifier>()
+    private typealias Options = @convention(c) (AnyObject, Selector, NSWindow, UInt) -> UInt
+
+    static func hide(in window: NSWindow) {
+        games.add(window)
+        guard let delegate = window.delegate else { return }
+        let cls: AnyClass = type(of: delegate)
+        guard classes.insert(ObjectIdentifier(cls)).inserted else { return }
+        let selector = #selector(NSWindowDelegate.window(_:willUseFullScreenPresentationOptions:))
+        let original = class_getInstanceMethod(cls, selector).map { unsafeBitCast(method_getImplementation($0), to: Options.self) }
+        let block: @convention(block) (AnyObject, NSWindow, UInt) -> UInt = { delegate, window, proposed in
+            let asked = original?(delegate, selector, window, proposed) ?? proposed
+            let game = MainActor.assumeIsolated { games.contains(window) }
+            guard game else { return asked }
+            var options = NSApplication.PresentationOptions(rawValue: asked)
+            options.subtract([.autoHideDock, .autoHideMenuBar])
+            options.formUnion([.fullScreen, .hideDock, .hideMenuBar])
+            return options.rawValue
+        }
+        let imp = imp_implementationWithBlock(block)
+        if let method = class_getInstanceMethod(cls, selector) {
+            method_setImplementation(method, imp)
+        } else {
+            class_addMethod(cls, selector, imp, "Q@:@Q")
+        }
+    }
+}
+
 @MainActor
 enum OverlaySymbols {
     private static var sent = Set<String>()
@@ -147,17 +183,12 @@ struct VideoLayerView: PlatformViewWrapper {
         #if os(macOS)
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            let center = NotificationCenter.default
-            let presentation: [Notification.Name] = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
-                                                     NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
-            for name in [NSWindow.didChangeScreenNotification] + presentation {
-                center.removeObserver(self, name: name, object: nil)
-            }
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
             if let window {
-                center.addObserver(self, selector: #selector(applyScreen), name: NSWindow.didChangeScreenNotification, object: window)
-                for name in presentation {
-                    center.addObserver(self, selector: #selector(applyPresentation), name: name, object: window)
-                }
+                NotificationCenter.default.addObserver(
+                    self, selector: #selector(applyScreen),
+                    name: NSWindow.didChangeScreenNotification, object: window)
+                FullScreenMenuBar.hide(in: window)
             }
             applyScreen()
             compositionWatch?.invalidate()
@@ -167,22 +198,6 @@ struct VideoLayerView: PlatformViewWrapper {
                     MainActor.assumeIsolated { self?.reportComposition() }
                 }
             }
-        }
-
-        /// Full screen and in front, the menu bar and the title bar stay away even with the
-        /// pointer at the top edge: they slid down over the picture (and took it off the direct
-        /// path). The overlay's bar has the window's buttons. Elsewhere, the system's way.
-        @objc private func applyPresentation() {
-            guard let window else { return }
-            let want: NSApplication.PresentationOptions
-            if window.styleMask.contains(.fullScreen) {
-                want = window.isKeyWindow ? [.fullScreen, .hideDock, .hideMenuBar] : [.fullScreen, .autoHideDock, .autoHideMenuBar]
-            } else if NSApp.presentationOptions.contains(.hideMenuBar) {
-                want = []
-            } else {
-                return
-            }
-            if NSApp.presentationOptions != want { NSApp.presentationOptions = want }
         }
 
         /// Polls what the window composites over the picture, with `RP_VERBOSE`.
