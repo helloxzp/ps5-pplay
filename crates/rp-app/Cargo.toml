@@ -40,3 +40,5 @@ objc2-core-haptics = "0.3.2"
 # Settings' PlayStation Network: Sony's sign-in page, and the account it signs in.
 objc2-web-kit = "0.3.2"
 rp-psn = { path = "../rp-psn" }
+# Import and Export: the keys in the settings file are Base64.
+base64 = "0.23"

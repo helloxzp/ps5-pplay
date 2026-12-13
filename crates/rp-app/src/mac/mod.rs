@@ -173,6 +173,8 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
                 cfg.bitrate_kbps.map_or_else(|| "automatic".into(), |k| format!("manual {} Mbps", k / 1000))
             );
             report::begin(model, &firmware, asked, vec![target.name.clone(), host.to_string()]);
+            // A new game: its summary starts here and runs through restarts (Picture changes).
+            *GAME.lock().unwrap_or_else(|e| e.into_inner()) = (host.to_string(), library::Summary::default());
             session = Some(start_session(&window, cfg.clone())?);
             config = Some(cfg);
         }
@@ -273,10 +275,26 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
     Ok(started)
 }
 
+/// The game being played: its console's address and its summary so far.
+static GAME: Mutex<(String, library::Summary)> = Mutex::new((String::new(), library::Summary::EMPTY));
+
 /// The driver thread: the session's events to the main thread, until it ends.
 fn drive(events: Receiver<SessionEvent>) {
     while let Ok(event) = events.recv() {
         keep_for_report(&event);
+        {
+            let mut game = GAME.lock().unwrap_or_else(|e| e.into_inner());
+            match &event {
+                SessionEvent::Stats(s) => game.1.add(s),
+                SessionEvent::Reconnecting => game.1.reconnected(),
+                SessionEvent::NetCheck(c) => game.1.measured(c.clone()),
+                SessionEvent::Ended { .. } => {
+                    let (host, summary) = game.clone();
+                    run_on_main(move || library::remember(&host, summary));
+                }
+                _ => {}
+            }
+        }
         match event {
             SessionEvent::Ended { error } => {
                 if let Some(e) = &error {

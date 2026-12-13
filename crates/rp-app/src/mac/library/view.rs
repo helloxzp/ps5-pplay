@@ -43,6 +43,8 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
         l.sidebar = Some(!shown);
     }
     super::add::draw(ui, rect, l);
+    super::setup::draw(ui, rect, l);
+    super::edit::draw(ui, rect, l);
 }
 
 /// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
@@ -187,31 +189,38 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     }
     let top = hero_bottom + 28.0 + 8.0;
     let half = 300.0;
-    let connection = section(ui, pos2(left, top), half, &connection(l, c), dim(c));
+    let now = ui.input(|i| i.time);
+    if l.testing.is_some() {
+        // The glyph's bars step while it measures.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+    }
+    let connection = section(ui, pos2(left, top), half, &connection(l, c, now));
     let at = if width >= 2.0 * half + 48.0 { pos2(left + half + 48.0, top) } else { pos2(left, top + connection + 16.0) };
-    let pad = controller();
-    section(ui, at, half, &pad, pad.0 == "gamecontroller");
+    section(ui, at, half, &controller());
 }
 
-/// The connection row is greyed for a console that doesn't answer.
-fn dim(c: &Console) -> bool {
-    c.state == State::Unreachable
+/// A section: its symbol (`wifi@0.66` fills two bars of three), headline and lines (each with a
+/// symbol of its own and that symbol's tint, if any), greyed when `dim`; `help` shows on hover.
+struct Section {
+    symbol: String,
+    headline: String,
+    lines: Vec<(Option<(&'static str, Color32)>, String)>,
+    dim: bool,
+    help: String,
 }
 
-/// A section's symbol, headline and lines (each with a symbol of its own and that symbol's
-/// tint, if any): drawn from `at`, `width` wide. Its height.
-type Section = (&'static str, String, Vec<(Option<(&'static str, Color32)>, String)>);
-
-fn section(ui: &mut egui::Ui, at: Pos2, width: f32, (symbol, headline, lines): &Section, dim: bool) -> f32 {
+/// `section` drawn from `at`, `width` wide. Its height.
+fn section(ui: &mut egui::Ui, at: Pos2, width: f32, s: &Section) -> f32 {
     let painter = ui.painter().clone();
-    let color = if dim { SECONDARY } else { Color32::WHITE };
-    let head = ui::text(ui, headline, BODY, SEMIBOLD, color, width - 40.0);
+    let color = if s.dim { SECONDARY } else { Color32::WHITE };
+    let head = ui::text(ui, &s.headline, BODY, SEMIBOLD, color, width - 40.0);
     let first = head.rows.first().map_or(head.size().y, |r| r.height());
-    paint_symbol(ui, symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(at.x + 14.0, at.y + first / 2.0), color);
+    paint_symbol(ui, &s.symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(at.x + 14.0, at.y + first / 2.0), color);
     let left = at.x + 40.0;
     painter.galley(pos2(left, at.y), head.clone(), Color32::WHITE);
     let mut y = at.y + head.size().y + 2.0;
-    for (glyph, line) in lines {
+    let mut widest = head.size().x;
+    for (glyph, line) in &s.lines {
         let words = ui::text(ui, line, BODY, 400.0, SECONDARY, width - 40.0);
         let mut x = left;
         if let Some((glyph, tint)) = glyph {
@@ -221,40 +230,147 @@ fn section(ui: &mut egui::Ui, at: Pos2, width: f32, (symbol, headline, lines): &
             }
         }
         painter.galley(pos2(x, y), words.clone(), Color32::WHITE);
+        widest = widest.max(x - left + words.size().x);
         y += words.size().y + 2.0;
+    }
+    // `.help`: the detail for the curious, over the words.
+    if !s.help.is_empty() {
+        let over = Rect::from_min_max(pos2(left, at.y), pos2(left + widest, y));
+        ui.interact(over, egui::Id::unique(("section help", &s.headline)), Sense::hover()).on_hover_text(&s.help);
     }
     y - at.y
 }
 
-/// `ConnectionSection`, with the quick check's round trip.
-fn connection(l: &Library, c: &Console) -> Section {
-    if c.state == State::Unreachable {
-        return ("wifi.slash", tr("Can’t reach it right now"), vec![]);
+/// `LinkInfo.Quality`, from the quick check's round trip or a game's verdict: its word and the
+/// share of the Wi-Fi glyph's bars it fills.
+#[derive(Clone, Copy, PartialEq)]
+enum Quality {
+    Excellent,
+    Good,
+    Fair,
+    /// Only from a game's verdict, never from a round trip alone.
+    Weak,
+}
+
+impl Quality {
+    fn from_rtt(ms: f32) -> Quality {
+        match ms {
+            m if m < 10.0 => Quality::Excellent,
+            m if m < 25.0 => Quality::Good,
+            _ => Quality::Fair,
+        }
     }
-    if !c.paired {
-        return ("wifi", tr("Set up to check the connection"), vec![]);
+
+    fn from_grade(g: rp_core::Grade) -> Quality {
+        match g {
+            rp_core::Grade::Great => Quality::Excellent,
+            rp_core::Grade::Ok => Quality::Good,
+            rp_core::Grade::Poor => Quality::Weak,
+        }
     }
-    let Some(&(ms, wired)) = l.rtt.get(&c.id).filter(|_| l.testing.as_deref() != Some(c.id.as_str())) else {
-        return ("wifi", tr("Checking connection…"), vec![]);
+
+    fn headline(self) -> String {
+        let label = tr(match self {
+            Quality::Excellent => "Excellent",
+            Quality::Good => "Good",
+            Quality::Fair => "Fair",
+            Quality::Weak => "Weak",
+        });
+        trf("%@ connection", &[&label])
+    }
+
+    fn bars(self) -> f32 {
+        match self {
+            Quality::Excellent => 1.0,
+            Quality::Good => 0.66,
+            Quality::Fair | Quality::Weak => 0.33,
+        }
+    }
+}
+
+/// The Wi-Fi glyph filled to `bars` (0, a third, two thirds or all).
+fn wifi(bars: f32) -> String {
+    format!("wifi@{:.2}", (bars * 3.0).round() / 3.0)
+}
+
+/// `ConnectionSection`: the last game's verdict over the quick check's round trip, and the
+/// last game's line.
+fn connection(l: &Library, c: &Console, now: f64) -> Section {
+    let unreachable = c.state == State::Unreachable;
+    let game = l.last_games.get(&c.id).filter(|_| !unreachable && c.paired);
+    let verdict = game.and_then(|g| g.net_check.as_ref());
+    let testing = l.testing.as_deref() == Some(c.id.as_str());
+    let checking = testing && verdict.is_none();
+    let link = l.rtt.get(&c.id).filter(|_| !testing);
+    let fix = verdict.filter(|v| v.fix != rp_core::Fix::None).map(crate::mac::stream::screen::advice);
+
+    let quality = verdict.map(|v| Quality::from_grade(v.grade)).or(link.map(|&(ms, _)| Quality::from_rtt(ms)));
+    let symbol = if unreachable {
+        "wifi.slash".to_owned()
+    } else if checking {
+        // `.variableColor.iterative`: the bars light one after another while it measures.
+        let step = ((now / 0.3) as i64).rem_euclid(4) as f32;
+        wifi(step / 3.0)
+    } else {
+        wifi(quality.map_or(0.0, Quality::bars))
     };
-    // `LinkInfo`: the quality from the round trip; the picture it would carry.
-    // ponytail: the full Wi-Fi glyph, not filled to the quality's bars.
-    let label = match ms {
-        m if m < 10.0 => "Excellent",
-        m if m < 25.0 => "Good",
-        _ => "Fair",
+    let headline = if let Some(v) = verdict {
+        Quality::from_grade(v.grade).headline()
+    } else if unreachable {
+        tr("Can’t reach it right now")
+    } else if !c.paired {
+        tr("Set up to check the connection")
+    } else if let Some(q) = link.map(|&(ms, _)| Quality::from_rtt(ms)) {
+        q.headline()
+    } else {
+        tr("Checking connection…")
     };
-    let how = tr(if wired { "Connected by cable" } else { "Connected over Wi-Fi" });
-    let picture = tr(if ms < 10.0 { "sharp picture" } else { "clear picture" });
-    let explanation =
-        if label == "Fair" { trf("%@. Games may feel a little delayed.", &[&how]) } else { trf("%@, %@.", &[&how, &picture]) };
-    ("wifi", trf("%@ connection", &[&tr(label)]), vec![(None, explanation)])
+
+    let mut lines = Vec::new();
+    let explanation = if verdict.is_some() {
+        Some(fix.clone().unwrap_or_else(|| tr("Checked the last time you played.")))
+    } else if unreachable {
+        None
+    } else {
+        // `LinkInfo.explanation`: how it is connected, and the picture that carries.
+        link.map(|&(ms, wired)| {
+            let how = tr(if wired { "Connected by cable" } else { "Connected over Wi-Fi" });
+            let picture = tr(if ms < 10.0 { "sharp picture" } else { "clear picture" });
+            if Quality::from_rtt(ms) == Quality::Fair { trf("%@. Games may feel a little delayed.", &[&how]) } else { trf("%@, %@.", &[&how, &picture]) }
+        })
+    };
+    if !checking && let Some(e) = explanation {
+        lines.push((None, e));
+    }
+    if let Some(g) = game.filter(|g| g.worth_showing()) {
+        lines.push((None, trf("Last game: %@", &[&g.line()])));
+        // The verdict's fix is already the line above.
+        if let Some(cause) = g.cause().filter(|c| Some(c) != fix.as_ref()) {
+            lines.push((None, cause));
+        }
+    }
+    // `.help`: the verdict's advice where the row doesn't show it, else the round trip.
+    let help = match (verdict, link) {
+        (Some(v), _) => if fix.is_none() { crate::mac::stream::screen::advice(v) } else { String::new() },
+        (None, Some(&(ms, _))) => {
+            let (height, rate) = (if ms < 10.0 { 1080 } else { 720 }, 60);
+            trf("%@ ms round trip · %lldp · %lld fps", &[&format!("{ms:.1}"), &height, &rate])
+        }
+        _ => String::new(),
+    };
+    Section { symbol, headline, lines, dim: unreachable, help }
 }
 
 /// `ControllerSection`: the pad that drives the console.
 fn controller() -> Section {
     let Some(name) = crate::mac::pad::shown_name() else {
-        return ("gamecontroller", tr("No controller"), vec![(None, tr("Turn it on before you play."))]);
+        return Section {
+            symbol: "gamecontroller".into(),
+            headline: tr("No controller"),
+            lines: vec![(None, tr("Turn it on before you play."))],
+            dim: true,
+            help: String::new(),
+        };
     };
     let line = match crate::mac::pad::battery() {
         Some(b) => {
@@ -267,7 +383,7 @@ fn controller() -> Section {
         }
         None => (None, tr("Ready")),
     };
-    ("gamecontroller.fill", name, vec![line])
+    Section { symbol: "gamecontroller.fill".into(), headline: name, lines: vec![line], dim: false, help: String::new() }
 }
 
 /// `Hero.primaryTitle`.

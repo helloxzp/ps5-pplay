@@ -1,14 +1,17 @@
 //! The library window: Library.swift's list and what it does (search this network, play, the
 //! default console, remove), and LibraryView's window. The page itself is drawn in [`view`].
 //!
-//! ponytail: not carried over yet, each where Library.swift has it: setup (`PairingSheet`; a
-//! console without it can't be played from here), Edit, Import and Export (greyed in the menu),
-//! PlayStation Network (sign-in, play over the internet), Quick Launch, the first-launch page,
-//! Local Network being refused, the connection row's cable or Wi-Fi line, the last game's line,
+//! ponytail: not carried over yet, each where Library.swift has it: setup through the account
+//! and play over the internet, Quick Launch, the first-launch page, Local Network being refused,
 //! and reopening the window from the Dock (closing it with no game open quits).
 
 mod add;
 mod consoles;
+mod edit;
+mod setup;
+mod sheet;
+mod summary;
+mod transfer;
 mod view;
 
 use std::cell::RefCell;
@@ -22,6 +25,7 @@ use super::host::HostWindow;
 use super::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
 use crate::tr::tr;
 use consoles::{Console, State};
+pub(super) use summary::Summary;
 
 struct Library {
     window: HostWindow,
@@ -41,6 +45,18 @@ struct Library {
     sidebar: Option<bool>,
     /// Add PlayStation's sheet, while it is up.
     adding: Option<add::Add>,
+    /// Set Up's sheet, and Edit's.
+    setting_up: Option<setup::Setup>,
+    editing: Option<edit::Edit>,
+    /// Each console's last game since launch (`lastGames`, with its `verdicts`).
+    last_games: HashMap<String, Summary>,
+}
+
+impl Library {
+    /// A sheet is up: one at a time.
+    fn sheet_open(&self) -> bool {
+        self.adding.is_some() || self.setting_up.is_some() || self.editing.is_some()
+    }
 }
 
 thread_local! {
@@ -63,6 +79,11 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let saved = settings::string(SELECTION, "");
     let selection = consoles.iter().find(|c| c.id == saved).or(consoles.first()).map(|c| c.id.clone());
     let default = Some(settings::string(DEFAULT, "")).filter(|d| !d.is_empty());
+    // `RP_SHEET=setup` or `edit` opens that sheet for the selected console, for screenshots.
+    let sheet = std::env::var("RP_SHEET").unwrap_or_default();
+    let selected = consoles.iter().find(|c| Some(&c.id) == selection.as_ref());
+    let setting_up = selected.filter(|_| sheet == "setup").map(|c| setup::Setup::new(c.id.clone()));
+    let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
     watch_close(&window);
     window.show();
     LIBRARY.set(Some(Library {
@@ -78,6 +99,9 @@ pub(super) fn open(mtm: MainThreadMarker) {
         sidebar: None,
         // `RP_ADD=1` opens the sheet at launch, for screenshots.
         adding: std::env::var_os("RP_ADD").map(|_| add::Add::default()),
+        setting_up,
+        editing,
+        last_games: HashMap::new(),
     }));
     scan();
 }
@@ -243,6 +267,15 @@ enum Act {
     Add,
     /// The sheet's address asked.
     Probe(String),
+    /// Set Up's sheet for the console, and Edit's.
+    SetUp(String),
+    Edit(String),
+    /// Sony's sign-in, over the library (Set Up's first step).
+    SignIn,
+    /// Set Up's code for the console at the address.
+    Pair(String, String, String),
+    Import,
+    Export,
 }
 
 /// `ConsoleActions`. Those whose sheets aren't carried over show greyed.
@@ -255,23 +288,26 @@ fn menu(id: String, at: (f64, f64)) {
     };
     let Some(view) = view else { return };
     MENU_FOR.set(Some(id));
-    let greyed = |title: &str| ("-".to_owned(), tr(title), false);
     let rows = [
-        greyed(if paired { "Set Up Again…" } else { "Set Up…" }),
+        ("setup".into(), tr(if paired { "Set Up Again…" } else { "Set Up…" }), false),
         (String::new(), String::new(), false),
         ("default".into(), tr("Set as Default"), default),
-        greyed("Edit…"),
+        ("edit".into(), tr("Edit…"), false),
         ("remove".into(), tr("Remove from List"), false),
         (String::new(), String::new(), false),
         ("add".into(), tr("Add PlayStation…"), false),
-        greyed("Import PlayStations…"),
-        greyed("Export PlayStations…"),
+        ("import".into(), tr("Import PlayStations…"), false),
+        ("export".into(), tr("Export PlayStations…"), false),
     ];
     crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
         let Some(id) = MENU_FOR.take() else { return };
         act(match pick {
+            "setup" => Act::SetUp(id),
             "default" => Act::ToggleDefault(id),
+            "edit" => Act::Edit(id),
             "remove" => Act::Remove(id),
+            "import" => Act::Import,
+            "export" => Act::Export,
             _ => Act::Add,
         });
     });
@@ -318,8 +354,82 @@ fn act(a: Act) {
         Act::SearchAgain => scan(),
         Act::Add => {
             with(|l| {
-                l.adding.get_or_insert_with(add::Add::default);
+                if !l.sheet_open() {
+                    l.adding = Some(add::Add::default());
+                }
                 l.window.redraw();
+            });
+        }
+        Act::SetUp(id) => {
+            with(|l| {
+                if !l.sheet_open() {
+                    l.setting_up = Some(setup::Setup::new(id));
+                }
+                l.window.redraw();
+            });
+        }
+        Act::Edit(id) => {
+            with(|l| {
+                if !l.sheet_open()
+                    && let Some(c) = l.consoles.iter().find(|c| c.id == id)
+                {
+                    l.editing = Some(edit::Edit::new(c));
+                }
+                l.window.redraw();
+            });
+        }
+        Act::SignIn => {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            if let Some(window) = with(|l| l.window.window.clone()) {
+                super::psn::sign_in(mtm, &window, redraw);
+            }
+        }
+        Act::Pair(id, address, code) => {
+            std::thread::spawn(move || {
+                let paired = setup::pair(&address, &code);
+                run_on_main(move || {
+                    with(|l| {
+                        let Some(s) = &mut l.setting_up else { return };
+                        s.pairing = false;
+                        match paired {
+                            Ok(()) => {
+                                s.fade.close();
+                                if let Some(c) = l.consoles.iter_mut().find(|c| c.id == id) {
+                                    c.paired = true;
+                                }
+                                l.save();
+                            }
+                            Err(words) => s.error = Some(words),
+                        }
+                        l.window.redraw();
+                    });
+                    test_connection();
+                });
+            });
+        }
+        Act::Export => {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            if let Some(list) = with(|l| l.consoles.clone()) {
+                transfer::export(mtm, &list);
+            }
+        }
+        Act::Import => {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let Some(text) = transfer::choose(mtm) else { return };
+            let list = with(|l| l.consoles.clone()).unwrap_or_default();
+            std::thread::spawn(move || {
+                let (line, found) = transfer::import(&text, &list);
+                run_on_main(move || {
+                    with(|l| {
+                        l.consoles = consoles::merge(&found, &l.consoles, &[], &[]);
+                        l.save();
+                        l.window.redraw();
+                    });
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        transfer::tell(mtm, &line);
+                    }
+                    scan();
+                });
             });
         }
         Act::Probe(address) => {
@@ -335,6 +445,23 @@ fn act(a: Act) {
             });
         }
     });
+}
+
+/// A game on the console at `address` ended: its summary for the console's page, when it ran
+/// long enough to say something, and its verdict either way.
+pub(super) fn remember(address: &str, game: Summary) {
+    with(|l| {
+        let Some(id) = l.consoles.iter().find(|c| c.address == address).map(|c| c.id.clone()) else { return };
+        if game.worth_showing() || game.net_check.is_some() {
+            l.last_games.insert(id, game);
+        }
+        l.window.redraw();
+    });
+}
+
+/// Draws the library again: the account changed outside a frame (Set Up's sign-in).
+fn redraw() {
+    with(|l| l.window.redraw());
 }
 
 /// `Library.savedSecrets`: every saved console's name, id and address, for the report to cut.

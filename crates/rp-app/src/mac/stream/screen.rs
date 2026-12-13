@@ -240,8 +240,9 @@ fn quality_label(rtt_ms: f32) -> String {
     })
 }
 
-/// RustEngine.swift `advice(_:fix:)`: the verdict in the app's words.
-fn advice(check: &NetCheck) -> String {
+/// RustEngine.swift `advice(_:fix:)`: the verdict in the app's words. The library's page says
+/// it too.
+pub(in crate::mac) fn advice(check: &NetCheck) -> String {
     match check.fix {
         Fix::None if check.grade == Grade::Great => {
             let ms = check.rtt_ms.map(|ms| ms.round().max(1.0) as i64);

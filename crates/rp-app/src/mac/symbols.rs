@@ -37,11 +37,20 @@ fn render(name: &str) -> Option<crate::overlay::link::Image> {
     sized(name, POINT_SIZE, unsafe { NSFontWeightSemibold })
 }
 
-/// `name` at `points` and `weight` (an `NSFontWeight`) in white, as `render`.
+/// `name` at `points` and `weight` (an `NSFontWeight`) in white, as `render`. `wifi@0.66` is
+/// `wifi` with its variable value at 0.66 (`Image(systemName:variableValue:)`): the bars past
+/// it drawn faint.
 pub(super) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
+    let (name, value) = match name.split_once('@') {
+        Some((n, v)) => (n, v.parse::<f64>().ok()),
+        None => (name, None),
+    };
     // SAFETY: plain AppKit calls with valid arguments, on the main thread.
     unsafe {
-        let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
+        let symbol = match value {
+            Some(v) => NSImage::imageWithSystemSymbolName_variableValue_accessibilityDescription(&NSString::from_str(name), v, None)?,
+            None => NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?,
+        };
         let white = NSColor::whiteColor();
         let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, weight)
             .configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(

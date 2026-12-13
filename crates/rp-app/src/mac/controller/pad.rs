@@ -240,7 +240,14 @@ fn display_name(c: &GCController) -> String {
         crate::tr::tr("DualShock 4")
     } else {
         // SAFETY: GameController on the main thread.
-        unsafe { objc2_game_controller::GCDevice::vendorName(c) }.map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string())
+        // "Xbox Wireless Controller" shows as "Xbox", as `ControllerSection` has it.
+        unsafe { objc2_game_controller::GCDevice::vendorName(c) }.map_or_else(
+            || crate::tr::tr("Controller"),
+            |n| {
+                let n = n.to_string();
+                n.strip_suffix(" Wireless Controller").map_or(n.clone(), str::to_owned)
+            },
+        )
     }
 }
 
