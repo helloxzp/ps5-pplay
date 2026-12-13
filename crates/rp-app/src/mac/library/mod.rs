@@ -36,6 +36,8 @@ struct Library {
     /// Mac is on a cable.
     rtt: HashMap<String, (f32, bool)>,
     testing: Option<String>,
+    /// The sidebar shown or hidden by hand; none until then, when it follows the list's length.
+    sidebar: Option<bool>,
 }
 
 thread_local! {
@@ -70,6 +72,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
         empty_searches: 0,
         rtt: HashMap::new(),
         testing: None,
+        sidebar: None,
     }));
     scan();
 }

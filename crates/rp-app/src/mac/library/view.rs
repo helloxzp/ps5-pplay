@@ -24,16 +24,36 @@ const CONNECTION_HEIGHT: f32 = 120.0;
 
 pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     let rect = ui.max_rect();
-    // One console or none doesn't need a list; it opens when a second one turns up.
-    let sidebar = l.consoles.len() > 1;
-    let detail = if sidebar { Rect::from_min_max(pos2(rect.left() + SIDEBAR, rect.top()), rect.max) } else { rect };
+    // One console or none doesn't need a list; it opens when a second one turns up. Toggled by
+    // hand, it is the person's from then on.
+    let shown = l.sidebar.unwrap_or(l.consoles.len() > 1);
+    let open = ui.ctx().animate_bool_with_time(egui::Id::unique("sidebar"), shown, 0.25);
+    let width = SIDEBAR * open;
+    let detail = Rect::from_min_max(pos2(rect.left() + width, rect.top()), rect.max);
     match l.selected().cloned() {
         Some(console) => page(ui, detail, l, &console),
         None => finding(ui, detail, l),
     }
-    if sidebar {
-        list(ui, Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR, rect.bottom())), l);
+    if width > 0.5 {
+        list(ui, Rect::from_min_max(pos2(rect.left() + width - SIDEBAR, rect.top()), pos2(rect.left() + width, rect.bottom())), l);
     }
+    // Beside the window's buttons while the sidebar is closed; at the sidebar's far edge open.
+    let x = 92.0 + (SIDEBAR - 28.0 - 92.0) * open;
+    if toggle(ui, pos2(rect.left() + x, rect.top() + TOOLBAR / 2.0)) {
+        l.sidebar = Some(!shown);
+    }
+}
+
+/// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
+fn toggle(ui: &mut egui::Ui, centre: Pos2) -> bool {
+    let rect = Rect::from_center_size(centre, vec2(32.0, 28.0));
+    let response = ui.interact(rect, egui::Id::unique("toggle sidebar"), Sense::click());
+    if response.hovered() {
+        let alpha = if response.is_pointer_button_down_on() { 40 } else { 22 };
+        ui.painter().rect_filled(rect, 6.0, Color32::from_white_alpha(alpha));
+    }
+    paint_symbol(ui, "sidebar.left", TITLE3, SYMBOL_REGULAR, centre, Color32::from_white_alpha(220));
+    response.clicked()
 }
 
 /// The window's `Gloss` under `rect`, or the flat one if it couldn't be made.
