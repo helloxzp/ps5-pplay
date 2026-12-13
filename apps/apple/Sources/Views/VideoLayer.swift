@@ -404,7 +404,10 @@ struct VideoLayerView: PlatformViewWrapper {
                                                      pixelScale: layerScale * superSampling.factor,
                                                      drawableHeight: superResolution.height)
             else { return }
-            if settling, metal.drawableSize != placed.drawable, metal.drawableSize.width > 0 {
+            // Without MetalFX nothing is built again, and waiting only showed the last drawable
+            // stretched, overlay and all: the window's buttons away from their corner, black
+            // edges where the shape changed.
+            if settling, upscale, metal.drawableSize != placed.drawable, metal.drawableSize.width > 0 {
                 if settleTarget == placed.drawable { return } // already waiting for this size
                 settle?.cancel()
                 settleTarget = placed.drawable
