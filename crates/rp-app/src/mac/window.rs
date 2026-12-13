@@ -42,11 +42,32 @@ const DRAG_STRIP: f64 = 28.0;
 const CLICK_HOLD: f64 = 0.3;
 const CLICK_SLOP: f64 = 4.0;
 
+/// A press in the drag strip: when (the event clock), where on the screen, and where the window
+/// was.
+#[derive(Clone, Copy)]
+struct Press {
+    at: f64,
+    pointer: CGPoint,
+    origin: CGPoint,
+}
+
+impl Press {
+    /// Quick and still, and the window where it was: a click, not a drag.
+    fn is_click(&self, window: &NSWindow) -> bool {
+        let held = objc2_foundation::NSProcessInfo::processInfo().systemUptime() - self.at;
+        let now = NSEvent::mouseLocation();
+        let moved = (now.x - self.pointer.x).hypot(now.y - self.pointer.y);
+        window.frame().origin == self.origin && held <= CLICK_HOLD && moved <= CLICK_SLOP
+    }
+}
+
 thread_local! {
     /// Where the window's events go (main thread).
     static HANDLER: Cell<Option<fn(Event)>> = const { Cell::new(None) };
     /// Draws the picture while the window is resized live (`viewWillStartLiveResize`).
     static RESIZE_TIMER: Cell<Option<Retained<NSTimer>>> = const { Cell::new(None) };
+    /// A press in the drag strip still held as the window drag returned (`mouseDown:`).
+    static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
 }
 
 /// Hands `event` to the app on the next turn of the main loop, never from inside the AppKit
@@ -101,24 +122,26 @@ define_class!(
         fn mouse_down(&self, event: &NSEvent) {
             use crate::overlay::link::{Input, wants_pointer};
             let (x, y) = self.point(event);
+            PRESS.set(None);
             overlay(Input::Button { x, y, pressed: true });
             if wants_pointer() {
                 return;
             }
             let Some(window) = self.window() else { return };
             if f64::from(y) < DRAG_STRIP && !window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-                let before = (window.frame().origin, NSEvent::mouseLocation());
+                let press = Press { at: event.timestamp(), pointer: NSEvent::mouseLocation(), origin: window.frame().origin };
                 window.performWindowDragWithEvent(event);
-                // AppKit took the release.
                 overlay(Input::Button { x, y, pressed: false });
                 // A press held or moved to drag the window is no click, even if the window ends
-                // where it was (the person asked, 2026-12-13): only a quick, still press is.
-                let held = objc2_foundation::NSProcessInfo::processInfo().systemUptime() - event.timestamp();
-                let after = NSEvent::mouseLocation();
-                let moved = (after.x - before.1.x).hypot(after.y - before.1.y);
-                if window.frame().origin != before.0 || held > CLICK_HOLD || moved > CLICK_SLOP {
-                    return;
+                // where it was (the person asked, 2026-12-13): only a quick, still press is. The
+                // drag may still be going on here (the button still down): then it is judged
+                // as it is let go.
+                if NSEvent::pressedMouseButtons() & 1 != 0 {
+                    PRESS.set(Some(press));
+                } else if press.is_click(&window) {
+                    send(Event::Click);
                 }
+                return;
             }
             send(Event::Click);
         }
@@ -127,6 +150,11 @@ define_class!(
         fn mouse_up(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
             overlay(crate::overlay::link::Input::Button { x, y, pressed: false });
+            if let (Some(press), Some(window)) = (PRESS.take(), self.window())
+                && press.is_click(&window)
+            {
+                send(Event::Click);
+            }
         }
 
         #[unsafe(method(rightMouseDown:))]
@@ -357,6 +385,9 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, n: &NSNotification) {
             hide_title_bar_strip(&window_of(n));
+            // Pads stop reporting while another app is in front: the game's trigger effects
+            // again, in case the pad dropped them (`Controllers`, on becoming active).
+            super::feedback::reapply();
         }
 
         #[unsafe(method(windowDidResize:))]
