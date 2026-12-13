@@ -153,9 +153,12 @@ struct StreamView: View {
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(kind)?.isHidden = own
         }
-        // NSTitlebarContainerView, which holds the strip's glass.
+        // NSTitlebarContainerView, which holds the strip's glass. AppKit shows it again now and
+        // then (the window coming to the front, a resize), so this runs again then too
+        // (`TitleBarMoments`).
         close?.superview?.superview?.isHidden = own
     }
+
 
     private func clickedGame() {
         guard let window else { return }
@@ -354,6 +357,7 @@ struct StreamView: View {
                 overlaySetActions(actions: overlayActions)
             }
             .onChange(of: session.phase) { applyTitleBar() }
+            .modifier(TitleBarMoments(window: window, apply: applyTitleBar))
             // After MiniWindow, which shows the window's buttons again as the small window ends.
             .onChange(of: inPiP) { DispatchQueue.main.async { applyTitleBar() } }
         #else
@@ -1915,6 +1919,21 @@ extension NSWindow {
         on(NSWindow.didEndLiveResizeNotification, save)
         on(NSWindow.willEnterFullScreenNotification) { save($0); state.inFullScreen = true }
         on(NSWindow.didExitFullScreenNotification) { state.inFullScreen = false; save($0) }
+    }
+}
+
+/// Runs `apply` when AppKit may have brought `window`'s title bar back: it coming to the
+/// front, a resize, the way out of full screen or the Dock (`StreamView.applyTitleBar`).
+private struct TitleBarMoments: ViewModifier {
+    let window: NSWindow?
+    let apply: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: window)) { _ in apply() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: window)) { _ in apply() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification, object: window)) { _ in apply() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification, object: window)) { _ in apply() }
     }
 }
 
