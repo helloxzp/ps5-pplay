@@ -28,7 +28,7 @@ Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件
 ## 架构
 
 - **新 crate `crates/rp-app`**：Mac App 的可执行文件。
-  - winit 负责窗口和事件。
+  - 窗口和事件直接用 objc2 调 AppKit，不用 winit（2026-12-13 改）。串流窗口要直接控制标题栏、全屏选项、缩放吸附和直出，这些 winit 都隔了一层；rp-cli 和 rp-media 里也已有 objc2 窗口代码。以后做其他平台时，各平台的窗口层本来就要分开写。
   - 每个窗口一个 CAMetalLayer，egui 用 rp-media 现有的 Metal 绘制器来画（`overlay/paint.rs`）。这样不引入 wgpu，串流窗口和其他窗口走同一套绘制。
   - 系统接口用 objc2 直接调用：AppKit（菜单、全屏、标题栏、Dock）、GameController（手柄）、AVFoundation（麦克风）、AuthenticationServices（PSN 登录）、UserDefaults、Network（本地网络权限）。
 - **引擎直接调用。** rp-core、rp-media、rp-mic、rp-psn 都在 Rust 进程内调用。Mac 不再需要 rp-ffi 的 Swift 绑定；iPad 继续使用。
@@ -41,7 +41,7 @@ Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件
 
 每个阶段都能单独测试、提交。完成一个阶段，就删掉 Mac 上对应的 Swift。
 
-0. **骨架**：`rp-app` 能打开一个 winit 窗口，用 egui 绘制；能打包成 `.app` 并签名启动；SF Symbols 改由 Rust 渲染。
+0. **骨架**：`rp-app` 能打开一个窗口，用 egui 绘制；能打包成 `.app` 并签名启动；SF Symbols 改由 Rust 渲染。
 1. **主机库**：主机列表、发现、唤醒、状态、主机详情、编辑、导入导出、首次启动引导。
 2. **配对和 PSN 登录**：PIN 配对、PSN 网页登录。
 3. **串流窗口**：把 StreamView 的状态、计时和动作处理搬进 Rust。浮层直接读取引擎状态，不再经过 JSON。另外包括连接、重连和失败画面，以及小窗。
@@ -49,3 +49,30 @@ Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件
 5. **设置**：设置窗口、画面选项、手柄选项。
 6. **App 服务**：菜单栏、Dock、更新提示、诊断报告、崩溃上报、统计、本地网络权限、VPN 检测、快速启动，以及唤起 App 的 `couchjet://` 链接。
 7. **收尾**：从 Mac 目标里去掉所有 Swift。Xcode 工程只保留 iPad、小组件和快捷指令。
+
+## 进度
+
+### 第 0 阶段（2026-12-13）
+
+`crates/rp-app` 已建好，可执行文件名为 `couchjet`：
+
+- `couchjet <主机地址> <配对文件>`：连接主机串流，配对文件用 `rp` 的（`~/.config/rp/<id>.regist`）。
+- `couchjet --clip <文件.h265>`：循环播放本地片段，不连接主机，用来检查窗口和浮层。
+- `crates/rp-app/bundle.sh`：打包成 `tmp/rp-app/Couchjet RS.app`，临时签名。暂用独立的包标识 `dev.couchjet.rs`，与现有 App 并存；第 7 阶段换成 `dev.couchjet.app`。
+
+窗口（`src/mac/window.rs`）：
+
+- 没有系统标题栏，窗口按钮由浮层画在画面里，画面上方不盖任何东西，窗口模式也能直出。
+- 顶部 28 点可拖动窗口。
+- 全屏时彻底隐藏菜单栏和程序坞。
+- 拖动缩放时在接近 16:9 时吸附（`src/snap.rs`）。
+- 进出全屏的动画期间不画浮层。
+- 左键点击切换串流栏，右键暂时只显示串流栏。
+
+SF Symbols 由 Rust 用 AppKit 渲染（`src/mac/symbols.rs`）。
+
+### 下一步：第 3 阶段
+
+- 快捷菜单、性能监视器、提示条、连接与失败画面。
+- 由 Swift App 调用 Rust 打开串流窗口：手柄输入暂时仍由 Swift 的 `Controllers` 传给引擎。
+- 达到现有功能后，删除 `StreamView`、`VideoLayer`、`QuickMenu`、`PopMenu`、`Toast` 等 Swift 文件。

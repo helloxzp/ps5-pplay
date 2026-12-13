@@ -2040,6 +2040,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rp-app"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "rp-core",
+ "rp-media",
+ "serde_json",
+]
+
+[[package]]
 name = "rp-audio"
 version = "0.1.0"
 dependencies = [

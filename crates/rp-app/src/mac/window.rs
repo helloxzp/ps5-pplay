@@ -1,0 +1,326 @@
+//! The stream window: an NSWindow without a title bar of its own (the overlay draws the
+//! window's buttons into the picture, so nothing sits over the layer and the picture can go
+//! straight to the display), a view that hosts the `CAMetalLayer` and reports the pointer, and
+//! the window's delegate: full screen without the menu bar, 16:9 snapping, closing.
+
+use std::cell::Cell;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplicationPresentationOptions, NSBackingStoreType, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
+    NSWindowTitleVisibility,
+};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
+use objc2_quartz_core::{CALayer, CAMetalLayer};
+
+/// What the window reports to the app, on the main thread.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    /// A click on the picture, not on the overlay's buttons.
+    Click,
+    /// A right click on the picture.
+    RightClick,
+    /// The window starts going into or out of full screen (`true`) or has arrived (`false`).
+    FullScreenMoving(bool),
+    /// The person closed the window.
+    Closed,
+}
+
+/// The strip a title bar would have: it drags the window.
+const DRAG_STRIP: f64 = 28.0;
+
+thread_local! {
+    /// Where the window's events go (main thread).
+    static HANDLER: Cell<Option<fn(Event)>> = const { Cell::new(None) };
+}
+
+fn send(event: Event) {
+    if let Some(handler) = HANDLER.get() {
+        handler(event);
+    }
+}
+
+fn overlay(input: rp_media::apple::stream_overlay::Input) {
+    rp_media::apple::stream_overlay::push(input);
+}
+
+define_class!(
+    /// Hosts the `CAMetalLayer`, with its origin at the top left as the overlay's.
+    // SAFETY: NSView has no subclassing requirements; no Drop.
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RPStreamPictureView"]
+    struct PictureView;
+
+    impl PictureView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.moved(event);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.moved(event);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            overlay(rp_media::apple::stream_overlay::Input::Left);
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            use rp_media::apple::stream_overlay::{Input, wants_pointer};
+            let (x, y) = self.point(event);
+            overlay(Input::Button { x, y, pressed: true });
+            if wants_pointer() {
+                return;
+            }
+            let Some(window) = self.window() else { return };
+            if f64::from(y) < DRAG_STRIP && !window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                let before = window.frame().origin;
+                window.performWindowDragWithEvent(event);
+                // AppKit took the release.
+                overlay(Input::Button { x, y, pressed: false });
+                if window.frame().origin != before {
+                    return;
+                }
+            }
+            send(Event::Click);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let (x, y) = self.point(event);
+            overlay(rp_media::apple::stream_overlay::Input::Button { x, y, pressed: false });
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, _event: &NSEvent) {
+            send(Event::RightClick);
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            overlay(rp_media::apple::stream_overlay::Input::Scroll {
+                dx: event.scrollingDeltaX() as f32,
+                dy: event.scrollingDeltaY() as f32,
+            });
+        }
+
+        #[unsafe(method(viewDidChangeBackingProperties))]
+        fn did_change_backing(&self) {
+            if let (Some(window), Some(layer)) = (self.window(), self.layer()) {
+                layer.setContentsScale(window.backingScaleFactor());
+            }
+        }
+    }
+);
+
+impl PictureView {
+    fn moved(&self, event: &NSEvent) {
+        let (x, y) = self.point(event);
+        overlay(rp_media::apple::stream_overlay::Input::Moved { x, y });
+    }
+
+    /// The event's place in the view's points, from the top left.
+    fn point(&self, event: &NSEvent) -> (f32, f32) {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        (p.x as f32, p.y as f32)
+    }
+}
+
+/// The delegate's state: the window's size as the resize began.
+#[derive(Default)]
+struct DelegateIvars {
+    snapping: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; no Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RPStreamWindowDelegate"]
+    #[ivars = DelegateIvars]
+    struct Delegate;
+
+    // SAFETY: no requirements.
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    // SAFETY: the signatures match NSWindowDelegate's.
+    unsafe impl NSWindowDelegate for Delegate {
+        /// Full screen hides the menu bar and the Dock for good, not just until the pointer
+        /// comes near (the menu bar sliding down over the picture kept it from the display).
+        #[unsafe(method(window:willUseFullScreenPresentationOptions:))]
+        fn full_screen_options(
+            &self,
+            _window: &NSWindow,
+            proposed: NSApplicationPresentationOptions,
+        ) -> NSApplicationPresentationOptions {
+            (proposed - NSApplicationPresentationOptions::AutoHideDock - NSApplicationPresentationOptions::AutoHideMenuBar)
+                | NSApplicationPresentationOptions::FullScreen
+                | NSApplicationPresentationOptions::HideDock
+                | NSApplicationPresentationOptions::HideMenuBar
+        }
+
+        #[unsafe(method(windowWillResize:toSize:))]
+        fn will_resize(&self, window: &NSWindow, proposed: CGSize) -> CGSize {
+            if !self.ivars().snapping.get() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                return proposed;
+            }
+            let now = window.frame().size;
+            let (width, height) = crate::snap::snapped((proposed.width, proposed.height), (now.width, now.height));
+            CGSize::new(width, height)
+        }
+
+        #[unsafe(method(windowWillEnterFullScreen:))]
+        fn will_enter(&self, _n: &NSNotification) {
+            send(Event::FullScreenMoving(true));
+        }
+
+        #[unsafe(method(windowDidEnterFullScreen:))]
+        fn did_enter(&self, _n: &NSNotification) {
+            send(Event::FullScreenMoving(false));
+        }
+
+        #[unsafe(method(windowWillExitFullScreen:))]
+        fn will_exit(&self, _n: &NSNotification) {
+            send(Event::FullScreenMoving(true));
+        }
+
+        #[unsafe(method(windowDidExitFullScreen:))]
+        fn did_exit(&self, _n: &NSNotification) {
+            send(Event::FullScreenMoving(false));
+            hide_title_bar_strip(&_n.object().and_then(|o| o.downcast::<NSWindow>().ok()));
+        }
+
+        #[unsafe(method(windowWillClose:))]
+        fn will_close(&self, _n: &NSNotification) {
+            send(Event::Closed);
+        }
+    }
+);
+
+/// The title bar's container (the strip's glass, empty here), which AppKit can put back over
+/// the picture: hidden, so the window can go straight to the display.
+fn hide_title_bar_strip(window: &Option<Retained<NSWindow>>) {
+    let Some(window) = window else { return };
+    // SAFETY: plain view hierarchy reads on the main thread.
+    let strip = unsafe {
+        window
+            .standardWindowButton(NSWindowButton::CloseButton)
+            .and_then(|b| b.superview())
+            .and_then(|v| v.superview())
+    };
+    if let Some(strip) = strip {
+        strip.setHidden(true);
+    }
+}
+
+/// The stream window. Main thread only; the window lives as long as this does.
+pub struct StreamWindow {
+    pub window: Retained<NSWindow>,
+    layer: Retained<CAMetalLayer>,
+    _view: Retained<PictureView>,
+    _delegate: Retained<Delegate>,
+}
+
+impl StreamWindow {
+    /// Opens a `width` × `height` point window titled `title`; its events go to `handler`.
+    pub fn open(mtm: MainThreadMarker, title: &str, width: f64, height: f64, handler: fn(Event)) -> Self {
+        HANDLER.set(Some(handler));
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::FullSizeContentView;
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
+        // SAFETY: plain initialiser with valid arguments, on the main thread.
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                rect,
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str(title));
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
+        for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(b) = window.standardWindowButton(button) {
+                b.setHidden(true);
+            }
+        }
+
+        let view: Retained<PictureView> = {
+            let alloc = PictureView::alloc(mtm).set_ivars(());
+            // SAFETY: NSView's designated initialiser.
+            unsafe { msg_send![super(alloc), initWithFrame: rect] }
+        };
+        // A layer-hosting view: the layer first, then layer backing. AppKit keeps the layer
+        // sized to the view, and the layer sizes its drawables from its bounds and scale.
+        let layer = CAMetalLayer::new();
+        layer.setContentsScale(window.backingScaleFactor());
+        let as_layer: &CALayer = &layer;
+        view.setLayer(Some(as_layer));
+        view.setWantsLayer(true);
+        let options = NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
+        let owner: &AnyObject = &view;
+        // SAFETY: plain initialiser; the view owns the area and outlives it.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(<NSTrackingArea as objc2::AnyThread>::alloc(), rect, options, Some(owner), None)
+        };
+        view.addTrackingArea(&area);
+        window.setContentView(Some(&view));
+
+        let delegate: Retained<Delegate> = {
+            let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars { snapping: Cell::new(true) });
+            // SAFETY: NSObject's initialiser.
+            unsafe { msg_send![super(alloc), init] }
+        };
+        window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        window.center();
+        window.makeKeyAndOrderFront(None);
+        hide_title_bar_strip(&Some(window.clone()));
+        Self { window, layer, _view: view, _delegate: delegate }
+    }
+
+    /// The window's `CAMetalLayer *`, for `VtMetalSink::with_layer`.
+    pub fn layer_ptr(&self) -> *mut std::ffi::c_void {
+        Retained::as_ptr(&self.layer).cast_mut().cast()
+    }
+
+    pub fn toggle_full_screen(&self) {
+        self.window.toggleFullScreen(None);
+    }
+
+    pub fn minimize(&self) {
+        self.window.miniaturize(None);
+    }
+
+    pub fn is_full_screen(&self) -> bool {
+        self.window.styleMask().contains(NSWindowStyleMask::FullScreen)
+    }
+}
