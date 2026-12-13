@@ -62,6 +62,43 @@ enum FullScreenMenuBar {
         } else {
             class_addMethod(cls, selector, imp, "Q@:@Q")
         }
+        snapWhileResizing(cls)
+    }
+
+    private typealias Resize = @convention(c) (AnyObject, Selector, NSWindow, NSSize) -> NSSize
+
+    /// A game window being resized near 16:9 snaps to it, the picture's shape, so no black
+    /// edges are left.
+    private static func snapWhileResizing(_ cls: AnyClass) {
+        let selector = #selector(NSWindowDelegate.windowWillResize(_:to:))
+        let original = class_getInstanceMethod(cls, selector).map { unsafeBitCast(method_getImplementation($0), to: Resize.self) }
+        let block: @convention(block) (AnyObject, NSWindow, NSSize) -> NSSize = { delegate, window, proposed in
+            let asked = original?(delegate, selector, window, proposed) ?? proposed
+            let game = MainActor.assumeIsolated { games.contains(window) }
+            guard game else { return asked }
+            return snapped(asked, from: window.frame.size)
+        }
+        let imp = imp_implementationWithBlock(block)
+        if let method = class_getInstanceMethod(cls, selector) {
+            method_setImplementation(method, imp)
+        } else {
+            class_addMethod(cls, selector, imp, "{CGSize=dd}@:@{CGSize=dd}")
+        }
+    }
+
+    /// How near 16:9 a window must come, in points of the side that follows, to snap.
+    static let snapRange: CGFloat = 24
+
+    /// `proposed` at 16:9 when within `snapRange` of it. The side the person moves leads (the
+    /// one that changed more from `current`); the other follows.
+    static func snapped(_ proposed: NSSize, from current: NSSize) -> NSSize {
+        let widthLeads = abs(proposed.width - current.width) >= abs(proposed.height - current.height)
+        if widthLeads {
+            let height = (proposed.width * 9 / 16).rounded()
+            return abs(height - proposed.height) <= snapRange ? NSSize(width: proposed.width, height: height) : proposed
+        }
+        let width = (proposed.height * 16 / 9).rounded()
+        return abs(width - proposed.width) <= snapRange ? NSSize(width: width, height: proposed.height) : proposed
     }
 }
 
