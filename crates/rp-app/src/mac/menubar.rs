@@ -31,6 +31,34 @@ pub struct Hooks {
 thread_local! {
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static TARGET: RefCell<Option<Retained<Target>>> = const { RefCell::new(None) };
+    /// Where a popped-up menu's row goes while it is up.
+    static POPUP: Cell<Option<fn(&str)>> = const { Cell::new(None) };
+}
+
+/// A menu of `rows` (`(id, title, checked)`, an empty id a line between groups) popped up at
+/// `at` (points from `view`'s top left), its row picked sent to `pick`. Returns once the menu is
+/// gone.
+pub fn pop_up(view: &objc2_app_kit::NSView, at: (f64, f64), rows: &[(&str, String, bool)], pick: fn(&str)) {
+    let mtm = MainThreadMarker::from(view);
+    let Some(target) = TARGET.with_borrow(Clone::clone) else { return };
+    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+    menu.setAutoenablesItems(false);
+    for (id, title, checked) in rows {
+        if id.is_empty() {
+            menu.addItem(&NSMenuItem::separatorItem(mtm));
+            continue;
+        }
+        let item = new_item(mtm, title, "", NSEventModifierFlags::Command);
+        item.setState(if *checked { NSControlStateValueOn } else { NSControlStateValueOff });
+        aim(&item, id, &target);
+        menu.addItem(&item);
+    }
+    // The view's y runs up unless it is flipped.
+    let y = if view.isFlipped() { at.1 } else { view.bounds().size.height - at.1 };
+    POPUP.set(Some(pick));
+    // The menu's run loop is modal: its pick has run by the time this returns.
+    menu.popUpMenuPositioningItem_atLocation_inView(None, objc2_core_foundation::CGPoint::new(at.0, y), Some(view));
+    POPUP.set(None);
 }
 
 define_class!(
@@ -56,8 +84,11 @@ define_class!(
     impl Target {
         #[unsafe(method(pick:))]
         fn pick(&self, sender: &NSMenuItem) {
-            let id = sender.representedObject().and_then(|o| o.downcast::<NSString>().ok());
-            if let (Some(id), Some(hooks)) = (id, HOOKS.get()) {
+            let Some(id) = sender.representedObject().and_then(|o| o.downcast::<NSString>().ok()) else { return };
+            // A menu popped up by a page answers to it; the menu bar's to the stream.
+            if let Some(pick) = POPUP.get() {
+                pick(&id.to_string());
+            } else if let Some(hooks) = HOOKS.get() {
                 (hooks.pick)(&id.to_string());
             }
         }

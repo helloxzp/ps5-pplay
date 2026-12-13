@@ -30,6 +30,14 @@ pub const HDR_COLOR_RANGE: &str = "picture.color.hdrRange";
 pub const SUPER_RESOLUTION: &str = "picture.superResolution";
 pub const SUPER_SAMPLING: &str = "picture.superSampling";
 
+/// Library.swift's memory: the consoles (JSON, `KnownConsoles`), the one shown, the one played last.
+pub const LIBRARY_CONSOLES: &str = "library.consoles";
+pub const LIBRARY_SELECTION: &str = "library.selection";
+pub const LIBRARY_LAST_PLAYED: &str = "library.lastPlayed";
+pub const LIBRARY_DEFAULT: &str = "library.defaultConsole";
+/// Settings › Hide Library While Playing.
+pub const HIDE_LIBRARY: &str = "stream.hideLibrary";
+
 fn defaults() -> Option<Retained<NSUserDefaults>> {
     NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))
 }
@@ -78,6 +86,18 @@ pub fn set_f64(key: &str, value: f64) {
 pub fn set_int(key: &str, value: i64) {
     if let Some(d) = defaults() {
         d.setInteger_forKey(value as isize, &NSString::from_str(key));
+    }
+}
+
+/// The bytes kept at `key` (`UserDefaults.data(forKey:)`).
+pub fn data(key: &str) -> Option<Vec<u8>> {
+    Some(defaults()?.dataForKey(&NSString::from_str(key))?.to_vec())
+}
+
+pub fn set_data(key: &str, value: &[u8]) {
+    if let Some(d) = defaults() {
+        // SAFETY: an NSData, which property lists take.
+        unsafe { d.setObject_forKey(Some(&objc2_foundation::NSData::with_bytes(value)), &NSString::from_str(key)) };
     }
 }
 

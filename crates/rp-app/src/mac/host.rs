@@ -14,10 +14,10 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSWorkspace,
+    NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSToolbar, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle, NSWorkspace,
 };
-use objc2_core_foundation::{CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSString, NSTimer, NSURL};
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
@@ -418,5 +418,50 @@ impl Drop for Host {
     fn drop(&mut self) {
         // The timer's block holds the view: stopped, both go.
         self.timer.invalidate();
+    }
+}
+
+/// A window of egui content.
+pub struct HostWindow {
+    pub window: Retained<NSWindow>,
+    host: Host,
+}
+
+impl HostWindow {
+    /// A `width` × `height` point window titled `title`, no smaller than `min`, drawn by `draw`,
+    /// with the taller title bar of a window with a unified toolbar, as SwiftUI's library.
+    pub fn open(mtm: MainThreadMarker, title: &str, (width, height): (f64, f64), min: (f64, f64), draw: Draw) -> Option<Self> {
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::FullSizeContentView;
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
+        // SAFETY: plain initialiser with valid arguments, on the main thread.
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
+        };
+        // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(&NSString::from_str(title));
+        window.setTitlebarAppearsTransparent(true);
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setToolbar(Some(&NSToolbar::new(mtm)));
+        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        window.setContentMinSize(CGSize::new(min.0, min.1));
+        let host = Host::new(mtm, rect, true, draw)?;
+        window.setContentView(Some(&host.view));
+        window.makeFirstResponder(Some(&host.view));
+        window.center();
+        Some(Self { window, host })
+    }
+
+    /// Something the drawing reads changed: a frame now.
+    pub fn redraw(&self) {
+        self.host.redraw();
+    }
+
+    pub fn show(&self) {
+        self.window.makeKeyAndOrderFront(None);
     }
 }

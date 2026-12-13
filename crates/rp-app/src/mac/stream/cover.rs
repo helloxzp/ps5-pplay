@@ -12,13 +12,13 @@ use std::cell::RefCell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-use egui::text::LayoutJob;
-use egui::{Align, Color32, FontFamily, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
+use egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
 use crate::mac::host::Host;
+use crate::mac::ui::{Message, Palette, SCREEN_TITLE, SECONDARY, TITLE3, button_size, capsule, centred, galley};
 use crate::tr::tr;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,14 +87,6 @@ fn report(id: &'static str) {
 const INK: Color32 = Color32::from_rgb(3, 5, 9);
 /// `Color.playStationBlue`.
 const BLUE: [f32; 3] = [0.0, 0x70 as f32 / 255.0, 0xD1 as f32 / 255.0];
-/// The accent colour, as the prominent capsule fills.
-const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
-const SECONDARY: Color32 = crate::overlay::ui::SECONDARY;
-const SEMIBOLD: f32 = crate::overlay::ui::SEMIBOLD;
-/// The Mac's `.title3`, `.body`; `screenTitle`.
-const TITLE3: f32 = 15.0;
-const BODY: f32 = 13.0;
-const SCREEN_TITLE: f32 = 32.0;
 
 fn draw(ui: &mut egui::Ui, shown: &mut Shown) {
     let rect = ui.ctx().content_rect();
@@ -352,83 +344,18 @@ fn reconnecting(ui: &mut egui::Ui, rect: Rect, now: f64) {
 // MARK: Failed
 
 fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str) {
-    let painter = ui.painter().clone();
-    // `Backdrop(palette: .offline, quiet: true)`, flat.
-    let mut mesh = Mesh::default();
-    let (top, bottom) = (Color32::from_rgb(0x1D, 0x1C, 0x1B), Color32::from_rgb(0x0B, 0x0B, 0x0B));
-    for (p, c) in [(rect.left_top(), top), (rect.right_top(), top), (rect.left_bottom(), bottom), (rect.right_bottom(), bottom)] {
-        mesh.colored_vertex(p, c);
-    }
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    painter.add(Shape::mesh(mesh));
-
-    let title = galley(ui, title, SCREEN_TITLE, 700.0, Color32::WHITE, rect.width() - 80.0);
-    let message = galley(ui, message, BODY, 400.0, SECONDARY, 380.0);
-    let height = title.size().y + 8.0 + message.size().y + 32.0 + 40.0 + 12.0 + 40.0;
-    let mut y = (rect.center().y - height / 2.0).max(rect.top() + 40.0);
-    let x = rect.center().x;
-    centred(&painter, &title, x, y);
-    y += title.size().y + 8.0;
-    centred(&painter, &message, x, y);
-    y += message.size().y + 32.0;
-    let close_title = tr("Close");
-    let size = button_size(ui, &[retry, &close_title]);
-    let primary = Rect::from_min_size(pos2(x - size.x / 2.0, y), size);
-    let close = primary.translate(vec2(0.0, 52.0));
-    let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-    if capsule(ui, primary, retry, true, 1.0, true) || enter {
-        report("retry");
-    }
-    if capsule(ui, close, &close_title, false, 1.0, true) || escape {
-        report("close");
-    }
-}
-
-// MARK: Pieces
-
-/// Every cover button's size (`glassCapsuleButton`, 40 tall): the longest of `words` with 26
-/// either side, and no narrower than 160, so Cancel and the failure's pair are one width.
-fn button_size(ui: &egui::Ui, words: &[&str]) -> Vec2 {
-    let widest = words.iter().map(|s| galley(ui, s, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x).fold(0.0, f32::max);
-    vec2((widest + 52.0).max(160.0), 40.0)
-}
-
-/// A capsule button: the accent's when `prominent`, else plain translucent white. True when
-/// clicked.
-fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity: f32, enabled: bool) -> bool {
-    let response = ui.interact(rect, egui::Id::unique(("cover", title)), if enabled { Sense::click() } else { Sense::hover() });
-    let fill = match (prominent, response.is_pointer_button_down_on()) {
-        (true, false) => ACCENT,
-        (true, true) => ACCENT.gamma_multiply(0.75),
-        // `CapsuleButtonStyle`: white at 14%, 30% pressed.
-        (false, false) => Color32::from_white_alpha(36),
-        (false, true) => Color32::from_white_alpha(77),
+    let close = tr("Close");
+    let screen = Message {
+        palette: Palette::OFFLINE,
+        title,
+        progress: None,
+        message: Some(message),
+        steps: &[],
+        buttons: &[("retry", retry), ("close", &close)],
     };
-    let painter = ui.painter();
-    painter.rect_filled(rect, rect.height() / 2.0, fill.gamma_multiply(opacity));
-    // Semibold on every one, as the SwiftUI screen's.
-    let text = galley(ui, title, BODY, SEMIBOLD,Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
-    centred(painter, &text, rect.center().x, rect.center().y - text.size().y / 2.0);
-    if enabled && response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+    if let Some(id) = crate::mac::ui::message(ui, rect, &screen) {
+        report(id);
     }
-    response.clicked()
-}
-
-/// `s` centred in lines no wider than `wrap`, at `size` and `weight` on SF's weight axis.
-fn galley(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, wrap: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = LayoutJob { halign: Align::Center, ..Default::default() };
-    job.wrap.max_width = wrap;
-    job.append(s, 0.0, crate::overlay::fonts::format(FontId::new(size, FontFamily::Proportional), color, weight));
-    ui.ctx().fonts_mut(|f| f.layout_job(job))
-}
-
-/// `galley` with its middle at `x` and its top at `y`. A centred layout's lines sit about x = 0,
-/// so its rect starts left of zero: placed by its own rect, not its size.
-fn centred(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, x: f32, y: f32) {
-    let rect = galley.rect;
-    painter.galley(pos2(x - rect.center().x, y - rect.top()), galley.clone(), Color32::WHITE);
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {

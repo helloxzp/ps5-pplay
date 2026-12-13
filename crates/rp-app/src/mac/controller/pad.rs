@@ -110,6 +110,11 @@ pub(super) fn primary() -> Option<Retained<GCController>> {
     pick(true).or_else(|| pick(false)).or_else(|| all.first().cloned())
 }
 
+/// The primary pad's name (`Pad.displayName`), if one is connected. Main thread.
+pub fn shown_name() -> Option<String> {
+    primary().map(|c| display_name(&c))
+}
+
 /// The primary pad's charge as `Controllers.refresh` reads it. A state GameController doesn't
 /// know means it couldn't read the pad (an Xbox pad over Bluetooth reports 0 then): the charge
 /// Bluetooth read, else none. Main thread.

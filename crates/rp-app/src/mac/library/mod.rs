@@ -1,0 +1,317 @@
+//! The library window: Library.swift's list and what it does (search this network, play, the
+//! default console, remove), and LibraryView's window. The page itself is drawn in [`view`].
+//!
+//! ponytail: not carried over yet, each where Library.swift has it: setup (`PairingSheet`; a
+//! console without it can't be played from here), Add PlayStation, Edit, Import and Export,
+//! PlayStation Network (sign-in, play over the internet), Quick Launch, the first-launch page,
+//! Local Network being refused, the connection row's cable or Wi-Fi line, the last game's line,
+//! and reopening the window from the Dock (closing it with no game open quits).
+
+mod consoles;
+mod view;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use objc2::MainThreadMarker;
+use rp_media::apple::window::run_on_main;
+
+use super::host::HostWindow;
+use super::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
+use crate::tr::tr;
+use consoles::{Console, State};
+
+struct Library {
+    window: HostWindow,
+    consoles: Vec<Console>,
+    selection: Option<String>,
+    default: Option<String>,
+    scanning: bool,
+    /// A search has finished since launch: a console that didn't answer is offline, not unknown.
+    scanned: bool,
+    /// Searches while the list is empty (`keepSearchingWhileEmpty`).
+    empty_searches: u32,
+    /// The quick connection check: each console's round trip in milliseconds, and whether this
+    /// Mac is on a cable.
+    rtt: HashMap<String, (f32, bool)>,
+    testing: Option<String>,
+}
+
+thread_local! {
+    static LIBRARY: RefCell<Option<Library>> = const { RefCell::new(None) };
+}
+
+/// `f` on the library, if there is one and it isn't in use (a frame being drawn).
+fn with<R>(f: impl FnOnce(&mut Library) -> R) -> Option<R> {
+    LIBRARY.with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.as_mut().map(f)))
+}
+
+/// Opens the library window and searches this network.
+pub(super) fn open(mtm: MainThreadMarker) {
+    let draw = Box::new(|ui: &mut egui::Ui| {
+        // Skipped while the library is in use; it asks for the frame again when done.
+        with(|l| view::draw(ui, l));
+    });
+    let Some(window) = HostWindow::open(mtm, "PPlayer", (1120.0, 740.0), (860.0, 600.0), draw) else { return };
+    let consoles = consoles::decode(settings::data(CONSOLES).as_deref());
+    let saved = settings::string(SELECTION, "");
+    let selection = consoles.iter().find(|c| c.id == saved).or(consoles.first()).map(|c| c.id.clone());
+    let default = Some(settings::string(DEFAULT, "")).filter(|d| !d.is_empty());
+    watch_close(&window);
+    window.show();
+    LIBRARY.set(Some(Library {
+        window,
+        consoles,
+        selection,
+        default,
+        scanning: false,
+        scanned: false,
+        empty_searches: 0,
+        rtt: HashMap::new(),
+        testing: None,
+    }));
+    scan();
+}
+
+/// A game ended: the library comes back if it is there (`showLibraryWindow`), and looks again.
+pub(super) fn show() -> bool {
+    let shown = with(|l| l.window.show()).is_some();
+    if shown {
+        scan();
+    }
+    shown
+}
+
+/// Closing the library with no game open quits.
+// ponytail: the SwiftUI app stays open and the Dock brings the window back; that needs an app
+// delegate.
+fn watch_close(window: &HostWindow) {
+    use objc2_app_kit::NSWindowWillCloseNotification;
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+        if !super::playing() {
+            std::process::exit(0);
+        }
+    });
+    // SAFETY: AppKit's notification name; the block runs on the main thread, which posts it.
+    let observer = unsafe {
+        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSWindowWillCloseNotification),
+            Some(&window.window),
+            None,
+            &block,
+        )
+    };
+    std::mem::forget(observer);
+}
+
+impl Library {
+    fn selected(&self) -> Option<&Console> {
+        self.selection.as_ref().and_then(|id| self.consoles.iter().find(|c| &c.id == id))
+    }
+
+    /// `Library.statusLine`: before the first search, a silent console is being checked.
+    fn status_line(&self, c: &Console) -> String {
+        if c.state == State::Unreachable && !self.scanned {
+            crate::tr::tr("Checking…")
+        } else {
+            c.status_line()
+        }
+    }
+
+    fn save(&self) {
+        settings::set_data(CONSOLES, &consoles::encode(&self.consoles));
+        settings::set_string(SELECTION, self.selection.as_deref().unwrap_or(""));
+        settings::set_string(DEFAULT, self.default.as_deref().unwrap_or(""));
+    }
+}
+
+/// `scan`: this network asked in the background; the answers folded in on the main thread.
+fn scan() {
+    let Some(asked) = with(|l| {
+        if l.scanning {
+            return None;
+        }
+        l.scanning = true;
+        l.window.redraw();
+        Some(l.consoles.clone())
+    })
+    .flatten() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let addresses: Vec<String> = asked.iter().map(|c| c.address.clone()).filter(|a| !a.is_empty()).collect();
+        let (found, ok) = consoles::search(&addresses);
+        run_on_main(move || settle(found, ok, asked));
+    });
+}
+
+fn settle(found: Vec<consoles::Console>, ok: bool, asked: Vec<Console>) {
+    let again = with(|l| {
+        l.scanning = false;
+        l.scanned = true;
+        l.consoles = consoles::merge(&found, &l.consoles, if ok { &asked } else { &[] }, &[]);
+        if l.selection.as_ref().is_none_or(|id| !l.consoles.iter().any(|c| &c.id == id)) {
+            l.selection = l.consoles.first().map(|c| c.id.clone());
+        }
+        l.save();
+        l.window.redraw();
+        // The empty library asks again every 5 s for a minute, then every 30 s.
+        l.consoles.is_empty().then(|| {
+            l.empty_searches += 1;
+            Duration::from_secs(if l.empty_searches < 12 { 5 } else { 30 })
+        })
+    })
+    .flatten();
+    if let Some(after) = again {
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            run_on_main(scan);
+        });
+    }
+    test_connection();
+}
+
+/// `testConnection`: the selected console's round trip, timed with a discovery probe.
+fn test_connection() {
+    let Some((id, address)) = with(|l| {
+        let c = l.selected()?;
+        if !c.paired || c.state == State::Unreachable || l.rtt.contains_key(&c.id) || l.testing.is_some() {
+            return None;
+        }
+        let asked = (c.id.clone(), c.address.clone());
+        l.testing = Some(asked.0.clone());
+        Some(asked)
+    })
+    .flatten() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let answered = address
+            .parse()
+            .ok()
+            .and_then(|ip| rp_proto::discovery::probe(ip, Duration::from_secs(1)).ok().flatten())
+            .is_some();
+        let ms = start.elapsed().as_secs_f32() * 1000.0;
+        let wired = wired();
+        run_on_main(move || {
+            with(|l| {
+                l.testing = None;
+                if answered {
+                    l.rtt.insert(id, (ms, wired));
+                }
+                l.window.redraw();
+            });
+        });
+    });
+}
+
+/// `macIsWired`: the way out to the network is not the Wi-Fi.
+// ponytail: asks `route` and `networksetup`; NWPathMonitor if this needs to follow changes.
+fn wired() -> bool {
+    let run = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    };
+    let route = run("/sbin/route", &["-n", "get", "default"]);
+    let Some(out) = route.lines().find_map(|l| l.trim().strip_prefix("interface: ")).map(str::to_owned) else { return false };
+    let ports = run("/usr/sbin/networksetup", &["-listallhardwareports"]);
+    let wifi = ports.split("\n\n").find(|p| p.contains("Hardware Port: Wi-Fi")).and_then(|p| p.lines().find_map(|l| l.strip_prefix("Device: ")));
+    wifi.is_some_and(|w| w.trim() != out)
+}
+
+/// What the page asks for; run after the frame, outside it.
+#[derive(Debug, Clone)]
+enum Act {
+    Select(String),
+    Play(String),
+    /// The console's actions (`ConsoleActions`) at a point of the window.
+    Menu(String, (f64, f64)),
+    ToggleDefault(String),
+    Remove(String),
+    SearchAgain,
+}
+
+/// `ConsoleActions`, the ones carried over: Set as Default and Remove from List.
+fn menu(id: String, at: (f64, f64)) {
+    let Some((view, default)) = with(|l| (l.window.window.contentView(), l.default.as_ref() == Some(&id))) else { return };
+    let Some(view) = view else { return };
+    MENU_FOR.set(Some(id));
+    let rows = [("default", tr("Set as Default"), default), ("remove", tr("Remove from List"), false)];
+    crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
+        let Some(id) = MENU_FOR.take() else { return };
+        act(if pick == "default" { Act::ToggleDefault(id) } else { Act::Remove(id) });
+    });
+    MENU_FOR.set(None);
+}
+
+thread_local! {
+    /// The console whose menu is up.
+    static MENU_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn act(a: Act) {
+    run_on_main(move || match a {
+        Act::Menu(id, at) => menu(id, at),
+        Act::Select(id) => {
+            with(|l| {
+                l.selection = Some(id);
+                l.save();
+                l.window.redraw();
+            });
+            test_connection();
+        }
+        Act::Play(id) => play(&id),
+        Act::ToggleDefault(id) => {
+            with(|l| {
+                l.default = if l.default.as_ref() == Some(&id) { None } else { Some(id) };
+                l.save();
+                l.window.redraw();
+            });
+        }
+        Act::Remove(id) => {
+            with(|l| {
+                l.consoles.retain(|c| c.id != id);
+                if l.default.as_ref() == Some(&id) {
+                    l.default = None;
+                }
+                if l.selection.as_ref() == Some(&id) {
+                    l.selection = l.consoles.first().map(|c| c.id.clone());
+                }
+                l.save();
+                l.window.redraw();
+            });
+        }
+        Act::SearchAgain => scan(),
+    });
+}
+
+/// `requestPlay`: a set-up console opens in a game window, the library out of the way.
+fn play(id: &str) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    if super::playing() {
+        return;
+    }
+    let Some(console) = with(|l| {
+        l.selection = Some(id.to_owned());
+        l.consoles.iter().find(|c| c.id == id).cloned()
+    })
+    .flatten() else {
+        return;
+    };
+    // ponytail: no setup sheet yet; a console without its pairing isn't offered Play.
+    let (Some(regist), Ok(host)) = (consoles::regist(&console), console.address.parse()) else { return };
+    let target = super::Target { source: super::Source::Console { host, regist }, name: console.name.clone() };
+    if let Err(e) = super::play(mtm, target) {
+        eprintln!("play: {e}");
+        return;
+    }
+    settings::set_string(LAST_PLAYED, id);
+    with(|l| {
+        if settings::bool(HIDE_LIBRARY, true) {
+            l.window.window.orderOut(None);
+        }
+        l.save();
+    });
+}

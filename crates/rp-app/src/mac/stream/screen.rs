@@ -271,7 +271,7 @@ fn playing_time(since: Instant) -> String {
 }
 
 /// `BatteryGlyph`.
-fn battery_icon(level: f32, charging: bool) -> &'static str {
+pub(in crate::mac) fn battery_icon(level: f32, charging: bool) -> &'static str {
     if charging {
         return "battery.100percent.bolt";
     }
@@ -284,11 +284,11 @@ fn battery_icon(level: f32, charging: bool) -> &'static str {
     }
 }
 
-fn battery_low(level: f32, charging: bool) -> bool {
+pub(in crate::mac) fn battery_low(level: f32, charging: bool) -> bool {
     !charging && (level * 100.0).round() < 20.0
 }
 
-fn percent(level: f32) -> String {
+pub(in crate::mac) fn percent(level: f32) -> String {
     format!("{}%", (level * 100.0).round())
 }
 
@@ -573,8 +573,8 @@ impl App {
         }
     }
 
-    /// Ends the session; the app quits once it has said goodbye to the console, or at once with
-    /// none running (on the failure screen).
+    /// Ends the session; the window closes once it has said goodbye to the console, or at once
+    /// with none running (on the failure screen).
     pub fn stop(&mut self) {
         self.stopping = true;
         if let Some(session) = &self.session {
@@ -582,7 +582,7 @@ impl App {
         } else if let Some(stop) = &self.clip_stop {
             let _ = stop.send(());
         } else {
-            std::process::exit(0);
+            run_on_main(crate::mac::stream_closed);
         }
     }
 
@@ -627,7 +627,7 @@ impl App {
         use rp_core::SessionError as E;
         self.session = None;
         if self.stopping || self.config.is_none() {
-            std::process::exit(0);
+            return run_on_main(crate::mac::stream_closed);
         }
         let name = &self.name;
         let (title, message, retry) = match error {

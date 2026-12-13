@@ -7,10 +7,12 @@
 
 mod controller;
 mod host;
+mod library;
 mod menubar;
 mod settings;
 mod stream;
 mod symbols;
+mod ui;
 
 use std::cell::RefCell;
 use std::net::IpAddr;
@@ -56,9 +58,9 @@ fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
-/// Opens the stream window, starts the session into it and runs AppKit until the session ends.
-/// Main thread.
-pub fn run(target: Target) -> Result<(), String> {
+/// Runs the app: straight into `target`'s game, the window closing with it, or else the
+/// library. Main thread.
+pub fn run(target: Option<Target>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("the app must start on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -66,7 +68,48 @@ pub fn run(target: Target) -> Result<(), String> {
     if settings::string(settings::PICTURE_FIT, "fit") == "16:9.5" {
         settings::set_string(settings::PICTURE_FIT, "16:9");
     }
+    crate::overlay::link::set_actions(Some(Box::new(|id, _frame| {
+        run_on_main(move || with_app(|app| app.action(&id)));
+    })));
+    watch_activity();
+    pad::watch();
+    menubar::install(mtm, menubar::Hooks {
+        pick: |id| with_app(|app| app.action(id)),
+        game: || {
+            let mut sections = serde_json::Value::Null;
+            with_app(|app| sections = app.game_menu());
+            sections
+        },
+    });
+    match target {
+        Some(target) => play(mtm, target)?,
+        None => library::open(mtm),
+    }
+    #[allow(deprecated)] // no non-deprecated call forces activation
+    app.activateIgnoringOtherApps(true);
+    app.run();
+    Ok(())
+}
 
+/// The game window is gone (the person ended it, or it failed and was closed): the library
+/// comes back, or without one the app ends. Not inside `with_app`.
+pub(crate) fn stream_closed() {
+    let Some(app) = APP.take() else { return };
+    // Its close reports `Closed` to an app that is no longer there.
+    app.window.window.close();
+    drop(app);
+    if !library::show() {
+        std::process::exit(0);
+    }
+}
+
+/// A game is open already: one at a time.
+pub(crate) fn playing() -> bool {
+    APP.with_borrow(Option::is_some)
+}
+
+/// Opens the stream window and starts the session into it. Main thread.
+pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> {
     let window = StreamWindow::open(mtm, &target.name, 1280.0, 720.0, on_window);
     let (mut session, mut clip_stop, mut config, mut ps5) = (None, None, None, true);
     let asked_hdr = matches!(target.source, Source::Console { .. })
@@ -97,7 +140,6 @@ pub fn run(target: Target) -> Result<(), String> {
             };
             session = Some(start_session(&window, cfg.clone())?);
             config = Some(cfg);
-            pad::watch();
         }
         Source::Clip(path) => {
             let data = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -117,9 +159,6 @@ pub fn run(target: Target) -> Result<(), String> {
         .and_then(|_| cover::CoverView::new(mtm, cover::Cover::Connecting { name: target.name.clone(), step: tr::tr("Connecting…"), waking: false }));
     window.cover(cover.as_ref().map(|c| c.view()));
 
-    crate::overlay::link::set_actions(Some(Box::new(|id, _frame| {
-        run_on_main(move || with_app(|app| app.action(&id)));
-    })));
     APP.set(Some(App {
         window,
         session,
@@ -154,18 +193,6 @@ pub fn run(target: Target) -> Result<(), String> {
         app.apply_sound();
         app.publish();
     });
-    watch_activity();
-    menubar::install(mtm, menubar::Hooks {
-        pick: |id| with_app(|app| app.action(id)),
-        game: || {
-            let mut sections = serde_json::Value::Null;
-            with_app(|app| sections = app.game_menu());
-            sections
-        },
-    });
-    #[allow(deprecated)] // no non-deprecated call forces activation
-    app.activateIgnoringOtherApps(true);
-    app.run();
     Ok(())
 }
 
@@ -260,7 +287,7 @@ fn play_clip(mut sink: VtMetalSink, data: &[u8], stop: Receiver<()>) {
     loop {
         for (i, au) in aus.iter().enumerate() {
             if stop.try_recv().is_ok() {
-                run_on_main(|| std::process::exit(0));
+                run_on_main(stream_closed);
                 return;
             }
             if let Some(wait) = due.checked_duration_since(std::time::Instant::now()) {

@@ -33,11 +33,17 @@ pub fn ensure<'a>(names: impl IntoIterator<Item = &'a str>) {
 
 /// `name` at `.body` semibold in white, as premultiplied RGBA rows from the top.
 fn render(name: &str) -> Option<crate::overlay::link::Image> {
+    // SAFETY: AppKit's constant.
+    sized(name, POINT_SIZE, unsafe { NSFontWeightSemibold })
+}
+
+/// `name` at `points` and `weight` (an `NSFontWeight`) in white, as `render`.
+pub(super) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
     // SAFETY: plain AppKit calls with valid arguments, on the main thread.
     unsafe {
         let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
         let white = NSColor::whiteColor();
-        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(POINT_SIZE, NSFontWeightSemibold)
+        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, weight)
             .configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(
                 &NSArray::from_retained_slice(&[white]),
             ));

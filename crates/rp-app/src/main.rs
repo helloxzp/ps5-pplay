@@ -1,7 +1,8 @@
-//! The stream window in Rust (phase 0 of docs/mac-rust-app.md):
+//! The Mac app in Rust (docs/mac-rust-app.md):
 //!
 //! ```text
-//! couchjet <console address> <pairing file>   rp's pairing (~/.config/rp/<id>.regist)
+//! couchjet                                    the library
+//! couchjet <console address> <pairing file>   straight into a game, rp's pairing (~/.config/rp/<id>.regist)
 //! couchjet --clip <file.h265>                 a looped clip, no console
 //! ```
 
@@ -9,15 +10,16 @@
 fn main() {
     use rp_app::mac::{Source, Target};
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let target = || -> Result<Target, String> {
+    let target = || -> Result<Option<Target>, String> {
         match args.as_slice() {
-            [flag, path] if flag == "--clip" => Ok(Target { source: Source::Clip(path.into()), name: "Clip".into() }),
+            [] => Ok(None),
+            [flag, path] if flag == "--clip" => Ok(Some(Target { source: Source::Clip(path.into()), name: "Clip".into() })),
             [host, regist] => {
                 let ip = host.parse().map_err(|e| format!("bad address {host}: {e}"))?;
                 let regist = rp_core::RegistFile::load(regist.as_ref())?;
-                Ok(Target { source: Source::Console { host: ip, regist }, name: host.clone() })
+                Ok(Some(Target { source: Source::Console { host: ip, regist }, name: host.clone() }))
             }
-            _ => Err("usage: couchjet <console address> <pairing file> | couchjet --clip <file.h265>".into()),
+            _ => Err("usage: couchjet [<console address> <pairing file> | --clip <file.h265>]".into()),
         }
     };
     if let Err(e) = target().and_then(rp_app::mac::run) {
