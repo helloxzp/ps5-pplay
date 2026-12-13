@@ -711,6 +711,13 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         // Read before `due` is locked, never under it.
         let idle = overlay::is_dirty() && strong.flight.as_ref().is_some_and(|f| f.snapshot().idle);
         let mut due = lock(&strong.paced.due);
+        // The app draws while the window is resized (`overlay::set_resizing`): the newest
+        // picture is kept at decode, so these are only passed over.
+        if overlay::is_resizing() {
+            due.clear();
+            drop(strong.paced.wake.wait_timeout(due, PACED_POLL).unwrap_or_else(|poisoned| poisoned.into_inner()));
+            continue;
+        }
         let presented = strong.counters.presented.load(Relaxed);
         if presented != shown.0 {
             shown = (presented, Instant::now());

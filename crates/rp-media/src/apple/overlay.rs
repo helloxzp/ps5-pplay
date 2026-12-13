@@ -37,6 +37,7 @@ static MAKER: Mutex<Option<Maker>> = Mutex::new(None);
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 static DIRTY: AtomicBool = AtomicBool::new(false);
+static RESIZING: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -68,6 +69,19 @@ pub fn changed() {
 /// drawn (no picture yet, the presenter busy): draw it with [`changed`] then.
 pub fn draw_now() -> bool {
     lock(&NOW).as_ref().is_some_and(|now| now())
+}
+
+/// The window is being resized live (true until the drag ends): the pace thread presents
+/// nothing, because its presents can't go with the main thread's transaction and landed between
+/// the window's steps (the content still shook); the app calls [`draw_now`] at each step and on
+/// a timer, which shows the newest picture. Frames that come meanwhile are passed over uncounted.
+pub fn set_resizing(on: bool) {
+    RESIZING.store(on, Relaxed);
+    changed();
+}
+
+pub(super) fn is_resizing() -> bool {
+    RESIZING.load(Relaxed)
 }
 
 /// The sink's [`draw_now`]; `None` when the sink goes.

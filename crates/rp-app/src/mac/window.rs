@@ -14,7 +14,10 @@ use objc2_app_kit::{
     NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString};
+use objc2_foundation::{
+    NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSString,
+    NSTimer,
+};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 /// What the window reports to the app, on the main thread.
@@ -38,6 +41,8 @@ const DRAG_STRIP: f64 = 28.0;
 thread_local! {
     /// Where the window's events go (main thread).
     static HANDLER: Cell<Option<fn(Event)>> = const { Cell::new(None) };
+    /// Draws the picture while the window is resized live (`viewWillStartLiveResize`).
+    static RESIZE_TIMER: Cell<Option<Retained<NSTimer>>> = const { Cell::new(None) };
 }
 
 /// Hands `event` to the app on the next turn of the main loop, never from inside the AppKit
@@ -147,6 +152,39 @@ define_class!(
             if !(self.inLiveResize() && rp_media::apple::overlay::draw_now()) {
                 rp_media::apple::overlay::changed();
             }
+        }
+
+        #[unsafe(method(viewWillStartLiveResize))]
+        fn will_start_live_resize(&self) {
+            // SAFETY: NSView's own.
+            let _: () = unsafe { msg_send![super(self), viewWillStartLiveResize] };
+            // Every picture of the drag from here, with the drag's transactions: the pace
+            // thread's own presents landed between the window's steps. The timer keeps the
+            // picture moving while the edge is held still; it runs in the resize's own mode.
+            rp_media::apple::overlay::set_resizing(true);
+            let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSTimer>| {
+                rp_media::apple::overlay::draw_now();
+            });
+            // SAFETY: a repeating timer on the main run loop, in its common modes (the tracking
+            // mode of a live resize among them); invalidated as the drag ends.
+            let timer = unsafe {
+                let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block);
+                NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+                timer
+            };
+            if let Some(old) = RESIZE_TIMER.replace(Some(timer)) {
+                old.invalidate();
+            }
+        }
+
+        #[unsafe(method(viewDidEndLiveResize))]
+        fn did_end_live_resize(&self) {
+            // SAFETY: NSView's own.
+            let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
+            if let Some(timer) = RESIZE_TIMER.take() {
+                timer.invalidate();
+            }
+            rp_media::apple::overlay::set_resizing(false);
         }
     }
 );
