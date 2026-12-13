@@ -30,6 +30,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>couchjet</string>
   <key>CFBundleIdentifier</key><string>dev.couchjet.rs</string>
   <key>CFBundleName</key><string>Couchjet RS</string>
+  <!-- The app's languages, as the SwiftUI app's catalog has them: AppKit words its own items
+       (Enter Full Screen, the Services menu) in the first of these the person prefers. -->
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
