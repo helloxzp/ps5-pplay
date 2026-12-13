@@ -21,6 +21,9 @@ pub(super) struct State {
     /// A short notice, while the app shows it.
     #[serde(default)]
     pub toast: Option<super::toast::Toast>,
+    /// Over the picture while the stream restarts into a new picture.
+    #[serde(default)]
+    pub switching: Option<super::switching::Switching>,
 }
 
 /// The stream bar at the top (`HUD` in StreamView.swift): kept while it slides away, `shown`
@@ -140,6 +143,7 @@ pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &I
         Some(Monitor::Detailed { readout }) => super::monitor::detailed(ui.painter(), size, readout, icons),
         None => {}
     }
+    super::switching::draw(ui.ctx(), size, state.switching.as_ref());
     if let Some(bar) = &state.bar {
         super::bar::draw(ui.ctx(), size, bar, icons, &mut actions);
     }

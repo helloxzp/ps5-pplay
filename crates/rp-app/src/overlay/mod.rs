@@ -15,6 +15,7 @@ mod monitor;
 mod paint;
 mod popover;
 mod quick;
+mod switching;
 mod toast;
 mod ui;
 

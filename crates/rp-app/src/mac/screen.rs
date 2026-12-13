@@ -5,9 +5,8 @@
 //!
 //! ponytail: not carried over yet, each where StreamView has it: notices (`toast`), the
 //! microphone, Picture in Picture, keys-and-mouse play (the switch is kept; the key guide and
-//! the play are not), a console's own settings (`ConsoleProfile`), and the stream restart's
-//! "Switching to …" screen (a quality or HDR change restarts silently; a bitrate change applies
-//! from the next stream).
+//! the play are not), a console's own settings (`ConsoleProfile`), and a bitrate change
+//! restarting the stream (it applies from the next stream).
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -143,6 +142,8 @@ pub(super) struct App {
     pub turn_off_error: Option<String>,
     /// Whether this session asked for HDR, for the HDR switch.
     pub asked_hdr: bool,
+    /// `switchingTo`: what the stream is restarting into, while it does.
+    pub switching_to: Option<String>,
 }
 
 fn fps(s: &SessionStats) -> u32 {
@@ -303,6 +304,8 @@ impl App {
     pub fn on_streaming(&mut self, format: String) {
         self.format = Some(format);
         self.playing_since.get_or_insert_with(Instant::now);
+        // The new session landed: the switching screen goes.
+        self.switching_to = None;
         self.publish();
     }
 
@@ -466,13 +469,32 @@ impl App {
         settings::set_string(settings::QUALITY, quality);
         let mut asked = picture(quality);
         asked.hdr = self.asked_hdr;
-        if let Some(session) = &self.session
-            && let Err(e) = session.change_picture(asked)
-        {
-            eprintln!("picture: {e}");
+        if !self.restart(asked, quality_title(quality)) {
             settings::set_string(settings::QUALITY, &old);
         }
         self.publish();
+    }
+
+    /// `restart(switchingTo:)`: the stream restarts into `asked`, "Switching to `name`…" over it
+    /// until the new picture arrives (`on_streaming`). False, and a notice, when refused.
+    fn restart(&mut self, asked: rp_core::Picture, name: String) -> bool {
+        let Some(session) = &self.session else { return false };
+        if self.switching_to.is_some() {
+            return false;
+        }
+        self.details_open = false;
+        match session.change_picture(asked) {
+            Ok(()) => {
+                self.switching_to = Some(name);
+                true
+            }
+            Err(e) => {
+                eprintln!("picture: {e}");
+                // ponytail: StreamView says "Couldn’t change the picture." in a toast; toasts
+                // aren't carried over yet.
+                false
+            }
+        }
     }
 
     /// Ends the session; the app quits once it has said goodbye to the console.
@@ -521,6 +543,12 @@ impl App {
         }
         if self.quick_open {
             state["quick"] = self.quick();
+        }
+        if let Some(to) = &self.switching_to {
+            state["switching"] = json!({
+                "title": trf("Switching to %@…", &[to]),
+                "message": tr("Back in a few seconds. Your game keeps running."),
+            });
         }
         let mut names = Vec::new();
         icons(&state, &mut names);
@@ -608,7 +636,8 @@ impl App {
               "help": tr("Stop playing. Click and hold for more.") },
         ]);
         json!({
-            "shown": self.chrome_visible,
+            // `hudShown`: pinned, the bar stays up over the quick menu too; not while switching.
+            "shown": self.chrome_visible && (!self.quick_open || self.pinned()) && self.switching_to.is_none(),
             "status": { "icon": self.status_icon(), "text": status, "detail": detail, "help": tr("Connection details"),
                         "details": self.details() },
             "battery": battery,
@@ -693,13 +722,13 @@ impl App {
               "icon": if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, "widest": tr("Sound Off"),
               "help": if muted { tr("Game sound is muted") } else { tr("Game sound is playing") }, "lead": 24 },
             { "id": "q.keyboard", "title": if keyboard { tr("Keyboard On") } else { tr("Keyboard Off") },
-              "icon": "keyboard", "widest": tr("Keyboard Off"),
+              "icon": "keyboard", "widest": tr("Keyboard Off"), "lead": 8,
               "help": if keyboard { tr("Keys and the mouse play the game. Option-Command gives the pointer back.") }
                       else { tr("Turn on to play with keys and the mouse") } },
-            { "id": "q.picture", "title": tr("Picture"), "icon": "sparkles.tv",
+            { "id": "q.picture", "title": tr("Picture"), "icon": "sparkles.tv", "lead": 8,
               "help": tr("Changing quality or HDR pauses the picture for a few seconds. Your game keeps running."),
               "menu": picture },
-            { "id": "q.buttons", "title": tr("Buttons"), "icon": "gamecontroller.fill",
+            { "id": "q.buttons", "title": tr("Buttons"), "icon": "gamecontroller.fill", "lead": 8,
               "help": tr("Press PS, Create or Options on the console"), "menu": buttons },
             { "id": "q.stop", "title": tr("Stop"), "icon": "stop.fill", "help": tr("Stop playing leaves the game running"),
               "menu": [{ "items": [
@@ -789,14 +818,11 @@ impl App {
         self.quick_open = false;
         let mut picture = picture(&self.quality());
         picture.hdr = shows;
-        if let Some(session) = &self.session {
-            match session.change_picture(picture) {
-                Ok(()) => self.asked_hdr = shows,
-                Err(e) => {
-                    eprintln!("picture: {e}");
-                    settings::set_bool(settings::HDR, !on);
-                }
-            }
+        let name = if on { "HDR".to_string() } else { tr("standard color") };
+        if self.restart(picture, name) {
+            self.asked_hdr = shows;
+        } else {
+            settings::set_bool(settings::HDR, !on);
         }
     }
 

@@ -130,6 +130,7 @@ pub fn run(target: Target) -> Result<(), String> {
         turning_off: false,
         turn_off_error: None,
         asked_hdr,
+        switching_to: None,
     }));
     with_app(|app| {
         app.apply_sound();
