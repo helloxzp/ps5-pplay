@@ -155,9 +155,9 @@ fn connecting(ui: &mut egui::Ui, rect: Rect, now: f64, shown: &mut Shown, name: 
     let button = vec2(galley(ui, &cancel, BODY, 400.0, Color32::WHITE, f32::INFINITY).size().x + 32.0, 28.0);
     let height = title.size().y + 6.0 + step.size().y + 28.0 + button.y;
     let mut y = middle.y - height / 2.0;
-    painter.galley(pos2(middle.x - title.size().x / 2.0, y), title.clone(), Color32::WHITE);
+    centred(&painter, &title, middle.x, y);
     y += title.size().y + 6.0 + lift * 10.0;
-    painter.galley(pos2(middle.x - step.size().x / 2.0, y), step.clone(), Color32::WHITE);
+    centred(&painter, &step, middle.x, y);
     y += step.size().y + 28.0;
     let at = Rect::from_min_size(pos2(middle.x - button.x / 2.0, y), button);
     if below > 0.0 && capsule(ui, at, &cancel, false, below, t.is_none()) {
@@ -345,7 +345,7 @@ fn reconnecting(ui: &mut egui::Ui, rect: Rect, now: f64) {
     painter.rect_filled(panel, 16.0, Color32::from_rgba_unmultiplied(40, 40, 44, 235));
     let top = panel.top() + 20.0;
     crate::overlay::switching::spinner(painter, pos2(panel.center().x, top + 15.0), now, 0.6);
-    painter.galley(pos2(panel.center().x - text.size().x / 2.0, top + 44.0), text, Color32::WHITE);
+    centred(painter, &text, panel.center().x, top + 44.0);
     ui.ctx().request_repaint();
 }
 
@@ -368,9 +368,9 @@ fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str
     let height = title.size().y + 8.0 + message.size().y + 32.0 + 40.0 + 12.0 + 40.0;
     let mut y = (rect.center().y - height / 2.0).max(rect.top() + 40.0);
     let x = rect.center().x;
-    painter.galley(pos2(x - title.size().x / 2.0, y), title.clone(), Color32::WHITE);
+    centred(&painter, &title, x, y);
     y += title.size().y + 8.0;
-    painter.galley(pos2(x - message.size().x / 2.0, y), message.clone(), Color32::WHITE);
+    centred(&painter, &message, x, y);
     y += message.size().y + 32.0;
     let primary = Rect::from_min_size(pos2(x - 140.0, y), vec2(280.0, 40.0));
     let close = primary.translate(vec2(0.0, 52.0));
@@ -399,7 +399,7 @@ fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity:
     painter.rect_filled(rect, rect.height() / 2.0, fill.gamma_multiply(opacity));
     let weight = if prominent { 590.0 } else { 400.0 };
     let text = galley(ui, title, BODY, weight, Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
-    painter.galley(rect.center() - text.size() / 2.0, text, Color32::WHITE);
+    centred(painter, &text, rect.center().x, rect.center().y - text.size().y / 2.0);
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
@@ -418,6 +418,13 @@ fn galley(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, wrap: 
     };
     job.append(s, 0.0, format);
     ui.ctx().fonts_mut(|f| f.layout_job(job))
+}
+
+/// `galley` with its middle at `x` and its top at `y`. A centred layout's lines sit about x = 0,
+/// so its rect starts left of zero: placed by its own rect, not its size.
+fn centred(painter: &egui::Painter, galley: &std::sync::Arc<egui::Galley>, x: f32, y: f32) {
+    let rect = galley.rect;
+    painter.galley(pos2(x - rect.center().x, y - rect.top()), galley.clone(), Color32::WHITE);
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
