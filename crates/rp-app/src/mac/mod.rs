@@ -10,6 +10,7 @@ mod controller;
 mod gloss;
 mod host;
 mod library;
+mod dock;
 mod menubar;
 mod psn;
 mod report;
@@ -83,6 +84,7 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
         run_on_main(move || with_app(|app| app.action(&id)));
     })));
     watch_activity();
+    dock::install(mtm);
     pad::watch();
     menubar::install(mtm, menubar::Hooks {
         pick: |id| match id {

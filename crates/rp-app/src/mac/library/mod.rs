@@ -2,8 +2,7 @@
 //! default console, remove), and LibraryView's window. The page itself is drawn in [`view`].
 //!
 //! ponytail: not carried over yet, each where Library.swift has it: setup through the account
-//! and play over the internet, Quick Launch, the first-launch page, Local Network being refused,
-//! and reopening the window from the Dock (closing it with no game open quits).
+//! and play over the internet, Quick Launch, and the first-launch page.
 
 mod add;
 mod consoles;
@@ -86,7 +85,6 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let selected = consoles.iter().find(|c| Some(&c.id) == selection.as_ref());
     let setting_up = selected.filter(|_| sheet == "setup").map(|c| setup::Setup::new(c.id.clone()));
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
-    watch_close(&window);
     window.show();
     LIBRARY.set(Some(Library {
         window,
@@ -121,26 +119,6 @@ pub(super) fn show() -> bool {
 /// Closing the library with no game open quits.
 // ponytail: the SwiftUI app stays open and the Dock brings the window back; that needs an app
 // delegate.
-fn watch_close(window: &HostWindow) {
-    use objc2_app_kit::NSWindowWillCloseNotification;
-    use objc2_foundation::{NSNotification, NSNotificationCenter};
-    let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
-        if !super::playing() {
-            std::process::exit(0);
-        }
-    });
-    // SAFETY: AppKit's notification name; the block runs on the main thread, which posts it.
-    let observer = unsafe {
-        NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
-            Some(NSWindowWillCloseNotification),
-            Some(&window.window),
-            None,
-            &block,
-        )
-    };
-    std::mem::forget(observer);
-}
-
 impl Library {
     fn selected(&self) -> Option<&Console> {
         self.selection.as_ref().and_then(|id| self.consoles.iter().find(|c| &c.id == id))
