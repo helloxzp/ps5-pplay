@@ -13,6 +13,7 @@ pub const BITRATE_MANUAL: &str = "picture.bitrate.manual";
 pub const BITRATE_MBPS: &str = "picture.bitrate.mbps";
 pub const SOUND_MUTED: &str = "sound.muted";
 pub const SOUND_VOLUME: &str = "sound.volume";
+pub const MUTE_IN_BACKGROUND: &str = "sound.muteInBackground";
 pub const KEYBOARD_MOUSE: &str = "controls.keyboardMouse";
 pub const PERFORMANCE_MONITOR: &str = "picture.performanceMonitor";
 pub const BAR_PINNED: &str = "stream.barPinned";

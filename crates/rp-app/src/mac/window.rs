@@ -385,9 +385,6 @@ define_class!(
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, n: &NSNotification) {
             hide_title_bar_strip(&window_of(n));
-            // Pads stop reporting while another app is in front: the game's trigger effects
-            // again, in case the pad dropped them (`Controllers`, on becoming active).
-            super::feedback::reapply();
         }
 
         #[unsafe(method(windowDidResize:))]

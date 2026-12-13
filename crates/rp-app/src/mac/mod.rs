@@ -142,11 +142,13 @@ pub fn run(target: Target) -> Result<(), String> {
         held_notice: None,
         told_framegen: false,
         was_quick: false,
+        in_front: true,
     }));
     with_app(|app| {
         app.apply_sound();
         app.publish();
     });
+    watch_activity();
     menubar::install(mtm, menubar::Hooks {
         pick: |id| with_app(|app| app.action(id)),
         game: || {
@@ -159,6 +161,31 @@ pub fn run(target: Target) -> Result<(), String> {
     app.activateIgnoringOtherApps(true);
     app.run();
     Ok(())
+}
+
+/// `AppActivity`: the app coming to the front or going behind another. Sound follows Mute When
+/// in the Background, and the game's trigger effects are set again on return in case the pad
+/// dropped them. The observers stay for the app's life.
+fn watch_activity() {
+    use objc2_app_kit::{NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification};
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    let center = NSNotificationCenter::defaultCenter();
+    // SAFETY: AppKit's notification names.
+    let names = unsafe { [(NSApplicationDidBecomeActiveNotification, true), (NSApplicationDidResignActiveNotification, false)] };
+    for (name, front) in names {
+        let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+            with_app(|app| {
+                app.in_front = front;
+                app.apply_sound();
+            });
+            if front {
+                feedback::reapply();
+            }
+        });
+        // SAFETY: no object or queue: the block runs on the posting thread, AppKit's main one.
+        let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
+        std::mem::forget(observer);
+    }
 }
 
 /// The driver thread: the session's events to the main thread; the app ends with the session.

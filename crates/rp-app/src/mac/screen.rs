@@ -190,6 +190,8 @@ pub(super) struct App {
     pub told_framegen: bool,
     /// The quick menu was open at the last `publish`, to see it close.
     pub was_quick: bool,
+    /// `appInFront`: this app is the active one.
+    pub in_front: bool,
 }
 
 /// How long a notice stays (StreamView's `.toast(…, for: .seconds(5))`).
@@ -334,9 +336,12 @@ impl App {
     }
 
     /// The game's sound as the settings have it.
+    /// `setGameSound`: Mute Game Sound, or Mute When in the Background while another app is in
+    /// front.
     pub fn apply_sound(&self) {
         if let Some(session) = &self.session {
-            session.set_audio_muted(self.muted());
+            let away = !self.in_front && settings::bool(settings::MUTE_IN_BACKGROUND, false);
+            session.set_audio_muted(self.muted() || away);
             session.set_audio_volume(self.volume() as f32);
         }
     }
@@ -911,6 +916,7 @@ impl App {
                         "id": format!("volume.{i}"), "title": format!("{step:.1}x"), "checked": Some(i) == chosen,
                     })).collect::<Vec<_>>() }] },
                 { "id": "mute", "title": tr("Mute Game Sound"), "checked": self.muted(), "key": "m", "mods": ["cmd", "ctrl"] },
+                toggle(&tr("Mute When in the Background"), settings::MUTE_IN_BACKGROUND, false),
             ] },
             { "items": [
                 { "id": "menu", "title": tr("Quick Menu"), "key": "k", "enabled": self.playing_since.is_some() && self.switching_to.is_none() },
@@ -980,6 +986,9 @@ impl App {
             settings::set_bool(key, on);
             if key == settings::HDR {
                 self.follow_hdr_setting(on);
+            }
+            if key == settings::MUTE_IN_BACKGROUND {
+                self.apply_sound();
             }
         }
         self.window.picture_changed();
