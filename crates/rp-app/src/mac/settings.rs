@@ -56,6 +56,12 @@ pub fn string(key: &str, default: &str) -> String {
         .map_or_else(|| default.to_owned(), |s| s.to_string())
 }
 
+/// An array of numbers (`[Float]` in the SwiftUI app); empty when there is none.
+pub fn floats(key: &str) -> Vec<f32> {
+    let Some(array) = defaults().and_then(|d| d.arrayForKey(&NSString::from_str(key))) else { return Vec::new() };
+    array.iter().filter_map(|o| o.downcast::<NSNumber>().ok()).map(|n| n.floatValue()).collect()
+}
+
 pub fn set_bool(key: &str, value: bool) {
     if let Some(d) = defaults() {
         d.setBool_forKey(value, &NSString::from_str(key));

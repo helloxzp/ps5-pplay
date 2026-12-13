@@ -1,8 +1,9 @@
-//! Game controllers (GameController) to the session: buttons, sticks and triggers.
+//! Game controllers (GameController) to the session: buttons, sticks, triggers, the touchpad and
+//! motion, as Controller Feedback's settings shape them. The game's feedback goes the other way
+//! in `feedback`.
 //!
-//! ponytail: no touchpad, motion, rumble or adaptive triggers yet, and the PS button is the home
-//! button as the system reports it (the SwiftUI app's `Controllers` also handles a home button
-//! the system keeps). Add them as the stream window takes over from SwiftUI.
+//! ponytail: the PS button is the home button as the system reports it (the SwiftUI app's
+//! `Controllers` also handles a home button the system keeps), and buttons aren't remapped yet.
 
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
@@ -14,29 +15,62 @@ use objc2::rc::Retained;
 use objc2_foundation::NSObjectProtocol;
 use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCControllerElement, GCDualSenseGamepad, GCDualShockGamepad,
-    GCExtendedGamepad, GCSystemGestureState,
+    GCExtendedGamepad, GCMotion, GCSystemGestureState,
 };
 use rp_core::Session;
+use rp_core::pad::{Finger, PadTrack};
 use rp_media::apple::window::run_on_main;
 use rp_proto::controller::*;
 
 /// The session the controllers drive, while there is one.
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
-/// The pad's last state, and the buttons the screen holds down on top of it (`tap`).
-static PAD: Mutex<(Option<ControllerState>, u32)> = Mutex::new((None, 0));
+/// The pad's last reading, and the buttons the screen holds down on top of it (`tap`).
+static PAD: Mutex<(Option<Reading>, u32)> = Mutex::new((None, 0));
+/// The stream's touch ids and fused pose.
+static TRACK: Mutex<Option<PadTrack>> = Mutex::new(None);
 
 pub fn set_session(session: Option<Arc<Session>>) {
+    *TRACK.lock().unwrap_or_else(|e| e.into_inner()) = session.as_ref().map(|_| PadTrack::default());
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
 }
 
-/// Sends the pad's state with the screen's buttons on it.
+/// Sends the pad's state with the screen's buttons on it, as the settings shape it
+/// (`Controllers.composed`).
 fn send() {
     let (last, held) = *PAD.lock().unwrap_or_else(|e| e.into_inner());
-    let mut state = last.unwrap_or_default();
+    let Some(session) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    let Reading { mut state, fingers, mut motion } =
+        last.unwrap_or(Reading { state: ControllerState::default(), fingers: [None; 2], motion: false });
     state.buttons |= held;
-    if let Some(session) = &*SESSION.lock().unwrap_or_else(|e| e.into_inner()) {
-        session.set_controller(&state);
+    let options = OPTIONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let options = options.unwrap_or(Options { gyro: "controller".into(), bias: Vec::new(), press_only: false, zeroing: false });
+    // `GyroFeedback.apply`.
+    match options.gyro.as_str() {
+        "off" => motion = false,
+        "corrected" if options.bias.len() == 3 => {
+            for (g, b) in state.gyro.iter_mut().zip(&options.bias) {
+                *g -= b;
+            }
+        }
+        _ => {}
     }
+    if !motion {
+        let idle = ControllerState::idle();
+        (state.gyro, state.accel) = (idle.gyro, idle.accel);
+    }
+    // `TouchpadFeedback.apply`: press only, the touchpad's button reaches the game, its fingers
+    // don't.
+    let fingers: Vec<Finger> = if options.press_only { Vec::new() } else { fingers.iter().flatten().copied().collect() };
+    // ponytail: the drift check's own deadzone (`deadzonePad`) comes with Settings' Controllers
+    // page; Zeroing alone here.
+    if options.zeroing {
+        deadzone(ZEROING_DEADZONE, &mut state.left_x, &mut state.left_y);
+        deadzone(ZEROING_DEADZONE, &mut state.right_x, &mut state.right_y);
+    }
+    if let Some(track) = &mut *TRACK.lock().unwrap_or_else(|e| e.into_inner()) {
+        track.apply(&fingers, session.console(), motion, &mut state);
+    }
+    session.set_controller(&state);
 }
 
 /// Presses `button` (a `BUTTON_*`) for 100 ms, as if on the pad: the Buttons menu, the bar's PS.
@@ -57,19 +91,34 @@ pub struct Battery {
     pub charging: bool,
 }
 
-/// `Controllers.primary`: a DualSense, else a DualShock, else the first; its charge as
-/// `Controllers.refresh` reads it. A state GameController doesn't know means it couldn't read
-/// the pad (an Xbox pad over Bluetooth reports 0 then): the charge Bluetooth read, else none.
-/// Main thread.
-pub fn battery() -> Option<Battery> {
-    use objc2_game_controller::{GCDevice, GCDeviceBatteryState};
+/// The gamepad of `c` if it is a DualSense (`dual_sense`) or a DualShock 4.
+fn is_kind(c: &GCController, dual_sense: bool) -> bool {
     // SAFETY: GameController on the main thread.
     unsafe {
-        let all = GCController::controllers().to_vec();
-        let kind = |c: &GCController, dual_sense: bool| {
-            c.extendedGamepad().is_some_and(|p| if dual_sense { p.isKindOfClass(GCDualSenseGamepad::class()) } else { p.isKindOfClass(GCDualShockGamepad::class()) })
-        };
-        let controller = all.iter().find(|c| kind(c, true)).or_else(|| all.iter().find(|c| kind(c, false))).or(all.first())?;
+        c.extendedGamepad().is_some_and(|p| {
+            p.isKindOfClass(if dual_sense { GCDualSenseGamepad::class() } else { GCDualShockGamepad::class() })
+        })
+    }
+}
+
+/// `Controllers.primary`, the pad shown in the bar and given the game's feedback: a DualSense,
+/// else a DualShock, else the first. Main thread.
+pub(super) fn primary() -> Option<Retained<GCController>> {
+    // SAFETY: GameController on the main thread.
+    let all = unsafe { GCController::controllers() }.to_vec();
+    let pick = |dual_sense| all.iter().find(|c| is_kind(c, dual_sense)).cloned();
+    pick(true).or_else(|| pick(false)).or_else(|| all.first().cloned())
+}
+
+/// The primary pad's charge as `Controllers.refresh` reads it. A state GameController doesn't
+/// know means it couldn't read the pad (an Xbox pad over Bluetooth reports 0 then): the charge
+/// Bluetooth read, else none. Main thread.
+pub fn battery() -> Option<Battery> {
+    use objc2_game_controller::{GCDevice, GCDeviceBatteryState};
+    let controller = &*primary()?;
+    let kind = is_kind;
+    // SAFETY: GameController on the main thread.
+    unsafe {
         let name = controller.vendorName().map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string());
         let battery = controller.battery();
         let state = battery.as_ref().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState());
@@ -87,14 +136,17 @@ pub fn battery() -> Option<Battery> {
     }
 }
 
-/// Some controller's charge GameController can't read (`Controllers.refresh`'s `unreadable`).
+/// Some controller's charge GameController can't read (`Controllers.refresh`'s `unreadable`),
+/// other than a DualSense: its own reports carry it (`dualsense`), so it never needs Bluetooth,
+/// nor its permission, even before GameController reads it.
 fn unreadable() -> bool {
     use objc2_game_controller::GCDeviceBatteryState;
     // SAFETY: GameController on the main thread.
     unsafe {
-        GCController::controllers()
-            .iter()
-            .any(|c| c.battery().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState()) == GCDeviceBatteryState::Unknown)
+        GCController::controllers().iter().any(|c| {
+            !is_kind(&c, true)
+                && c.battery().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState()) == GCDeviceBatteryState::Unknown
+        })
     }
 }
 
@@ -154,9 +206,19 @@ thread_local! {
 
 /// Main thread: gives every gamepad not seen yet its handler.
 fn attach() {
+    reload_options();
+    let streaming = SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     // SAFETY: GameController on the main thread, its handlers' queue.
     unsafe {
         for controller in GCController::controllers() {
+            // `updateMotionSensors`: the PlayStation pads' gyro and accelerometer cost battery
+            // and Bluetooth bandwidth, so they run only while a stream is on.
+            if let Some(motion) = controller.motion()
+                && motion.sensorsRequireManualActivation()
+                && motion.sensorsActive() != streaming
+            {
+                motion.setSensorsActive(streaming);
+            }
             let Some(pad) = controller.extendedGamepad() else { continue };
             if SEEN.with_borrow(|seen| seen.contains(&pad)) {
                 continue;
@@ -169,13 +231,22 @@ fn attach() {
                 send();
             });
             pad.setValueChangedHandler(RcBlock::as_ptr(&handler));
+            // Motion has its own handler, at the sensor rate; the reading carries it either way.
+            if let Some(motion) = controller.motion() {
+                let moved = pad.clone();
+                let handler = RcBlock::new(move |_: NonNull<GCMotion>| {
+                    PAD.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(state(&moved));
+                    send();
+                });
+                motion.setValueChangedHandler(RcBlock::as_ptr(&handler));
+            }
             SEEN.with_borrow_mut(|seen| seen.push(pad));
         }
     }
 }
 
 /// The pad as the console reads it. Up is negative on the console's sticks, positive here.
-fn state(pad: &GCExtendedGamepad) -> ControllerState {
+fn state(pad: &GCExtendedGamepad) -> Reading {
     // SAFETY: reads of the pad's elements, on the main thread (its handlers' queue).
     unsafe { read(pad) }
 }
@@ -183,7 +254,7 @@ fn state(pad: &GCExtendedGamepad) -> ControllerState {
 /// # Safety
 /// On the main thread.
 #[allow(unsafe_op_in_unsafe_fn)] // every line is a GameController getter
-unsafe fn read(pad: &GCExtendedGamepad) -> ControllerState {
+unsafe fn read(pad: &GCExtendedGamepad) -> Reading {
     fn axis(v: f32) -> i16 {
         (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
     }
@@ -221,7 +292,7 @@ unsafe fn read(pad: &GCExtendedGamepad) -> ControllerState {
         }
     }
     let (left, right) = (pad.leftThumbstick(), pad.rightThumbstick());
-    ControllerState {
+    let mut state = ControllerState {
         buttons,
         l2: trigger(pad.leftTrigger().value()),
         r2: trigger(pad.rightTrigger().value()),
@@ -230,5 +301,92 @@ unsafe fn read(pad: &GCExtendedGamepad) -> ControllerState {
         right_x: axis(right.xAxis().value()),
         right_y: axis(-right.yAxis().value()),
         ..ControllerState::default()
+    };
+    // `Controllers.touch`: a finger is down where the pad reads anything but the centre; -1...1
+    // up becomes 0...1 down.
+    let fingers = if let Some(ds) = pad.downcast_ref::<GCDualSenseGamepad>() {
+        [Some(ds.touchpadPrimary()), Some(ds.touchpadSecondary())]
+    } else if let Some(ds4) = pad.downcast_ref::<GCDualShockGamepad>() {
+        [ds4.touchpadPrimary(), ds4.touchpadSecondary()]
+    } else {
+        [None, None]
+    };
+    let mut touches = [None; 2];
+    for (slot, finger) in fingers.iter().enumerate() {
+        let Some(finger) = finger else { continue };
+        let (x, y) = (finger.xAxis().value(), finger.yAxis().value());
+        if x != 0.0 || y != 0.0 {
+            touches[slot] = Some(Finger { slot: slot as u8, x: (x + 1.0) / 2.0, y: (1.0 - y) / 2.0 });
+        }
     }
+    // GameController's acceleration is gravity's direction (at rest -1 on the up axis); the
+    // console wants the reaction (+1 up). Rotation follows the right-hand rule in both.
+    let mut motion = false;
+    if let Some(m) = pad.controller().and_then(|c| c.motion())
+        && (m.sensorsActive() || !m.sensorsRequireManualActivation())
+        && m.hasRotationRate()
+    {
+        let (g, a) = (m.rotationRate(), m.acceleration());
+        state.gyro = [g.x as f32, g.y as f32, g.z as f32];
+        state.accel = [-a.x as f32, -a.y as f32, -a.z as f32];
+        motion = true;
+    }
+    Reading { state, fingers: touches, motion }
+}
+
+/// A pad as read: its state, the fingers on its touchpad and whether its motion was read.
+#[derive(Clone, Copy)]
+struct Reading {
+    state: ControllerState,
+    fingers: [Option<Finger>; 2],
+    motion: bool,
+}
+
+/// The settings that shape what the pad sends (`ControllerOptionPickers`), read once a second
+/// rather than at every report (hundreds a second), and as a menu changes them.
+#[derive(Clone)]
+struct Options {
+    gyro: String,
+    bias: Vec<f32>,
+    press_only: bool,
+    zeroing: bool,
+}
+
+static OPTIONS: Mutex<Option<Options>> = Mutex::new(None);
+
+pub const GYRO: &str = "controls.gyro";
+const GYRO_BIAS: &str = "controls.gyro.bias";
+pub const TOUCHPAD: &str = "controls.touchpad";
+pub const STICK: &str = "controls.stick.correction";
+
+/// Reads the settings `send` follows again. Main thread.
+pub(super) fn reload_options() {
+    use super::settings::{floats, string};
+    *OPTIONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Options {
+        gyro: string(GYRO, "controller"),
+        bias: floats(GYRO_BIAS),
+        press_only: string(TOUCHPAD, "full") == "pressOnly",
+        zeroing: string(STICK, "none") == "zeroing",
+    });
+}
+
+/// `StickCorrection.zeroingDeadzone`: the centre left out on a pad the drift check hasn't
+/// measured.
+const ZEROING_DEADZONE: f32 = 0.08;
+
+/// `Controllers.applyDeadzone`: readings inside `dz` become the centre, the rest is stretched so
+/// the stick still reaches the edge and small moves just past the deadzone stay small.
+fn deadzone(dz: f32, x: &mut i16, y: &mut i16) {
+    if dz <= 0.0 {
+        return;
+    }
+    let (fx, fy) = (f32::from(*x) / 32767.0, f32::from(*y) / 32767.0);
+    let r = fx.hypot(fy);
+    if r <= dz {
+        (*x, *y) = (0, 0);
+        return;
+    }
+    let k = (r - dz) / (1.0 - dz) / r;
+    let axis = |v: f32| ((v * k).clamp(-1.0, 1.0) * 32767.0).round() as i16;
+    (*x, *y) = (axis(fx), axis(fy));
 }

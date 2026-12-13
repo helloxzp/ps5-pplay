@@ -18,7 +18,7 @@ use rp_proto::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
 use serde_json::{Value, json};
 
 use super::window::StreamWindow;
-use super::{pad, settings, symbols, with_app};
+use super::{feedback, pad, settings, symbols, with_app};
 use crate::overlay::link;
 use crate::tr::{tr, trf};
 
@@ -84,11 +84,46 @@ const FITS: Options = &[
 ];
 const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
 
+const GYRO: Options = &[(
+    None,
+    &[("off", "Disabled"), ("controller", "Controller Gyroscope"), ("corrected", "Controller Gyroscope, Corrected")],
+)];
+const TOUCHPAD: Options = &[(None, &[("full", "Full Touch"), ("pressOnly", "Touchpad Press Only")])];
+const STICK: Options = &[(None, &[("none", "No Correction"), ("zeroing", "Zeroing Correction")])];
+/// The settings stored as strings, not numbers.
+const STRING_KEYS: &[&str] = &[settings::PICTURE_FIT, pad::GYRO, pad::TOUCHPAD, pad::STICK];
+
+/// `ControllerOptionPickers(asMenu: true)`: the Game menu's Controller Feedback.
+fn controller_feedback() -> Value {
+    // `FeedbackLevel`: off, or on at a strength, stored as the switch and the strength apart.
+    let level = |id: &str, title: &str, switch: &str, strength: &str| {
+        let stored = if settings::bool(switch, true) { settings::string(strength, "strong") } else { "off".into() };
+        let items: Vec<Value> = [("off", "Disabled"), ("light", "Weak"), ("medium", "Medium"), ("strong", "Strong")]
+            .iter()
+            .map(|(raw, name)| json!({ "id": format!("feedback.{id}.{raw}"), "title": tr(name), "checked": *raw == stored }))
+            .collect();
+        json!({ "id": format!("feedback.{id}"), "title": tr(title), "submenu": [{ "items": items }] })
+    };
+    let submenu = |id: &str, title: &str, sections: Vec<Value>| json!({ "id": id, "title": tr(title), "submenu": sections });
+    let mut gyro = choices(pad::GYRO, GYRO, None);
+    // ponytail: Gyroscope Calibration's window isn't carried over yet; a bias measured in the
+    // SwiftUI app is used.
+    gyro.push(json!({ "items": [{ "id": "feedback.calibrate", "title": tr("Gyroscope Calibration…"), "enabled": false }] }));
+    json!([{ "items": [
+        level("rumble", "Vibration Feedback", feedback::HAPTICS, feedback::VIBRATION_STRENGTH),
+        level("triggers", "Trigger Feedback", feedback::TRIGGERS, feedback::TRIGGER_STRENGTH),
+        submenu("feedback.gyro", "Gyroscope Feedback", gyro),
+        submenu("feedback.touchpad", "Touchpad Feedback", choices(pad::TOUCHPAD, TOUCHPAD, None)),
+        submenu("feedback.stick", "Stick Correction", choices(pad::STICK, STICK, None)),
+    ] }])
+}
+
 /// `PopMenu.choices`: a setting's choices, the stored one checked; the first group under
 /// `title` when it has none of its own. Choosing one sends `set:<key>:<raw>`.
 fn choices(key: &str, options: Options, title: Option<String>) -> Vec<Value> {
-    let stored = if key == settings::PICTURE_FIT {
-        settings::string(key, "fit")
+    let stored = if STRING_KEYS.contains(&key) {
+        // The default: Fit, Controller Gyroscope (the second), Full Touch, No Correction.
+        settings::string(key, options[0].1[if key == pad::GYRO { 1 } else { 0 }].0)
     } else {
         settings::int(key, 0).to_string()
     };
@@ -761,6 +796,7 @@ impl App {
             ] },
             { "items": [
                 { "id": "mic", "title": tr("Turn On Microphone"), "key": "m", "mods": ["cmd", "shift"], "enabled": false },
+                { "id": "feedback", "title": tr("Controller Feedback"), "submenu": controller_feedback() },
             ] },
             { "items": [part("picture.color"), part("picture.fit"), part("picture.enhancement"), part("picture.monitor")] },
             { "items": [
@@ -829,8 +865,9 @@ impl App {
     /// A choice or a switch of the Picture menu was made: stored, then applied as StreamView's
     /// settings observers do.
     fn set_setting(&mut self, key: &str, raw: &str) {
-        if key == settings::PICTURE_FIT {
+        if STRING_KEYS.contains(&key) {
             settings::set_string(key, raw);
+            pad::reload_options();
         } else if let Ok(value) = raw.parse::<i64>() {
             settings::set_int(key, value);
         } else if let Ok(on) = raw.parse::<bool>() {

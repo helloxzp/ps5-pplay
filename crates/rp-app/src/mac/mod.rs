@@ -7,6 +7,7 @@
 
 mod bluetooth;
 mod dualsense;
+mod feedback;
 mod menubar;
 mod pad;
 mod screen;
@@ -100,6 +101,7 @@ pub fn run(target: Target) -> Result<(), String> {
             let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
             let started = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
             pad::set_session(Some(Arc::clone(&started)));
+            feedback::apply_session(&started);
             pad::watch();
             session = Some(started);
             thread.spawn(move || drive(events))
@@ -163,7 +165,10 @@ fn drive(events: Receiver<SessionEvent>) {
                     eprintln!("session ended: {e}");
                 }
                 pad::set_session(None);
-                run_on_main(|| std::process::exit(0));
+                run_on_main(|| {
+                    feedback::reset();
+                    std::process::exit(0)
+                });
                 return;
             }
             SessionEvent::Streaming { width, height, codec, hdr } => {
@@ -214,13 +219,17 @@ fn play_clip(mut sink: VtMetalSink, data: &[u8], stop: Receiver<()>) {
     }
 }
 
-/// Passes the session's events on, but the pad's feedback (not used yet).
+/// Passes the session's events on; the pad's feedback goes straight to the main thread.
 struct Events(Mutex<Sender<SessionEvent>>);
 
 impl rp_core::EventSink for Events {
     fn on_event(&self, ev: SessionEvent) {
-        if !matches!(ev, SessionEvent::Rumble(_) | SessionEvent::Triggers(_)) {
-            let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).send(ev);
+        match ev {
+            SessionEvent::Rumble(r) => run_on_main(move || feedback::rumble(r)),
+            SessionEvent::Triggers(t) => run_on_main(move || feedback::triggers(t)),
+            ev => {
+                let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).send(ev);
+            }
         }
     }
 }
