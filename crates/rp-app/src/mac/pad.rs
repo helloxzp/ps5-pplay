@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use block2::RcBlock;
+use objc2::ClassType;
 use objc2::rc::Retained;
+use objc2_foundation::NSObjectProtocol;
 use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCControllerElement, GCDualSenseGamepad, GCDualShockGamepad,
     GCExtendedGamepad, GCSystemGestureState,
@@ -55,18 +57,38 @@ pub struct Battery {
     pub charging: bool,
 }
 
+/// `Controllers.primary`: a DualSense, else a DualShock, else the first; its charge as
+/// `Controllers.refresh` reads it. A state GameController doesn't know means it couldn't read
+/// the pad (an Xbox pad over Bluetooth reports 0 then): the charge Bluetooth read, else none.
 /// Main thread.
 pub fn battery() -> Option<Battery> {
     use objc2_game_controller::{GCDevice, GCDeviceBatteryState};
     // SAFETY: GameController on the main thread.
     unsafe {
-        let controller = GCController::controllers().firstObject()?;
-        let battery = controller.battery()?;
-        Some(Battery {
-            name: controller.vendorName().map(|n| n.to_string()).unwrap_or_default(),
-            level: battery.batteryLevel(),
-            charging: battery.batteryState() == GCDeviceBatteryState::Charging,
-        })
+        let all = GCController::controllers().to_vec();
+        let kind = |c: &GCController, dual_sense: bool| {
+            c.extendedGamepad().is_some_and(|p| if dual_sense { p.isKindOfClass(GCDualSenseGamepad::class()) } else { p.isKindOfClass(GCDualShockGamepad::class()) })
+        };
+        let controller = all.iter().find(|c| kind(c, true)).or_else(|| all.iter().find(|c| kind(c, false))).or(all.first())?;
+        let name = controller.vendorName().map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string());
+        let battery = controller.battery();
+        let state = battery.as_ref().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState());
+        let level = match &battery {
+            Some(b) if state != GCDeviceBatteryState::Unknown => b.batteryLevel(),
+            _ => super::bluetooth::level(&name)?,
+        };
+        Some(Battery { name, level, charging: state == GCDeviceBatteryState::Charging })
+    }
+}
+
+/// Some controller's charge GameController can't read (`Controllers.refresh`'s `unreadable`).
+fn unreadable() -> bool {
+    use objc2_game_controller::GCDeviceBatteryState;
+    // SAFETY: GameController on the main thread.
+    unsafe {
+        GCController::controllers()
+            .iter()
+            .any(|c| c.battery().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState()) == GCDeviceBatteryState::Unknown)
     }
 }
 
@@ -75,8 +97,22 @@ pub fn watch() {
     // SAFETY: a class property, set before any controller is used.
     unsafe { GCController::setShouldMonitorBackgroundEvents(true) };
     std::thread::spawn(|| {
+        let mut second = 0u64;
         loop {
+            second += 1;
             run_on_main(attach);
+            // Battery has no change notification; every 30 s is enough for a percentage. Only
+            // once a pad GameController can't read shows up: making the Bluetooth manager asks
+            // for permission.
+            if second % 30 == 1 {
+                run_on_main(|| {
+                    if unreadable()
+                        && let Some(mtm) = objc2::MainThreadMarker::new()
+                    {
+                        super::bluetooth::poll(mtm);
+                    }
+                });
+            }
             std::thread::sleep(Duration::from_secs(1));
         }
     });

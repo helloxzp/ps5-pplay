@@ -41,8 +41,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Couchjet finds and connects to your PlayStation on this network.</string>
   <key>NSBonjourServices</key><array><string>_rp._udp</string></array>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>PPlayer reads your controller's battery level over Bluetooth, so it can show it while you play.</string>
 </dict>
 </plist>
 PLIST
+# The permission prompts in Chinese, as the SwiftUI app's (apps/apple/Mac/zh-Hans.lproj).
+mkdir -p "$app/Contents/Resources/zh-Hans.lproj"
+grep -E '^"NS(Bluetooth|LocalNetwork)' apps/apple/Mac/zh-Hans.lproj/InfoPlist.strings > "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
 codesign --force --sign - "$app"
 echo "$app"

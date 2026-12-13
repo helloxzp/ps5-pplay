@@ -5,6 +5,7 @@
 //! thread forwards the session's events here (`run_on_main`), and the overlay's buttons report
 //! from the thread that draws.
 
+mod bluetooth;
 mod menubar;
 mod pad;
 mod screen;
