@@ -22,7 +22,7 @@ impl Fit {
         match raw {
             "fill" => Fit::Fill,
             "safeZoom" => Fit::SafeZoom,
-            "16:9.5" => Fit::Ratio(16.0 / 9.5),
+            "16:9" => Fit::Ratio(16.0 / 9.0),
             "16:10" => Fit::Ratio(16.0 / 10.0),
             "4:3" => Fit::Ratio(4.0 / 3.0),
             "5:4" => Fit::Ratio(5.0 / 4.0),

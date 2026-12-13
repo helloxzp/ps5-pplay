@@ -61,6 +61,10 @@ pub fn run(target: Target) -> Result<(), String> {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     app.setMainMenu(Some(&menu(mtm)));
+    // 16:9.5 gave way to 16:9 (2026-12-13): a picture kept as it was chosen.
+    if settings::string(settings::PICTURE_FIT, "fit") == "16:9.5" {
+        settings::set_string(settings::PICTURE_FIT, "16:9");
+    }
 
     let window = StreamWindow::open(mtm, &target.name, 1280.0, 720.0, on_window);
     // SAFETY: the window's own live CAMetalLayer; the sink retains it.

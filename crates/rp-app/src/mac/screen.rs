@@ -80,7 +80,7 @@ const SUPER_SAMPLING: Options =
     &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Ultra")])];
 const FITS: Options = &[
     (Some("Follow the Screen"), &[("fit", "Fit"), ("safeZoom", "Safe zoom"), ("fill", "Fill")]),
-    (Some("Fixed Shape"), &[("16:9.5", "16:9.5"), ("16:10", "16:10"), ("4:3", "4:3"), ("5:4", "5:4")]),
+    (Some("Fixed Shape"), &[("16:9", "16:9"), ("16:10", "16:10"), ("4:3", "4:3"), ("5:4", "5:4")]),
 ];
 const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
 
