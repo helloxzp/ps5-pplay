@@ -17,6 +17,17 @@ pub const KEYBOARD_MOUSE: &str = "controls.keyboardMouse";
 pub const PERFORMANCE_MONITOR: &str = "picture.performanceMonitor";
 pub const BAR_PINNED: &str = "stream.barPinned";
 pub const PICTURE_FIT: &str = "picture.fit";
+pub const HDR: &str = "stream.hdr";
+pub const SHARPEN: &str = "picture.sharpen";
+pub const GENERATED_FRAMES: &str = "picture.generatedFrames";
+pub const DEBAND: &str = "picture.deband";
+pub const CHROMA: &str = "picture.chroma";
+pub const LATENCY_MODE: &str = "stream.latencyMode";
+pub const COLOR_RANGE: &str = "picture.color.range";
+pub const COLOR_GAMUT: &str = "picture.color.gamut";
+pub const HDR_COLOR_RANGE: &str = "picture.color.hdrRange";
+pub const SUPER_RESOLUTION: &str = "picture.superResolution";
+pub const SUPER_SAMPLING: &str = "picture.superSampling";
 
 fn defaults() -> Option<Retained<NSUserDefaults>> {
     NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))

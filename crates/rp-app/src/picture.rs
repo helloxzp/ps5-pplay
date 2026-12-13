@@ -65,16 +65,17 @@ fn picture_rect(size: (f64, f64), fit: Fit) -> Option<Rect> {
 ///
 /// Fit takes the view's own shape and the presenter draws the bars: a drawable that covers the
 /// screen lets a full-screen window skip the compositor. Otherwise the drawable holds the whole
-/// 16:9 picture and the shape only narrows the part shown.
-pub fn layer(size: (f64, f64), fit: Fit, pixel_scale: f64) -> Option<((f64, f64), Rect)> {
+/// 16:9 picture and the shape only narrows the part shown. `drawable_height` fixes its height in
+/// pixels instead (Super Resolution).
+pub fn layer(size: (f64, f64), fit: Fit, pixel_scale: f64, drawable_height: Option<f64>) -> Option<((f64, f64), Rect)> {
     let base = picture_rect(size, fit)?;
     if base.2 < 1.0 {
         return None;
     }
-    if fit == Fit::Fit {
+    if fit == Fit::Fit && drawable_height.is_none() {
         return Some((((size.0 * pixel_scale).round(), (size.1 * pixel_scale).round()), (0.0, 0.0, 1.0, 1.0)));
     }
-    let height = (base.3 * pixel_scale).round();
+    let height = drawable_height.unwrap_or_else(|| (base.3 * pixel_scale).round());
     let drawable = ((height * ASPECT).round(), height);
     // The part of the picture inside the view.
     let (x0, y0) = (base.0.max(0.0), base.1.max(0.0));
@@ -100,15 +101,17 @@ mod tests {
     #[test]
     fn fit_takes_the_window_and_the_others_crop_the_picture() {
         // Fit: the drawable is the window's, whatever its shape.
-        assert_eq!(layer((1000.0, 1000.0), Fit::Fit, 2.0), Some(((2000.0, 2000.0), (0.0, 0.0, 1.0, 1.0))));
+        assert_eq!(layer((1000.0, 1000.0), Fit::Fit, 2.0, None), Some(((2000.0, 2000.0), (0.0, 0.0, 1.0, 1.0))));
         // Fill on a square window: the picture's middle square.
-        let ((w, h), (x, y, cw, ch)) = layer((900.0, 900.0), Fit::Fill, 1.0).unwrap();
+        let ((w, h), (x, y, cw, ch)) = layer((900.0, 900.0), Fit::Fill, 1.0, None).unwrap();
         assert_eq!((w, h), (1600.0, 900.0));
         assert!((x - 0.21875).abs() < 1e-9 && y == 0.0 && (cw - 0.5625).abs() < 1e-9 && ch == 1.0);
         // 4:3 in a 4:3 window: the sides trimmed to 4:3, nothing else.
-        let (_, (x, _, cw, _)) = layer((800.0, 600.0), Fit::Ratio(4.0 / 3.0), 1.0).unwrap();
+        let (_, (x, _, cw, _)) = layer((800.0, 600.0), Fit::Ratio(4.0 / 3.0), 1.0, None).unwrap();
         assert!((x - 0.125).abs() < 1e-9 && (cw - 0.75).abs() < 1e-9);
         assert_eq!(Fit::from_setting("16:10"), Fit::Ratio(1.6));
-        assert_eq!(layer((0.0, 10.0), Fit::Fit, 1.0), None);
+        assert_eq!(layer((0.0, 10.0), Fit::Fit, 1.0, None), None);
+        // Super Resolution: a 16:9 drawable of its rows, the whole picture shown.
+        assert_eq!(layer((1280.0, 720.0), Fit::Fit, 2.0, Some(2160.0)).map(|l| l.0), Some((3840.0, 2160.0)));
     }
 }

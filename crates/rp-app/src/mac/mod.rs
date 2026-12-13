@@ -67,6 +67,9 @@ pub fn run(target: Target) -> Result<(), String> {
     let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
     let thread = std::thread::Builder::new().name("rp-app-session".into());
     let (mut session, mut clip_stop) = (None, None);
+    let asked_hdr = matches!(target.source, Source::Console { .. })
+        && settings::bool(settings::HDR, true)
+        && window.screen().1;
     match target.source {
         Source::Console { host, regist } => {
             // The picture and bitrate the person chose, as StreamView asks for them.
@@ -80,7 +83,9 @@ pub fn run(target: Target) -> Result<(), String> {
                 rp_key: regist.rp_key,
                 height: picture.height,
                 fps: 60,
-                hdr: false,
+                // `askedHDR`: the HDR setting, on a screen that shows it.
+                // ponytail: StreamView also needs a PS5 from the library; there is none yet.
+                hdr: asked_hdr,
                 codec_pref: Codec::H265,
                 bitrate_kbps: bitrate,
                 high_quality: picture.high_quality,
@@ -124,6 +129,7 @@ pub fn run(target: Target) -> Result<(), String> {
         full_screen_moving: false,
         turning_off: false,
         turn_off_error: None,
+        asked_hdr,
     }));
     with_app(|app| {
         app.apply_sound();

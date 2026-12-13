@@ -149,11 +149,26 @@ impl PictureView {
     /// VideoLayer.swift `place()`: the drawable's size and the part of it shown, for the view's
     /// size and the Picture Fit setting.
     fn place(&self) {
+        use super::settings::{self as s, int, string};
         let Some(layer) = self.layer().and_then(|l| l.downcast::<CAMetalLayer>().ok()) else { return };
+        self.apply_keys(&layer);
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
         let size = self.bounds().size;
-        let fit = crate::picture::Fit::from_setting(&super::settings::string(super::settings::PICTURE_FIT, "fit"));
-        let Some(((w, h), (x, y, cw, ch))) = crate::picture::layer((size.width, size.height), fit, scale) else { return };
+        let fit = crate::picture::Fit::from_setting(&string(s::PICTURE_FIT, "fit"));
+        // `SuperSampling.factor`, `SuperResolution.height`.
+        let sampling = [1.0, 1.25, 1.5, 1.75, 2.0].get(int(s::SUPER_SAMPLING, 0) as usize).copied().unwrap_or(1.0);
+        let rows = match int(s::SUPER_RESOLUTION, 0) {
+            1 => Some(1440.0),
+            2 => Some(1620.0),
+            3 => Some(1800.0),
+            4 => Some(2160.0),
+            5 => Some(2880.0),
+            _ => None,
+        };
+        let Some(((w, h), (x, y, cw, ch))) = crate::picture::layer((size.width, size.height), fit, scale * sampling, rows)
+        else {
+            return;
+        };
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
         // Only on a real change: layout runs far more often than the size changes.
@@ -165,6 +180,43 @@ impl PictureView {
             layer.setContentsRect(shown);
         }
         objc2_quartz_core::CATransaction::commit();
+    }
+
+    /// The keys rp-media reads off the layer every frame (VideoLayer.swift `update`,
+    /// `applySharpen`, `applyGeneratedFrames`), from the settings and the window's screen.
+    fn apply_keys(&self, layer: &CAMetalLayer) {
+        use super::settings::{self as s, bool, int};
+        use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding};
+        let screen = self.window().and_then(|w| w.screen());
+        // `NSScreen.isBuiltIn`.
+        let built_in = screen.as_ref().is_some_and(|screen| {
+            let number = screen.deviceDescription().objectForKey(&NSString::from_str("NSScreenNumber"));
+            number.and_then(|n| n.downcast::<NSNumber>().ok()).is_some_and(|n| objc2_core_graphics::CGDisplayIsBuiltin(n.unsignedIntValue()))
+        });
+        let refresh = screen.as_ref().map_or(60, |s| s.maximumFramesPerSecond());
+        let range = |key| int(key, 0);
+        let keys: [(&str, Retained<NSNumber>); 9] = [
+            ("rpUpscale", NSNumber::new_bool(int(s::SUPER_RESOLUTION, 0) != 0 || int(s::SUPER_SAMPLING, 0) != 0)),
+            ("rpDeband", NSNumber::new_bool(bool(s::DEBAND, false))),
+            ("rpChroma", NSNumber::new_bool(bool(s::CHROMA, false))),
+            // `PictureColor.layerCode`: range + 4 × gamut.
+            ("rpColor", NSNumber::new_isize((range(s::COLOR_RANGE) + 4 * int(s::COLOR_GAMUT, 0)) as isize)),
+            ("rpColorHdr", NSNumber::new_isize(range(s::HDR_COLOR_RANGE) as isize)),
+            // `LatencyMode.bufferMs`: Lowest 0 (the default), Balanced 50, Smoothest 100, Automatic -1.
+            ("rpBuffer", NSNumber::new_isize(match int(s::LATENCY_MODE, 0) {
+                1 => 50,
+                2 => 100,
+                3 => -1,
+                _ => 0,
+            })),
+            ("rpSharpen", NSNumber::new_isize(if built_in { int(s::SHARPEN, 0) as isize } else { 0 })),
+            ("rpRefresh", NSNumber::new_f64(refresh as f64)),
+            ("rpFrameGen", NSNumber::new_bool(bool(s::GENERATED_FRAMES, false) && refresh >= 60)),
+        ];
+        for (key, value) in keys {
+            // SAFETY: plain numbers under keys of the layer's own, which rp-media reads.
+            unsafe { layer.setValue_forKey(Some(&value), &NSString::from_str(key)) };
+        }
     }
 
     fn moved(&self, event: &NSEvent) {
@@ -184,7 +236,13 @@ impl PictureView {
 #[derive(Default)]
 struct DelegateIvars {
     snapping: Cell<bool>,
+    /// The window's size when the person started resizing it: which side leads is judged
+    /// against it, not against the last snap, or a corner drag flips between the two sides.
+    resize_start: Cell<Option<CGSize>>,
 }
+
+/// The smallest the window goes: the bar and the window's buttons still fit, at 16:9.
+const MIN_SIZE: CGSize = CGSize { width: 640.0, height: 360.0 };
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements; no Drop.
@@ -218,9 +276,20 @@ define_class!(
             if !self.ivars().snapping.get() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
                 return proposed;
             }
-            let now = window.frame().size;
-            let (width, height) = crate::snap::snapped((proposed.width, proposed.height), (now.width, now.height));
-            CGSize::new(width, height)
+            let from = self.ivars().resize_start.get().unwrap_or_else(|| window.frame().size);
+            let (width, height) = crate::snap::snapped((proposed.width, proposed.height), (from.width, from.height));
+            // The follower too stays above the smallest size.
+            CGSize::new(width.max(MIN_SIZE.width), height.max(MIN_SIZE.height))
+        }
+
+        #[unsafe(method(windowWillStartLiveResize:))]
+        fn will_start_live_resize(&self, n: &NSNotification) {
+            self.ivars().resize_start.set(window_of(n).map(|w| w.frame().size));
+        }
+
+        #[unsafe(method(windowDidEndLiveResize:))]
+        fn did_end_live_resize(&self, _n: &NSNotification) {
+            self.ivars().resize_start.set(None);
         }
 
         #[unsafe(method(windowWillEnterFullScreen:))]
@@ -259,6 +328,14 @@ define_class!(
         #[unsafe(method(windowDidDeminiaturize:))]
         fn did_deminiaturize(&self, n: &NSNotification) {
             hide_title_bar_strip(&window_of(n));
+        }
+
+        /// Sharpening and the refresh rate are the screen's (`applyScreen`).
+        #[unsafe(method(windowDidChangeScreen:))]
+        fn did_change_screen(&self, n: &NSNotification) {
+            if let Some(view) = window_of(n).and_then(|w| w.contentView()).and_then(|v| v.downcast::<PictureView>().ok()) {
+                view.place();
+            }
         }
 
         #[unsafe(method(windowWillClose:))]
@@ -413,15 +490,32 @@ impl StreamWindow {
         window.setContentView(Some(&view));
 
         let delegate: Retained<Delegate> = {
-            let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars { snapping: Cell::new(true) });
+            let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars { snapping: Cell::new(true), ..Default::default() });
             // SAFETY: NSObject's initialiser.
             unsafe { msg_send![super(alloc), init] }
         };
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        window.setContentMinSize(MIN_SIZE);
         window.center();
         window.makeKeyAndOrderFront(None);
         hide_title_bar_strip(&Some(window.clone()));
         Self { window, layer, _view: view, _delegate: delegate }
+    }
+
+    /// The picture settings changed: the layer's keys and the drawable again.
+    pub fn picture_changed(&self) {
+        self._view.place();
+    }
+
+    /// The window is on a built-in display (`onBuiltInDisplay`), and its screen shows HDR
+    /// brighter than SDR white (`screenShowsHDR`).
+    pub fn screen(&self) -> (bool, bool) {
+        let Some(screen) = self.window.screen() else { return (false, false) };
+        let number = screen.deviceDescription().objectForKey(&NSString::from_str("NSScreenNumber"));
+        let built_in = number
+            .and_then(|n| n.downcast::<objc2_foundation::NSNumber>().ok())
+            .is_some_and(|n| objc2_core_graphics::CGDisplayIsBuiltin(n.unsignedIntValue()));
+        (built_in, screen.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0)
     }
 
     /// The window's `CAMetalLayer *`, for `VtMetalSink::with_layer`.

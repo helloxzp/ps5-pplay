@@ -5,9 +5,9 @@
 //!
 //! ponytail: not carried over yet, each where StreamView has it: notices (`toast`), the
 //! microphone, Picture in Picture, keys-and-mouse play (the switch is kept; the key guide and
-//! the play are not), the Picture menu's Color and Enhancement, and the stream restart's
-//! "Switching to …" screen (a quality change restarts silently; a bitrate change applies from
-//! the next stream).
+//! the play are not), a console's own settings (`ConsoleProfile`), and the stream restart's
+//! "Switching to …" screen (a quality or HDR change restarts silently; a bitrate change applies
+//! from the next stream).
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -63,6 +63,54 @@ fn volume_steps() -> Vec<f64> {
     (1..=20).rev().map(|n| n as f64 / 10.0).collect()
 }
 
+/// A setting's choices, in groups each under its title (`SettingOption.sections`): the raw value
+/// stored and the catalog key of its title.
+type Options = &'static [(Option<&'static str>, &'static [(&'static str, &'static str)])];
+
+const RANGES: Options = &[(None, &[("0", "Automatic"), ("1", "Limited Range"), ("2", "Full Range")])];
+const GAMUTS: Options =
+    &[(None, &[("0", "Standard"), ("1", "sRGB"), ("2", "Display P3"), ("3", "Adobe RGB"), ("4", "Vivid")])];
+const SHARPEN: Options =
+    &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Very High")])];
+/// Raw values are what Settings stores; the order is the menu's.
+const SUPER_RESOLUTION: Options = &[(
+    None,
+    &[("0", "Disabled"), ("6", "Match Window"), ("1", "2K"), ("2", "2.5K"), ("3", "3K"), ("4", "4K"), ("5", "5K")],
+)];
+const SUPER_SAMPLING: Options =
+    &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Ultra")])];
+const FITS: Options = &[
+    (Some("Follow the Screen"), &[("fit", "Fit"), ("safeZoom", "Safe zoom"), ("fill", "Fill")]),
+    (Some("Fixed Shape"), &[("16:9.5", "16:9.5"), ("16:10", "16:10"), ("4:3", "4:3"), ("5:4", "5:4")]),
+];
+const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
+
+/// `PopMenu.choices`: a setting's choices, the stored one checked; the first group under
+/// `title` when it has none of its own. Choosing one sends `set:<key>:<raw>`.
+fn choices(key: &str, options: Options, title: Option<String>) -> Vec<Value> {
+    let stored = if key == settings::PICTURE_FIT {
+        settings::string(key, "fit")
+    } else {
+        settings::int(key, 0).to_string()
+    };
+    options
+        .iter()
+        .enumerate()
+        .map(|(i, (section, cases))| {
+            let title = section.map(tr).or_else(|| if i == 0 { title.clone() } else { None });
+            json!({ "title": title, "items": cases.iter().map(|(raw, name)| json!({
+                "id": format!("set:{key}:{raw}"), "title": tr(name), "checked": *raw == stored,
+            })).collect::<Vec<_>>() })
+        })
+        .collect()
+}
+
+/// `PopMenu.toggle`: a stored switch, checked when on. Choosing it sends `set:<key>:<new>`.
+fn toggle(title: &str, key: &str, fallback: bool) -> Value {
+    let on = settings::bool(key, fallback);
+    json!({ "id": format!("set:{key}:{}", !on), "title": title, "checked": on })
+}
+
 /// The request a quality makes of the console (`StreamQuality.resolution`, `highQuality`).
 /// ponytail: Automatic fits the screen in StreamView; here it asks for 1080p.
 pub(super) fn picture(quality: &str) -> Picture {
@@ -93,6 +141,8 @@ pub(super) struct App {
     pub full_screen_moving: bool,
     pub turning_off: bool,
     pub turn_off_error: Option<String>,
+    /// Whether this session asked for HDR, for the HDR switch.
+    pub asked_hdr: bool,
 }
 
 fn fps(s: &SessionStats) -> u32 {
@@ -373,7 +423,9 @@ impl App {
             "pin" => self.toggle_pin(),
             "end.rest" => self.end_and_rest(),
             _ => {
-                if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<usize>().ok())
+                if let Some((key, raw)) = id.strip_prefix("set:").and_then(|s| s.split_once(':')) {
+                    self.set_setting(key, raw);
+                } else if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<usize>().ok())
                     && let Some(&volume) = volume_steps().get(step)
                 {
                     settings::set_f64(settings::SOUND_VOLUME, volume);
@@ -412,8 +464,10 @@ impl App {
         }
         let old = self.quality();
         settings::set_string(settings::QUALITY, quality);
+        let mut asked = picture(quality);
+        asked.hdr = self.asked_hdr;
         if let Some(session) = &self.session
-            && let Err(e) = session.change_picture(picture(quality))
+            && let Err(e) = session.change_picture(asked)
         {
             eprintln!("picture: {e}");
             settings::set_string(settings::QUALITY, &old);
@@ -626,17 +680,7 @@ impl App {
         let keyboard = self.keyboard_mouse();
         let quality = self.quality();
         let bitrate = self.bitrate();
-        let picture = json!([{ "items": [
-            { "id": "picture.quality", "title": tr("Quality Settings"), "icon": "dial.medium",
-              "submenu": [{ "items": QUALITIES.iter().map(|q| json!({
-                  "id": format!("quality.{q}"), "title": quality_title(q), "checked": *q == quality,
-              })).collect::<Vec<_>>() }] },
-            { "id": "picture.bitrate", "title": tr("Bitrate Settings"), "icon": "speedometer",
-              "submenu": [{ "items": bitrate_choices().into_iter().map(|m| json!({
-                  "id": format!("bitrate.{}", m.map_or("auto".into(), |m| m.to_string())),
-                  "title": bitrate_title(m), "checked": m == bitrate,
-              })).collect::<Vec<_>>() }] },
-        ] }]);
+        let picture = self.picture_menu(&quality, bitrate);
         // PS, Create and Options as on the pad, for a player with only a mouse.
         let buttons = json!([{ "tiles": true, "items": [
             { "id": "buttons.ps", "title": "PS", "icon": "playstation.logo", "caption": "PS", "keepsOpen": true },
@@ -666,6 +710,94 @@ impl App {
               "lead": 24 },
         ]);
         json!({ "readout": self.readout(status, notice.is_some(), true), "controls": controls })
+    }
+
+    /// QuickMenu.swift `pictureMenu`: one submenu per kind, from the settings as it opens.
+    fn picture_menu(&self, quality: &str, bitrate: Option<i64>) -> Value {
+        let (built_in, screen_hdr) = self.window.screen();
+        let ps5 = self.session.as_ref().is_some_and(|s| s.console() == rp_proto::discovery::Console::Ps5);
+        let stream_hdr = self.format.as_deref().is_some_and(|f| f.ends_with("HDR"));
+        let submenu = |id: &str, title: String, icon: Option<&str>, sections: Value| {
+            json!({ "id": id, "title": title, "icon": icon, "submenu": sections })
+        };
+        let mut color_hdr = Vec::new();
+        if ps5 && screen_hdr {
+            color_hdr.push(json!({ "items": [toggle(&tr("Use HDR"), settings::HDR, true)] }));
+        }
+        color_hdr.extend(choices(settings::HDR_COLOR_RANGE, RANGES, Some(tr("Range"))));
+        let mut sdr = choices(settings::COLOR_RANGE, RANGES, Some(tr("Range")));
+        sdr.extend(choices(settings::COLOR_GAMUT, GAMUTS, Some(tr("Gamut"))));
+        let mut enhance = Vec::new();
+        // Sharpening only where it does something: the built-in display, SDR.
+        if built_in && !stream_hdr {
+            enhance.push(submenu("picture.sharpen", tr("Sharpening"), None, json!(choices(settings::SHARPEN, SHARPEN, None))));
+        }
+        enhance.extend([
+            submenu("picture.filters", tr("Picture Filters"), None, json!([{ "items": [
+                toggle(&tr("Smoother Skies and Shadows"), settings::DEBAND, false),
+                toggle(&tr("Crisper Color Edges"), settings::CHROMA, false),
+            ] }])),
+            submenu("picture.superResolution", tr("Super Resolution"), None,
+                    json!(choices(settings::SUPER_RESOLUTION, SUPER_RESOLUTION, None))),
+            submenu("picture.superSampling", tr("Super Sampling"), None,
+                    json!(choices(settings::SUPER_SAMPLING, SUPER_SAMPLING, None))),
+        ]);
+        json!([{ "items": [
+            submenu("picture.quality", tr("Quality Settings"), Some("dial.medium"), json!([{ "items": QUALITIES.iter().map(|q| json!({
+                "id": format!("quality.{q}"), "title": quality_title(q), "checked": *q == quality,
+            })).collect::<Vec<_>>() }])),
+            submenu("picture.bitrate", tr("Bitrate Settings"), Some("speedometer"), json!([{ "items": bitrate_choices().into_iter().map(|m| json!({
+                "id": format!("bitrate.{}", m.map_or("auto".into(), |m| m.to_string())),
+                "title": bitrate_title(m), "checked": m == bitrate,
+            })).collect::<Vec<_>>() }])),
+            submenu("picture.color", tr("Color"), Some("paintpalette"), json!([{ "items": [
+                submenu("picture.sdr", "SDR".into(), None, json!(sdr)),
+                submenu("picture.hdr", "HDR".into(), None, json!(color_hdr)),
+            ] }])),
+            submenu("picture.enhancement", tr("Enhancement"), Some("wand.and.stars"), json!([{ "items": enhance }])),
+            submenu("picture.fit", tr("Picture Fit"), Some("aspectratio"), json!(choices(settings::PICTURE_FIT, FITS, None))),
+            submenu("picture.monitor", tr("Performance Monitor"), Some("gauge.with.dots.needle.67percent"),
+                    json!(choices(settings::PERFORMANCE_MONITOR, MONITORS, None))),
+        ] }])
+    }
+
+    /// A choice or a switch of the Picture menu was made: stored, then applied as StreamView's
+    /// settings observers do.
+    fn set_setting(&mut self, key: &str, raw: &str) {
+        if key == settings::PICTURE_FIT {
+            settings::set_string(key, raw);
+        } else if let Ok(value) = raw.parse::<i64>() {
+            settings::set_int(key, value);
+        } else if let Ok(on) = raw.parse::<bool>() {
+            settings::set_bool(key, on);
+            if key == settings::HDR {
+                self.follow_hdr_setting(on);
+            }
+        }
+        self.window.picture_changed();
+        self.publish();
+    }
+
+    /// `followHDRSetting`: a live stream restarts into HDR, or out of it, when that changes what
+    /// it shows.
+    fn follow_hdr_setting(&mut self, on: bool) {
+        let ps5 = self.session.as_ref().is_some_and(|s| s.console() == rp_proto::discovery::Console::Ps5);
+        let shows = on && ps5 && self.window.screen().1;
+        if shows == self.asked_hdr {
+            return;
+        }
+        self.quick_open = false;
+        let mut picture = picture(&self.quality());
+        picture.hdr = shows;
+        if let Some(session) = &self.session {
+            match session.change_picture(picture) {
+                Ok(()) => self.asked_hdr = shows,
+                Err(e) => {
+                    eprintln!("picture: {e}");
+                    settings::set_bool(settings::HDR, !on);
+                }
+            }
+        }
     }
 
     /// `overlayMonitor`: Performance Monitor in the style chosen.

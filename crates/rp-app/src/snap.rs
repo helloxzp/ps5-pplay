@@ -4,10 +4,10 @@
 pub const RANGE: f64 = 24.0;
 
 /// `proposed` (width, height) at 16:9 when within [`RANGE`] of it. The side the person moves
-/// leads (the one that changed more from `current`); the other follows.
-pub fn snapped(proposed: (f64, f64), current: (f64, f64)) -> (f64, f64) {
+/// leads (the one that changed more from `start`, the size before the drag); the other follows.
+pub fn snapped(proposed: (f64, f64), start: (f64, f64)) -> (f64, f64) {
     let (w, h) = proposed;
-    if (w - current.0).abs() >= (h - current.1).abs() {
+    if (w - start.0).abs() >= (h - start.1).abs() {
         let fit = (w * 9.0 / 16.0).round();
         if (fit - h).abs() <= RANGE { (w, fit) } else { proposed }
     } else {
@@ -28,5 +28,8 @@ mod tests {
         assert_eq!(snapped((1280.0, 730.0), (1280.0, 720.0)), (1298.0, 730.0));
         // Well away from it: as asked.
         assert_eq!(snapped((1280.0, 900.0), (1280.0, 720.0)), (1280.0, 900.0));
+        // A corner dragged mostly right: against the drag's start the width keeps leading, even
+        // where the last snap moved the height more than the pointer moved the width.
+        assert_eq!(snapped((1301.0, 724.0), (1280.0, 720.0)), (1301.0, 732.0));
     }
 }
