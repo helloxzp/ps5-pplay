@@ -1,0 +1,783 @@
+//! The stream screen: StreamView.swift's `overlay`, `HUD.overlayBar` and its `details`,
+//! `overlayQuick`, `overlayMonitor`, `overlayReadout`, `metalMonitor` and `overlayAction`, and
+//! the bar's showing and hiding (`revealChrome`, `toggleChrome`, `toggleQuickMenu`), carried over
+//! as they are: same words (the SwiftUI app's catalog, `tr`), icons, ids and settings.
+//!
+//! ponytail: not carried over yet, each where StreamView has it: notices (`toast`), the
+//! microphone, Picture in Picture, keys-and-mouse play (the switch is kept; the key guide and
+//! the play are not), the Picture menu's Color and Enhancement, and the stream restart's
+//! "Switching to …" screen (a quality change restarts silently; a bitrate change applies from
+//! the next stream).
+
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use rp_core::{Fix, Grade, NetCheck, Picture, Session, SessionStats};
+use rp_media::apple::window::run_on_main;
+use rp_proto::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
+use serde_json::{Value, json};
+
+use super::window::StreamWindow;
+use super::{pad, settings, symbols, with_app};
+use crate::overlay::link;
+use crate::tr::{tr, trf};
+
+/// `chromeLinger` on the Mac.
+const LINGER: Duration = Duration::from_millis(1500);
+/// `barMidY`: bar.rs's PLATE_TOP 2 + 52 / 2.
+const BAR_MID: f32 = 28.0;
+
+/// `PerformanceMonitor`.
+#[derive(Clone, Copy, PartialEq)]
+enum Monitor {
+    Off,
+    Minimal,
+    Detailed,
+    MetalHud,
+}
+
+/// `StreamQuality`, lightest to sharpest after Automatic.
+const QUALITIES: [&str; 4] = ["auto", "light", "balanced", "sharp"];
+
+fn quality_title(q: &str) -> String {
+    tr(match q {
+        "light" => "Smooth",
+        "balanced" => "Balanced",
+        "sharp" => "Sharp",
+        _ => "Automatic",
+    })
+}
+
+/// `StreamBitrate`: Automatic, then 5 to 50 Mbps by 5.
+fn bitrate_choices() -> Vec<Option<i64>> {
+    std::iter::once(None).chain((5..=50).step_by(5).map(Some)).collect()
+}
+
+fn bitrate_title(mbps: Option<i64>) -> String {
+    mbps.map_or_else(|| tr("Automatic"), |m| format!("{m} Mbps"))
+}
+
+/// `GameVolume.steps`: 2.0x down to 0.1x.
+fn volume_steps() -> Vec<f64> {
+    (1..=20).rev().map(|n| n as f64 / 10.0).collect()
+}
+
+/// The request a quality makes of the console (`StreamQuality.resolution`, `highQuality`).
+/// ponytail: Automatic fits the screen in StreamView; here it asks for 1080p.
+pub(super) fn picture(quality: &str) -> Picture {
+    Picture { height: if quality == "light" { 540 } else { 1080 }, high_quality: quality == "sharp", hdr: false }
+}
+
+/// The stream screen's state, on the main thread.
+pub(super) struct App {
+    pub window: StreamWindow,
+    /// None for a clip.
+    pub session: Option<Arc<Session>>,
+    /// A clip's stop.
+    pub clip_stop: Option<Sender<()>>,
+    pub name: String,
+    /// `session.format?.summary`, once the stream runs.
+    pub format: Option<String>,
+    pub playing_since: Option<Instant>,
+    pub stats: SessionStats,
+    pub net_check: Option<NetCheck>,
+    /// The Metal-style monitor's graph: a reading each report, the last 60.
+    pub fps_history: Vec<u32>,
+    pub chrome_visible: bool,
+    /// Bumped by every reveal, so an older hide timer lets go.
+    pub hide_task: u64,
+    pub quick_open: bool,
+    pub details_open: bool,
+    /// On the way into or out of full screen: nothing is drawn.
+    pub full_screen_moving: bool,
+    pub turning_off: bool,
+    pub turn_off_error: Option<String>,
+}
+
+fn fps(s: &SessionStats) -> u32 {
+    s.fps_presented.round() as u32
+}
+
+fn number(value: f32, places: usize) -> String {
+    format!("{value:.places$}")
+}
+
+/// `LinkInfo.Quality(rttMs:).label`.
+fn quality_label(rtt_ms: f32) -> String {
+    tr(if rtt_ms < 10.0 {
+        "Excellent"
+    } else if rtt_ms < 25.0 {
+        "Good"
+    } else {
+        "Fair"
+    })
+}
+
+/// RustEngine.swift `advice(_:fix:)`: the verdict in the app's words.
+fn advice(check: &NetCheck) -> String {
+    match check.fix {
+        Fix::None if check.grade == Grade::Great => {
+            let ms = check.rtt_ms.map(|ms| ms.round().max(1.0) as i64);
+            let (with, without) = if check.advice.starts_with("Great: wired") {
+                ("Great: wired, %lld ms", "Great: wired")
+            } else if check.advice.starts_with("Great: Wi-Fi") {
+                ("Great: Wi-Fi, %lld ms", "Great: Wi-Fi")
+            } else {
+                ("Great connection, %lld ms", "Great connection")
+            };
+            ms.map_or_else(|| tr(without), |ms| trf(with, &[&ms]))
+        }
+        Fix::None => tr("Good connection."),
+        Fix::WifiBusy => tr("Wi-Fi is busy: move closer to the router or use 5 GHz."),
+        Fix::DroppingData => tr("The network is dropping data: check the cable and the router."),
+        Fix::Uneven => tr("The connection is uneven: pause downloads on this network."),
+        Fix::SlowOnWifi => tr("The console is slow to answer: use a cable for the console or this device."),
+        Fix::SlowNetwork => tr("The console is slow to answer: check that it's on the same home network."),
+        Fix::UseCable => tr("Good. A cable would make it steadier."),
+        Fix::TurnOffVpn => tr("A VPN is carrying the stream: turn it off for less lag."),
+    }
+}
+
+/// `connectionStatus`: the verdict's advice; a great one gives way to the live grade once the
+/// round trip slips.
+fn connection_status(check: Option<&NetCheck>, rtt_ms: f32) -> String {
+    let excellent = rtt_ms < 10.0;
+    if let Some(check) = check
+        && (check.grade != Grade::Great || check.fix == Fix::TurnOffVpn || excellent)
+    {
+        return advice(check);
+    }
+    quality_label(rtt_ms)
+}
+
+/// `playingTime(since:)`.
+fn playing_time(since: Instant) -> String {
+    let s = since.elapsed().as_secs();
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// `BatteryGlyph`.
+fn battery_icon(level: f32, charging: bool) -> &'static str {
+    if charging {
+        return "battery.100percent.bolt";
+    }
+    match level {
+        l if l < 0.13 => "battery.0percent",
+        l if l < 0.38 => "battery.25percent",
+        l if l < 0.63 => "battery.50percent",
+        l if l < 0.88 => "battery.75percent",
+        _ => "battery.100percent",
+    }
+}
+
+fn battery_low(level: f32, charging: bool) -> bool {
+    !charging && (level * 100.0).round() < 20.0
+}
+
+fn percent(level: f32) -> String {
+    format!("{}%", (level * 100.0).round())
+}
+
+/// Every SF Symbol in `state`, for `symbols::ensure`.
+fn icons(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                if matches!(key.as_str(), "icon" | "symbol")
+                    && let Some(name) = v.as_str()
+                {
+                    out.push(name.to_owned());
+                }
+                icons(v, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| icons(v, out)),
+        _ => {}
+    }
+}
+
+impl App {
+    fn muted(&self) -> bool {
+        settings::bool(settings::SOUND_MUTED, false)
+    }
+
+    fn volume(&self) -> f64 {
+        settings::f64(settings::SOUND_VOLUME, 1.0)
+    }
+
+    fn pinned(&self) -> bool {
+        settings::bool(settings::BAR_PINNED, false)
+    }
+
+    fn keyboard_mouse(&self) -> bool {
+        settings::bool(settings::KEYBOARD_MOUSE, false)
+    }
+
+    fn monitor(&self) -> Monitor {
+        match settings::int(settings::PERFORMANCE_MONITOR, 0) {
+            1 => Monitor::Minimal,
+            2 => Monitor::Detailed,
+            3 => Monitor::MetalHud,
+            _ => Monitor::Off,
+        }
+    }
+
+    fn quality(&self) -> String {
+        settings::string(settings::QUALITY, "auto")
+    }
+
+    /// `askedBitrateMbps`: nil for Automatic.
+    fn bitrate(&self) -> Option<i64> {
+        settings::bool(settings::BITRATE_MANUAL, false).then(|| settings::int(settings::BITRATE_MBPS, 15))
+    }
+
+    /// The game's sound as the settings have it.
+    pub fn apply_sound(&self) {
+        if let Some(session) = &self.session {
+            session.set_audio_muted(self.muted());
+            session.set_audio_volume(self.volume() as f32);
+        }
+    }
+
+    pub fn on_stats(&mut self, stats: SessionStats) {
+        self.stats = stats;
+        self.fps_history.push(fps(&stats));
+        let over = self.fps_history.len().saturating_sub(60);
+        self.fps_history.drain(..over);
+        self.publish();
+    }
+
+    /// The stream is up: `finishArrival`. The bar waits for the person.
+    pub fn on_streaming(&mut self, format: String) {
+        self.format = Some(format);
+        self.playing_since.get_or_insert_with(Instant::now);
+        self.publish();
+    }
+
+    // MARK: The bar's showing and hiding
+
+    /// A click on the picture: the bar comes up, or goes if it was up (and not pinned).
+    pub fn toggle_chrome(&mut self) {
+        if !self.chrome_visible {
+            return self.reveal_chrome();
+        }
+        self.hide_task += 1;
+        if !self.pinned() && !self.details_open {
+            self.chrome_visible = false;
+        }
+        self.publish();
+    }
+
+    pub fn reveal_chrome(&mut self) {
+        self.chrome_visible = true;
+        self.hide_task += 1;
+        self.schedule_hide(self.hide_task, LINGER);
+        self.publish();
+    }
+
+    fn schedule_hide(&self, task: u64, after: Duration) {
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            run_on_main(move || with_app(|app| app.hide_chrome(task)));
+        });
+    }
+
+    /// The linger is over: not from under a pointer resting on it. The bar goes even under the
+    /// quick menu; closing the menu brings it back.
+    fn hide_chrome(&mut self, task: u64) {
+        if task != self.hide_task {
+            return;
+        }
+        if !self.quick_open && link::wants_pointer() {
+            return self.schedule_hide(task, Duration::from_millis(500));
+        }
+        if !self.pinned() && !self.details_open {
+            self.chrome_visible = false;
+        }
+        if !self.quick_open && self.playing_since.is_some() {
+            objc2_app_kit::NSCursor::setHiddenUntilMouseMoves(true);
+        }
+        self.publish();
+    }
+
+    /// The pointer moved over the picture: on the bar, it keeps the bar up.
+    pub fn pointer_moved(&mut self) {
+        if self.chrome_visible && link::wants_pointer() {
+            self.reveal_chrome();
+        }
+    }
+
+    pub fn toggle_quick_menu(&mut self) {
+        if self.quick_open {
+            self.quick_open = false;
+            return self.reveal_chrome();
+        }
+        if self.playing_since.is_none() {
+            return;
+        }
+        self.details_open = false;
+        self.hide_task += 1;
+        self.quick_open = true;
+        self.publish();
+    }
+
+    fn toggle_pin(&mut self) {
+        let pinned = !self.pinned();
+        settings::set_bool(settings::BAR_PINNED, pinned);
+        if pinned {
+            self.hide_task += 1;
+            self.chrome_visible = true;
+            self.publish();
+        } else {
+            self.reveal_chrome();
+        }
+    }
+
+    fn set_details_open(&mut self, open: bool) {
+        self.details_open = open;
+        if open {
+            self.hide_task += 1;
+            self.chrome_visible = true;
+            self.publish();
+        } else if self.chrome_visible {
+            self.reveal_chrome();
+        }
+    }
+
+    // MARK: Actions
+
+    /// `overlayAction`: a button or menu row of the overlay.
+    pub fn action(&mut self, id: &str) {
+        match id {
+            "popover.open" => self.set_details_open(true),
+            "popover.closed" => self.set_details_open(false),
+            "resume" => {
+                if self.quick_open {
+                    self.toggle_quick_menu();
+                }
+            }
+            "q.sound" | "sound" | "mute" => self.set_muted(!self.muted()),
+            "q.keyboard" => {
+                settings::set_bool(settings::KEYBOARD_MOUSE, !self.keyboard_mouse());
+                self.publish();
+            }
+            "win.close" | "end" | "end.stop" => self.stop(),
+            "win.minimize" => self.window.minimize(),
+            "win.fullscreen" => self.window.toggle_full_screen(),
+            "ps" | "buttons.ps" => pad::tap(BUTTON_PS),
+            "buttons.create" => pad::tap(BUTTON_SHARE),
+            "buttons.options" => pad::tap(BUTTON_OPTIONS),
+            "menu" => self.toggle_quick_menu(),
+            "pin" => self.toggle_pin(),
+            "end.rest" => self.end_and_rest(),
+            _ => {
+                if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<usize>().ok())
+                    && let Some(&volume) = volume_steps().get(step)
+                {
+                    settings::set_f64(settings::SOUND_VOLUME, volume);
+                    self.apply_sound();
+                    self.publish();
+                } else if let Some(q) = id.strip_prefix("quality.")
+                    && QUALITIES.contains(&q)
+                {
+                    self.switch_picture(q);
+                } else if let Some(b) = id.strip_prefix("bitrate.") {
+                    self.quick_open = false;
+                    let mbps = b.parse::<i64>().ok();
+                    settings::set_bool(settings::BITRATE_MANUAL, mbps.is_some());
+                    if let Some(mbps) = mbps {
+                        settings::set_int(settings::BITRATE_MBPS, mbps);
+                    }
+                    self.publish();
+                } else {
+                    eprintln!("overlay action not handled yet: {id}");
+                }
+            }
+        }
+    }
+
+    fn set_muted(&mut self, muted: bool) {
+        settings::set_bool(settings::SOUND_MUTED, muted);
+        self.apply_sound();
+        self.publish();
+    }
+
+    /// `switchPicture(to:)`: the setting, and the stream restarted into it.
+    fn switch_picture(&mut self, quality: &str) {
+        self.quick_open = false;
+        if quality == self.quality() {
+            return self.publish();
+        }
+        let old = self.quality();
+        settings::set_string(settings::QUALITY, quality);
+        if let Some(session) = &self.session
+            && let Err(e) = session.change_picture(picture(quality))
+        {
+            eprintln!("picture: {e}");
+            settings::set_string(settings::QUALITY, &old);
+        }
+        self.publish();
+    }
+
+    /// Ends the session; the app quits once it has said goodbye to the console.
+    pub fn stop(&mut self) {
+        if let Some(session) = &self.session {
+            session.stop();
+        }
+        if let Some(stop) = &self.clip_stop {
+            let _ = stop.send(());
+        }
+    }
+
+    /// `endAndRest`: the console to rest mode, then the session ends.
+    fn end_and_rest(&mut self) {
+        let Some(session) = self.session.clone() else { return self.stop() };
+        self.turning_off = true;
+        self.turn_off_error = None;
+        self.publish();
+        std::thread::spawn(move || {
+            if let Err(e) = session.rest() {
+                let text = e.to_string();
+                run_on_main(move || {
+                    with_app(|app| {
+                        app.turning_off = false;
+                        app.turn_off_error = Some(text);
+                        app.publish();
+                    })
+                });
+            }
+        });
+    }
+
+    // MARK: What the overlay draws
+
+    /// `overlay`: hands the overlay what to show now.
+    pub fn publish(&mut self) {
+        // While full screen moves AppKit scales a snapshot of the window: nothing is drawn.
+        if self.playing_since.is_none() || self.full_screen_moving {
+            link::set_state(String::new());
+            return;
+        }
+        let mut state = json!({ "bar": self.bar() });
+        state["bar"]["windowControls"] = json!(true);
+        if let Some(monitor) = self.overlay_monitor() {
+            state["monitor"] = monitor;
+        }
+        if self.quick_open {
+            state["quick"] = self.quick();
+        }
+        let mut names = Vec::new();
+        icons(&state, &mut names);
+        symbols::ensure(names.iter().map(String::as_str));
+        link::set_state(state.to_string());
+    }
+
+    fn status_text(&self) -> String {
+        if self.turning_off {
+            return tr("Turning off…");
+        }
+        self.turn_off_error.clone().unwrap_or_else(|| connection_status(self.net_check.as_ref(), self.stats.rtt_ms))
+    }
+
+    fn status_icon(&self) -> &'static str {
+        if self.turning_off {
+            return "power";
+        }
+        if self.turn_off_error.is_some() {
+            return "exclamationmark.circle";
+        }
+        // `route?.symbol`: a LAN session is the home network's.
+        if self.net_check.as_ref().is_some_and(|c| c.grade == Grade::Poor) { "exclamationmark.triangle" } else { "house" }
+    }
+
+    /// `quickMenuStatus`: the connection, and the route.
+    fn quick_menu_status(&self) -> String {
+        format!("{} · {}", connection_status(self.net_check.as_ref(), self.stats.rtt_ms), tr("Home network"))
+    }
+
+    fn sound_icon(&self) -> &'static str {
+        let volume = self.volume();
+        if self.muted() || volume == 0.0 {
+            "speaker.slash.fill"
+        } else if volume < 0.34 {
+            "speaker.wave.1.fill"
+        } else if volume < 0.67 {
+            "speaker.wave.2.fill"
+        } else {
+            "speaker.wave.3.fill"
+        }
+    }
+
+    /// `HUD.overlayBar`.
+    fn bar(&self) -> Value {
+        let s = &self.stats;
+        let status = self.status_text();
+        let advice = self.net_check.as_ref().map(advice);
+        let detail = (fps(s) > 0 && s.rtt_ms.is_finite() && !self.turning_off && self.turn_off_error.is_none()
+            && Some(&status) != advice.as_ref())
+        .then(|| format!("{} ms · {} fps", s.rtt_ms.round() as i64, fps(s)));
+        let battery = pad::battery().map(|b| {
+            json!({
+                "icon": battery_icon(b.level, b.charging),
+                "text": percent(b.level),
+                "low": battery_low(b.level, b.charging),
+                "help": if b.charging { trf("%@ is charging", &[&b.name]) } else { trf("%@ battery", &[&b.name]) },
+            })
+        });
+        let muted = self.muted();
+        let chosen = {
+            let v = self.volume();
+            volume_steps().into_iter().enumerate().min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|(i, _)| i)
+        };
+        let volume_menu = json!([
+            { "items": [{ "id": "mute", "title": tr("Mute"), "checked": muted }] },
+            { "title": tr("Volume"), "items": volume_steps().iter().enumerate().map(|(i, step)| json!({
+                "id": format!("volume.{i}"), "title": format!("{step:.1}x"), "checked": Some(i) == chosen,
+            })).collect::<Vec<_>>() },
+        ]);
+        let pinned = self.pinned();
+        let buttons = json!([
+            { "id": "sound", "icon": self.sound_icon(), "dim": muted, "menu": volume_menu,
+              "help": if muted { tr("Game sound is off. Click to turn it on (⌃⌘M). Click and hold for volume.") }
+                      else { tr("Click to mute game sound (⌃⌘M). Click and hold for volume.") } },
+            { "id": "ps", "icon": "playstation.logo", "help": tr("Press the PS button on the console") },
+            { "id": "menu", "icon": "square.grid.2x2.fill", "help": tr("Quick menu (⌘K)") },
+            { "id": "pin", "icon": if pinned { "pin.fill" } else { "pin" },
+              "help": if pinned { tr("The toolbar stays on screen. Click to let it hide.") } else { tr("Keep the toolbar on screen") } },
+            { "id": "end", "icon": "xmark", "disabled": self.turning_off, "plain": true,
+              "menu": [{ "items": [
+                  { "id": "end.stop", "title": tr("Stop Playing") },
+                  { "id": "end.rest", "title": trf("Stop and Turn Off %@", &[&self.name]) },
+              ] }],
+              "help": tr("Stop playing. Click and hold for more.") },
+        ]);
+        json!({
+            "shown": self.chrome_visible,
+            "status": { "icon": self.status_icon(), "text": status, "detail": detail, "help": tr("Connection details"),
+                        "details": self.details() },
+            "battery": battery,
+            "buttons": buttons,
+        })
+    }
+
+    /// `HUD.details`: `StreamDetails` as the overlay's panel.
+    fn details(&self) -> Value {
+        let s = &self.stats;
+        let measured = fps(s) > 0 && s.rtt_ms.is_finite();
+        let quality = self.quality();
+        let qualities = json!([{ "items": QUALITIES.iter().map(|q| json!({
+            "id": format!("quality.{q}"), "title": quality_title(q), "checked": *q == quality,
+        })).collect::<Vec<_>>() }]);
+        let mut blocks = vec![
+            json!({ "card": { "rows": [
+                { "label": tr("Picture"), "value": [{ "text": quality_title(&quality) }], "choices": qualities },
+                { "label": tr("Resolution"), "value": [{ "text": self.format.clone().unwrap_or_else(|| "–".into()) }] },
+            ] } }),
+            json!({ "note": { "text": tr("Changing the picture pauses it for a few seconds. Your game keeps running.") } }),
+        ];
+        let frame_rate = if !measured {
+            "–".to_owned()
+        } else if s.fps_generated > 0.0 {
+            trf("%lld fps · %lld made smoother", &[&fps(s), &(s.fps_generated.round() as u32)])
+        } else {
+            format!("{} fps", fps(s))
+        };
+        let delay = if measured {
+            json!([{ "text": format!("{} ms", number(s.rtt_ms, 0)) }, { "text": quality_label(s.rtt_ms), "quiet": true }])
+        } else {
+            json!([{ "text": "–" }])
+        };
+        blocks.push(json!({ "card": { "rows": [
+            { "label": tr("Connection"), "value": [{ "text": tr("Home network"), "icon": "house" }] },
+            { "label": tr("Delay"), "value": delay },
+            { "label": tr("Frame rate"), "value": [{ "text": frame_rate }] },
+            { "label": tr("Data"), "value": [{ "text": if measured { format!("{} Mbps", number(s.mbps, 1)) } else { "–".into() } }] },
+        ] } }));
+        if let Some(check) = &self.net_check {
+            blocks.push(json!({ "note": { "text": advice(check) } }));
+        }
+        let mut session = Vec::new();
+        if let Some(b) = pad::battery() {
+            session.push(json!({ "label": tr("Controller"), "value": [{ "text": b.name }] }));
+            let mut value = vec![json!({ "text": percent(b.level) })];
+            if b.charging {
+                value.push(json!({ "text": tr("  Charging").trim(), "quiet": true }));
+            }
+            session.push(json!({ "label": tr("Battery"), "value": value }));
+        }
+        if let Some(since) = self.playing_since {
+            session.push(json!({ "label": tr("Playing for"), "value": [{ "text": playing_time(since) }] }));
+        }
+        if !session.is_empty() {
+            blocks.push(json!({ "card": { "rows": session } }));
+        }
+        json!(blocks)
+    }
+
+    /// `overlayQuick`: the quick menu.
+    fn quick(&self) -> Value {
+        let notice = self.turn_off_error.clone();
+        let status = notice.clone().unwrap_or_else(|| {
+            if self.turning_off { tr("Turning off…") } else { self.quick_menu_status() }
+        });
+        let muted = self.muted();
+        let keyboard = self.keyboard_mouse();
+        let quality = self.quality();
+        let bitrate = self.bitrate();
+        let picture = json!([{ "items": [
+            { "id": "picture.quality", "title": tr("Quality Settings"), "icon": "dial.medium",
+              "submenu": [{ "items": QUALITIES.iter().map(|q| json!({
+                  "id": format!("quality.{q}"), "title": quality_title(q), "checked": *q == quality,
+              })).collect::<Vec<_>>() }] },
+            { "id": "picture.bitrate", "title": tr("Bitrate Settings"), "icon": "speedometer",
+              "submenu": [{ "items": bitrate_choices().into_iter().map(|m| json!({
+                  "id": format!("bitrate.{}", m.map_or("auto".into(), |m| m.to_string())),
+                  "title": bitrate_title(m), "checked": m == bitrate,
+              })).collect::<Vec<_>>() }] },
+        ] }]);
+        // PS, Create and Options as on the pad, for a player with only a mouse.
+        let buttons = json!([{ "tiles": true, "items": [
+            { "id": "buttons.ps", "title": "PS", "icon": "playstation.logo", "caption": "PS", "keepsOpen": true },
+            { "id": "buttons.create", "title": tr("Create"), "icon": "camera.viewfinder", "caption": "CREATE", "keepsOpen": true },
+            { "id": "buttons.options", "title": tr("Options"), "icon": "line.3.horizontal", "caption": "OPTIONS", "keepsOpen": true },
+        ] }]);
+        let controls = json!([
+            { "id": "resume", "title": tr("Resume"), "icon": "play.fill", "primary": true, "help": tr("Back to the game") },
+            { "id": "q.sound", "title": if muted { tr("Sound Off") } else { tr("Sound On") },
+              "icon": if muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" }, "widest": tr("Sound Off"),
+              "help": if muted { tr("Game sound is muted") } else { tr("Game sound is playing") }, "lead": 24 },
+            { "id": "q.keyboard", "title": if keyboard { tr("Keyboard On") } else { tr("Keyboard Off") },
+              "icon": "keyboard", "widest": tr("Keyboard Off"),
+              "help": if keyboard { tr("Keys and the mouse play the game. Option-Command gives the pointer back.") }
+                      else { tr("Turn on to play with keys and the mouse") } },
+            { "id": "q.picture", "title": tr("Picture"), "icon": "sparkles.tv",
+              "help": tr("Changing quality or HDR pauses the picture for a few seconds. Your game keeps running."),
+              "menu": picture },
+            { "id": "q.buttons", "title": tr("Buttons"), "icon": "gamecontroller.fill",
+              "help": tr("Press PS, Create or Options on the console"), "menu": buttons },
+            { "id": "q.stop", "title": tr("Stop"), "icon": "stop.fill", "help": tr("Stop playing leaves the game running"),
+              "menu": [{ "items": [
+                  { "id": "end", "title": tr("Stop Playing"), "icon": "xmark" },
+                  { "id": "end.rest", "title": trf("Stop and Turn Off %@", &[&self.name]), "icon": "power",
+                    "enabled": !self.turning_off },
+              ] }],
+              "lead": 24 },
+        ]);
+        json!({ "readout": self.readout(status, notice.is_some(), true), "controls": controls })
+    }
+
+    /// `overlayMonitor`: Performance Monitor in the style chosen.
+    fn overlay_monitor(&self) -> Option<Value> {
+        // Out of the quick menu's way.
+        if self.quick_open {
+            return None;
+        }
+        let s = &self.stats;
+        match self.monitor() {
+            Monitor::Off => None,
+            Monitor::MetalHud => Some(self.metal_monitor()),
+            Monitor::Minimal => Some(json!({ "minimal": {
+                "mid": BAR_MID,
+                "text": format!("{} fps · {} ms · {} Mbps", fps(s), s.rtt_ms.round() as i64, number(s.mbps, 1)),
+            } })),
+            Monitor::Detailed => {
+                let mut readout = self.readout(self.quick_menu_status(), false, false);
+                readout["top"] = json!((BAR_MID - 22.0).max(8.0));
+                Some(json!({ "detailed": { "readout": readout } }))
+            }
+        }
+    }
+
+    /// `overlayReadout`: `StreamReadout`'s words and figures; with its table when `table`.
+    fn readout(&self, status: String, failed: bool, table: bool) -> Value {
+        let s = &self.stats;
+        let measured = fps(s) > 0 && s.rtt_ms.is_finite();
+        let value = |text: String| if measured { text } else { "–".to_owned() };
+        let stage = |name: &str, ms: f32| {
+            json!({ "name": tr(name), "ms": if measured { ms } else { 0.0 }, "text": value(format!("{} ms", number(ms, 1))) })
+        };
+        let mut readout = json!({
+            "top": 0,
+            "title": self.name,
+            "status": status,
+            "failed": failed,
+            "headlines": [
+                [tr("Frame rate"), value(fps(s).to_string()), "fps"],
+                // The engine reports an unknown round trip as 0.
+                [tr("Delay"), if s.rtt_ms > 0.0 { value(number(s.rtt_ms, 0)) } else { "–".into() }, "ms"],
+                [tr("Data"), value(number(s.mbps, 1)), tr("Mbps")],
+            ],
+            "timing": tr("Time spent on each frame"),
+            "stages": [stage("Receive", s.assembly_ms), stage("Prepare", s.decode_ms), stage("Display", s.glass_ms)],
+        });
+        if !table {
+            return readout;
+        }
+        let row = |label: &str, value: String| json!({ "label": tr(label), "value": value });
+        let mut rows = vec![
+            row("Picture", self.format.clone().unwrap_or_else(|| "–".into())),
+            row("Sent by console", value(format!("{} fps", s.fps_net.round() as u32))),
+        ];
+        if measured && s.fps_generated > 0.0 {
+            rows.push(row("Made smoother", format!("{} fps", s.fps_generated.round() as u32)));
+        }
+        rows.extend([
+            row("Data lost", value(format!("{}%", number(s.loss_pct, 1)))),
+            row("Frames not shown", value(s.frames_dropped.to_string())),
+            row("Lost on network", value(s.frames_lost_network.to_string())),
+            row("Arrived late", value(s.frames_late.to_string())),
+            row("Dropped at display", value(s.frames_dropped_display.to_string())),
+        ]);
+        if let Some(b) = pad::battery() {
+            rows.push(json!({
+                "label": tr("Controller"),
+                "value": percent(b.level) + if b.charging { ", charging" } else { "" },
+                "icon": battery_icon(b.level, b.charging),
+                "alert": battery_low(b.level, b.charging),
+            }));
+        }
+        if let Some(since) = self.playing_since {
+            rows.push(row("Playing for", playing_time(since)));
+        }
+        readout["table"] = json!(rows);
+        readout
+    }
+
+    /// `metalMonitor`: the Metal-style monitor.
+    fn metal_monitor(&self) -> Value {
+        let s = &self.stats;
+        let rows = [
+            [tr("Picture"), self.format.clone().unwrap_or_else(|| "–".into())],
+            [tr("Network"), format!("{} fps · {} Mbps", s.fps_net.round() as u32, number(s.mbps, 1))],
+            [tr("RTT"), format!("{:.1} ms", s.rtt_ms)],
+            [tr("Receive"), format!("{:.1} ms", s.assembly_ms)],
+            [tr("Decode"), format!("{:.1} ms", s.decode_ms)],
+            [tr("Display"), format!("{:.1} ms", s.glass_ms)],
+            [tr("Dropped"), format!("{} · {} {}", s.frames_dropped, tr("late"), s.frames_late)],
+            [tr("Loss"), format!("{:.1}%", s.loss_pct)],
+        ];
+        let frame = if fps(s) > 0 { format!("{:.2} ms", 1000.0 / fps(s) as f64) } else { "– ms".into() };
+        json!({ "metal": {
+            "top": (BAR_MID - 22.0).max(8.0), "fps": fps(s), "frame": frame, "graph": self.fps_history, "rows": rows,
+        } })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_words_and_numbers_match_streamview() {
+        assert_eq!(playing_time(Instant::now()), "0:00");
+        assert_eq!(battery_icon(0.5, false), "battery.50percent");
+        assert!(battery_low(0.194, false) && !battery_low(0.196, false) && !battery_low(0.1, true));
+        assert_eq!(volume_steps().first(), Some(&2.0));
+        assert_eq!(volume_steps().len(), 20);
+        assert_eq!(bitrate_choices().len(), 11);
+        assert_eq!(picture("light").height, 540);
+        assert!(picture("sharp").high_quality && !picture("balanced").high_quality);
+    }
+}

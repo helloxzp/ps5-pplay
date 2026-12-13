@@ -20,9 +20,54 @@ use rp_proto::controller::*;
 
 /// The session the controllers drive, while there is one.
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+/// The pad's last state, and the buttons the screen holds down on top of it (`tap`).
+static PAD: Mutex<(Option<ControllerState>, u32)> = Mutex::new((None, 0));
 
 pub fn set_session(session: Option<Arc<Session>>) {
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
+}
+
+/// Sends the pad's state with the screen's buttons on it.
+fn send() {
+    let (last, held) = *PAD.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = last.unwrap_or_default();
+    state.buttons |= held;
+    if let Some(session) = &*SESSION.lock().unwrap_or_else(|e| e.into_inner()) {
+        session.set_controller(&state);
+    }
+}
+
+/// Presses `button` (a `BUTTON_*`) for 100 ms, as if on the pad: the Buttons menu, the bar's PS.
+pub fn tap(button: u32) {
+    PAD.lock().unwrap_or_else(|e| e.into_inner()).1 |= button;
+    send();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        PAD.lock().unwrap_or_else(|e| e.into_inner()).1 &= !button;
+        send();
+    });
+}
+
+/// The first controller's name and battery (0...1, charging), if it reports one.
+pub struct Battery {
+    pub name: String,
+    pub level: f32,
+    pub charging: bool,
+}
+
+/// Main thread.
+pub fn battery() -> Option<Battery> {
+    use objc2_game_controller::{GCDevice, GCDeviceBatteryState};
+    // SAFETY: GameController on the main thread.
+    unsafe {
+        let controller = GCController::controllers().firstObject()?;
+        let battery = controller.battery()?;
+        Some(Battery {
+            name: controller.vendorName().map(|n| n.to_string()).unwrap_or_default(),
+            level: battery.batteryLevel(),
+            charging: battery.batteryState() == GCDeviceBatteryState::Charging,
+        })
+    }
 }
 
 /// Looks for controllers every second from now on, and sends each one's state as it changes.
@@ -55,10 +100,8 @@ fn attach() {
                 home.setPreferredSystemGestureState(GCSystemGestureState::Disabled);
             }
             let handler = RcBlock::new(|pad: NonNull<GCExtendedGamepad>, _: NonNull<GCControllerElement>| {
-                let state = state(pad.as_ref());
-                if let Some(session) = &*SESSION.lock().unwrap_or_else(|e| e.into_inner()) {
-                    session.set_controller(&state);
-                }
+                PAD.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(state(pad.as_ref()));
+                send();
             });
             pad.setValueChangedHandler(RcBlock::as_ptr(&handler));
             SEEN.with_borrow_mut(|seen| seen.push(pad));

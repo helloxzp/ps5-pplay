@@ -7,6 +7,7 @@
 //!   own, full screen, resizing (snapping to 16:9), the pointer.
 
 pub mod snap;
+pub mod tr;
 
 #[cfg(target_vendor = "apple")]
 pub mod overlay;

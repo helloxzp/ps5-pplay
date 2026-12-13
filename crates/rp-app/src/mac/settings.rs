@@ -1,0 +1,70 @@
+//! The SwiftUI app's settings (its `SettingKey`s), read and written where it keeps them: one
+//! person, one set of choices, whichever app shows the stream.
+
+use objc2::AnyThread;
+use objc2::rc::Retained;
+use objc2_foundation::{NSNumber, NSString, NSUserDefaults};
+
+/// The Mac app's defaults domain (its bundle id).
+const DOMAIN: &str = "dev.couchjet.app";
+
+pub const QUALITY: &str = "stream.quality";
+pub const BITRATE_MANUAL: &str = "picture.bitrate.manual";
+pub const BITRATE_MBPS: &str = "picture.bitrate.mbps";
+pub const SOUND_MUTED: &str = "sound.muted";
+pub const SOUND_VOLUME: &str = "sound.volume";
+pub const KEYBOARD_MOUSE: &str = "controls.keyboardMouse";
+pub const PERFORMANCE_MONITOR: &str = "picture.performanceMonitor";
+pub const BAR_PINNED: &str = "stream.barPinned";
+
+fn defaults() -> Option<Retained<NSUserDefaults>> {
+    NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))
+}
+
+fn number(key: &str) -> Option<Retained<NSNumber>> {
+    let object = defaults()?.objectForKey(&NSString::from_str(key))?;
+    object.downcast::<NSNumber>().ok()
+}
+
+pub fn bool(key: &str, default: bool) -> bool {
+    number(key).map_or(default, |n| n.boolValue())
+}
+
+pub fn f64(key: &str, default: f64) -> f64 {
+    number(key).map_or(default, |n| n.doubleValue())
+}
+
+pub fn int(key: &str, default: i64) -> i64 {
+    number(key).map_or(default, |n| n.integerValue() as i64)
+}
+
+pub fn string(key: &str, default: &str) -> String {
+    defaults()
+        .and_then(|d| d.stringForKey(&NSString::from_str(key)))
+        .map_or_else(|| default.to_owned(), |s| s.to_string())
+}
+
+pub fn set_bool(key: &str, value: bool) {
+    if let Some(d) = defaults() {
+        d.setBool_forKey(value, &NSString::from_str(key));
+    }
+}
+
+pub fn set_f64(key: &str, value: f64) {
+    if let Some(d) = defaults() {
+        d.setDouble_forKey(value, &NSString::from_str(key));
+    }
+}
+
+pub fn set_int(key: &str, value: i64) {
+    if let Some(d) = defaults() {
+        d.setInteger_forKey(value as isize, &NSString::from_str(key));
+    }
+}
+
+pub fn set_string(key: &str, value: &str) {
+    if let Some(d) = defaults() {
+        // SAFETY: an NSString, which property lists take.
+        unsafe { d.setObject_forKey(Some(&NSString::from_str(value)), &NSString::from_str(key)) };
+    }
+}

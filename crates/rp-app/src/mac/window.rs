@@ -24,6 +24,8 @@ pub enum Event {
     Click,
     /// A right click on the picture.
     RightClick,
+    /// The pointer moved over the picture.
+    Moved,
     /// The window starts going into or out of full screen (`true`) or has arrived (`false`).
     FullScreenMoving(bool),
     /// The person closed the window.
@@ -139,6 +141,7 @@ impl PictureView {
     fn moved(&self, event: &NSEvent) {
         let (x, y) = self.point(event);
         overlay(crate::overlay::link::Input::Moved { x, y });
+        send(Event::Moved);
     }
 
     /// The event's place in the view's points, from the top left.
