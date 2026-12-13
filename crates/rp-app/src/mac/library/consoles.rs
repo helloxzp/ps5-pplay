@@ -126,6 +126,26 @@ pub fn encode(consoles: &[Console]) -> Vec<u8> {
 }
 
 /// `Pairing.keysDirectory`: where pairing keys live on the Mac, `rp`'s own.
+/// `LocalNetworkAccess.isDenied`: Local Network is off for this app in Privacy & Security, so
+/// every search comes back empty. There is no API that says so (Apple TN3179); the SwiftUI app
+/// watches a Bonjour browser for "policy denied". Here: macOS refuses a broadcast at once with
+/// "no route to host" when access is off, and sends it when it is on (measured 2026-12-13: the
+/// subnet's own broadcast address and the internet stay open either way, so they say nothing).
+pub fn local_network_denied() -> bool {
+    let Ok(socket) = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)) else { return false };
+    if socket.set_broadcast(true).is_err() {
+        return false;
+    }
+    // Port 9 is discard: nothing on the network acts on it.
+    let sent = socket.send_to(&[0], (std::net::Ipv4Addr::BROADCAST, 9));
+    sent.is_err_and(|e| e.raw_os_error() == Some(libc_ehostunreach()))
+}
+
+/// `EHOSTUNREACH` on Apple platforms.
+const fn libc_ehostunreach() -> i32 {
+    65
+}
+
 pub fn keys_dir() -> std::path::PathBuf {
     std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".config/rp")
 }

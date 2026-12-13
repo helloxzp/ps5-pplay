@@ -86,11 +86,15 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
 }
 
 /// What the address answered: the console, or the line to show.
-pub(super) fn answered(l: &mut Library, address: &str, found: Option<super::Console>) {
+pub(super) fn answered(l: &mut Library, address: &str, found: Option<super::Console>, denied: bool) {
     let Some(add) = &mut l.adding else { return };
     let Some(found) = found else {
         add.searching = false;
-        add.error = Some(trf("No console answered at %@. Check the number and try again.", &[&address]));
+        add.error = Some(if denied {
+            local_network_off()
+        } else {
+            trf("No console answered at %@. Check the number and try again.", &[&address])
+        });
         return;
     };
     add.fade.close();
@@ -98,6 +102,15 @@ pub(super) fn answered(l: &mut Library, address: &str, found: Option<super::Cons
     let added = l.consoles.iter().find(|c| c.id == found.id || c.address == found.address).map(|c| c.id.clone());
     l.selection = added.or(l.selection.take());
     l.save();
+}
+
+/// `EngineError.localNetworkOff`.
+pub(super) fn local_network_off() -> String {
+    let privacy = tr("System Settings ›\u{00A0}Privacy & Security");
+    trf(
+        "Local Network is turned off for PPlayer, so it can’t reach your PlayStation. Turn it on in %@ ›\u{00A0}Local Network.",
+        &[&privacy],
+    )
 }
 
 #[cfg(test)]

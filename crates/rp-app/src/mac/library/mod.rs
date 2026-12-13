@@ -50,6 +50,8 @@ struct Library {
     editing: Option<edit::Edit>,
     /// Each console's last game since launch (`lastGames`, with its `verdicts`).
     last_games: HashMap<String, Summary>,
+    /// Local Network is off for this app, as the last search found.
+    denied: bool,
 }
 
 impl Library {
@@ -102,6 +104,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
         setting_up,
         editing,
         last_games: HashMap::new(),
+        denied: false,
     }));
     scan();
 }
@@ -175,7 +178,11 @@ fn scan() {
     std::thread::spawn(move || {
         let addresses: Vec<String> = asked.iter().map(|c| c.address.clone()).filter(|a| !a.is_empty()).collect();
         let (found, ok) = consoles::search(&addresses);
-        run_on_main(move || settle(found, ok, asked));
+        let denied = consoles::local_network_denied();
+        run_on_main(move || {
+            with(|l| l.denied = denied);
+            settle(found, ok, asked);
+        });
     });
 }
 
@@ -189,10 +196,11 @@ fn settle(found: Vec<consoles::Console>, ok: bool, asked: Vec<Console>) {
         }
         l.save();
         l.window.redraw();
-        // The empty library asks again every 5 s for a minute, then every 30 s.
+        // The empty library asks again every 5 s for a minute, then every 30 s; every 30 s
+        // while Local Network is off, to see it come back.
         l.consoles.is_empty().then(|| {
             l.empty_searches += 1;
-            Duration::from_secs(if l.empty_searches < 12 { 5 } else { 30 })
+            Duration::from_secs(if l.empty_searches < 12 && !l.denied { 5 } else { 30 })
         })
     })
     .flatten();
@@ -435,9 +443,12 @@ fn act(a: Act) {
         Act::Probe(address) => {
             std::thread::spawn(move || {
                 let found = consoles::probe(&address);
+                // No address can answer while the system keeps this app off the network.
+                let denied = found.is_none() && consoles::local_network_denied();
                 run_on_main(move || {
                     with(|l| {
-                        add::answered(l, &address, found);
+                        l.denied |= denied;
+                        add::answered(l, &address, found, denied);
                         l.window.redraw();
                     });
                     test_connection();
@@ -457,6 +468,12 @@ pub(super) fn remember(address: &str, game: Summary) {
         }
         l.window.redraw();
     });
+}
+
+/// `LocalNetworkAccess.openSettings`: the Local Network list in System Settings.
+fn open_local_network_settings() {
+    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
+    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
 }
 
 /// Draws the library again: the account changed outside a frame (Set Up's sign-in).

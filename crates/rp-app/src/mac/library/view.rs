@@ -412,25 +412,40 @@ fn hint(c: &Console) -> String {
 
 /// `FindingView`: no console yet.
 fn finding(ui: &mut egui::Ui, rect: Rect, l: &Library) {
-    let steps = [
+    // Without a sign-in there is one more thing to try: the account can reach a console that
+    // isn't on this network.
+    let signed_out = crate::mac::psn::account_shown().is_none();
+    let mut steps = vec![
         ("power", tr("Turn your PlayStation on, or leave it asleep (rest mode).")),
         ("gearshape", tr("On your PS5, turn on Enable Remote Play in Settings ›\u{a0}System ›\u{a0}Remote Play.")),
         ("wifi", trf("Keep it on the same network as this %@.", &[&"Mac"])),
-        ("globe", tr("Away from home? Sign in to PlayStation Network to play over the internet.")),
     ];
+    if signed_out {
+        steps.push(("globe", tr("Away from home? Sign in to PlayStation Network to play over the internet.")));
+    }
     let (looking, still, again) = (tr("Looking for your PlayStation"), tr("Searching this network…"), tr("Search Again"));
     let (none, waiting) = (tr("No PlayStation found yet"), tr("Still looking…"));
-    // ponytail: no Sign In… button until its sheet is carried over.
+    let (cant_see, off, open) = (tr("PPlayer can’t see your network"), super::add::local_network_off(), tr("Open System Settings"));
     backdrop(ui, l, rect, Palette::STANDBY, "", true);
-    let add = tr("Add PlayStation…");
-    let screen = if l.scanned {
-        Message { title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &[("again", &again), ("add", &add)] }
+    let (add, sign_in) = (tr("Add PlayStation…"), tr("Sign In…"));
+    let found_nothing: Vec<(&'static str, &str)> = if signed_out {
+        vec![("again", &again), ("add", &add), ("signin", &sign_in)]
+    } else {
+        vec![("again", &again), ("add", &add)]
+    };
+    let screen = if l.denied {
+        // A way on if the system's answer was wrong, or was just changed.
+        Message { title: &cant_see, progress: None, message: Some(&off), steps: &[], buttons: &[("settings", &open), ("again", &again)] }
+    } else if l.scanned {
+        Message { title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &found_nothing }
     } else {
         Message { title: &looking, progress: Some(&still), message: None, steps: &[], buttons: &[] }
     };
     match ui::message(ui, rect, &screen) {
         Some("again") => act(Act::SearchAgain),
         Some("add") => act(Act::Add),
+        Some("signin") => act(Act::SignIn),
+        Some("settings") => super::open_local_network_settings(),
         _ => {}
     }
 }
