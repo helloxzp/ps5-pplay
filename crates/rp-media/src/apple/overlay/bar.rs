@@ -14,9 +14,10 @@ use std::sync::Arc;
 use super::paint::BACKDROP;
 use super::ui::{Bar, Icons, SECONDARY, SEMIBOLD};
 
-/// The capsule's top: at the top edge, so that the whole 52-point plate sits in the 54 of
-/// letterbox a 16:9 picture leaves on a 16:10 screen, off the picture.
-const PLATE_TOP: f32 = 0.0;
+/// The capsule's top: 2 from the top edge, so that the whole 52-point plate sits in the 54 of
+/// letterbox a 16:9 picture leaves on a 16:10 screen, off the picture. The quick menu's row
+/// keeps the same 2 from the bottom.
+const PLATE_TOP: f32 = 2.0;
 /// The plate's margin around the row.
 const PAD: f32 = 6.0;
 /// The pills' height, the row's.
@@ -494,7 +495,7 @@ mod tests {
         let plate = ctx.memory(|m| m.area_rect(Id::unique("bar"))).expect("the bar's area");
         // egui puts an area on whole pixels (one a point here).
         assert!((plate.center().x - 500.0).abs() <= 1.0 && (plate.top() - PLATE_TOP).abs() < 0.01, "{plate:?}");
-        assert!((plate.height() - 52.0).abs() < 0.01 && (plate.center().y - 26.0).abs() < 0.01, "{plate:?}");
+        assert!((plate.height() - 52.0).abs() < 0.01 && (plate.center().y - 28.0).abs() < 0.01, "{plate:?}");
         // The pointer over the plate is the overlay's.
         pass(&ctx, &state, 1.1, vec![egui::Event::PointerMoved(plate.center())]);
         assert!(ctx.is_pointer_over_egui());
