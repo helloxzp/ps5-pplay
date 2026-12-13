@@ -691,6 +691,18 @@ impl App {
                     E::RemotePlayOff => trf("Remote Play is turned off on %@. On your PS4, go to Settings ›\u{a0}Remote Play Connection Settings and turn on Enable Remote Play.", &[name]),
                     E::Other(_) => trf("%@ stopped the game. Try again. If it keeps happening, restart the console.", &[name]),
                 };
+                // A PS5 resting on Wi-Fi answers nothing here; only PSN reaches it (`psn::wake`).
+                let message = if !was_playing && matches!(e, E::Unreachable | E::CannotWake) && crate::mac::psn::account_shown().is_none() {
+                    format!(
+                        "{message} {}",
+                        crate::tr::system(
+                            "If it is in rest mode, sign in to PlayStation Network in Settings: it can then be woken through PSN.",
+                            "如果它处于静止模式，请在设置中登录 PlayStation Network，之后可以通过 PSN 唤醒它。"
+                        )
+                    )
+                } else {
+                    message
+                };
                 (tr(if was_playing { "Connection lost" } else { "Couldn’t connect" }), message, tr("Try Again"))
             }
             None => (tr("Disconnected"), trf("The connection to %@ ended.", &[name]), tr("Reconnect")),

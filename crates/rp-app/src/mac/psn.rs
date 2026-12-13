@@ -64,16 +64,26 @@ pub fn wake() {
     }
     std::thread::spawn(move || {
         let account = account();
+        let say = |what: &str| {
+            if std::env::var_os("RP_VERBOSE").is_some() {
+                eprintln!("PSN wake: {what}");
+            }
+        };
         if !account.signed_in().unwrap_or(false) {
-            return;
+            return say("not signed in to PSN");
         }
-        let Ok(consoles) = account.consoles() else { return };
-        let Some(console) = pick(&consoles, mac.as_deref(), name.as_deref()) else { return };
-        let console = console.clone();
+        let consoles = match account.consoles() {
+            Ok(c) => c,
+            Err(e) => return say(&format!("no console list: {e}")),
+        };
+        let Some(console) = pick(&consoles, mac.as_deref(), name.as_deref()).cloned() else {
+            return say(&format!("none of the account's {} consoles is this one", consoles.len()));
+        };
+        say("asking the console to join a session");
         // Joined means awake: dropping the session leaves it.
-        let woke = account.remote_until(&console, &stop).is_ok();
-        if std::env::var_os("RP_VERBOSE").is_some() {
-            eprintln!("PSN wake: {}", if woke { "the console joined" } else { "no answer" });
+        match account.remote_until(&console, &stop) {
+            Ok(_) => say("the console joined"),
+            Err(e) => say(&format!("{e}")),
         }
     });
 }
