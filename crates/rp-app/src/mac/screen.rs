@@ -3,9 +3,9 @@
 //! the bar's showing and hiding (`revealChrome`, `toggleChrome`, `toggleQuickMenu`), carried over
 //! as they are: same words (the SwiftUI app's catalog, `tr`), icons, ids and settings.
 //!
-//! ponytail: not carried over yet, each where StreamView has it: notices (`toast`), the
-//! microphone, Picture in Picture, keys-and-mouse play (the switch is kept; the key guide and
-//! the play are not), a console's own settings (`ConsoleProfile`), and a bitrate change
+//! ponytail: not carried over yet, each where StreamView has it: the microphone, Picture in
+//! Picture, keys-and-mouse play (the switch is kept; the key guide, the play and its pointer
+//! notice are not), a console's own settings (`ConsoleProfile`), and a bitrate change
 //! restarting the stream (it applies from the next stream).
 
 use std::sync::Arc;
@@ -179,7 +179,21 @@ pub(super) struct App {
     pub asked_hdr: bool,
     /// `switchingTo`: what the stream is restarting into, while it does.
     pub switching_to: Option<String>,
+    /// The notice shown (`toast`): its number, symbol and words. Each new one gets the next
+    /// number, so an older one's clock lets the newer one be.
+    pub toast: Option<(u64, &'static str, String)>,
+    pub toasts: u64,
+    /// `heldNetNotice`: a network notice that came while the quick menu was open, shown as it
+    /// closes.
+    pub held_notice: Option<(&'static str, String)>,
+    /// `toldFramegenBehind`: Smoother motion's pause is said once a window.
+    pub told_framegen: bool,
+    /// The quick menu was open at the last `publish`, to see it close.
+    pub was_quick: bool,
 }
+
+/// How long a notice stays (StreamView's `.toast(…, for: .seconds(5))`).
+const TOAST_TIME: Duration = Duration::from_secs(5);
 
 fn fps(s: &SessionStats) -> u32 {
     s.fps_presented.round() as u32
@@ -332,7 +346,13 @@ impl App {
         self.fps_history.push(fps(&stats));
         let over = self.fps_history.len().saturating_sub(60);
         self.fps_history.drain(..over);
-        self.publish();
+        // The flag can stay set for good on a slow Mac, so a notice held back by the quick
+        // menu or a restart is given once the game is back in view.
+        let told = self.told_framegen;
+        self.tell_framegen_behind();
+        if told == self.told_framegen {
+            self.publish();
+        }
     }
 
     /// The stream is up: `finishArrival`. The bar waits for the person.
@@ -525,8 +545,7 @@ impl App {
             }
             Err(e) => {
                 eprintln!("picture: {e}");
-                // ponytail: StreamView says "Couldn’t change the picture." in a toast; toasts
-                // aren't carried over yet.
+                self.show_toast("exclamationmark.triangle", tr("Couldn’t change the picture."));
                 false
             }
         }
@@ -562,10 +581,93 @@ impl App {
         });
     }
 
+    /// The game is in the picture: playing, not restarting into another picture
+    /// (`session.phase == .streaming`).
+    fn streaming(&self) -> bool {
+        self.playing_since.is_some() && self.switching_to.is_none()
+    }
+
+    /// A new network verdict (`onChange(of: session.netCheck)`). Bad Wi-Fi or a VPN in the way
+    /// gets a small notice, and a VPN is named even on a great link. Any other advice waits in
+    /// the bar's status for the person to bring the bar up.
+    pub fn on_net_check(&mut self, check: NetCheck) {
+        if self.streaming() {
+            if check.fix == Fix::TurnOffVpn || check.grade == Grade::Poor {
+                let symbol = if check.fix == Fix::TurnOffVpn { "network.badge.shield.half.filled" } else { "wifi.exclamationmark" };
+                // Fewer pixels help with lost data and jitter, not with a slow answer.
+                let light = matches!(check.fix, Fix::WifiBusy | Fix::DroppingData | Fix::Uneven) && self.quality() != "light";
+                let mut text = advice(&check);
+                if light {
+                    text += &trf(" Or set Picture to %@.", &[&quality_title("light")]);
+                }
+                // The quick menu shows the advice too, but it may be closed before it's read:
+                // the notice waits and comes up when the menu closes.
+                if self.quick_open {
+                    self.held_notice = Some((symbol, text));
+                } else {
+                    self.net_check = Some(check);
+                    return self.show_toast(symbol, text);
+                }
+            } else {
+                // A newer, better verdict replaces one still waiting.
+                self.held_notice = None;
+            }
+        }
+        self.net_check = Some(check);
+        self.publish();
+    }
+
+    /// `tellFramegenBehind`: Smoother motion was asked for and this Mac can't make the frames in
+    /// time; says why the game looks less smooth than promised, once per window.
+    fn tell_framegen_behind(&mut self) {
+        if self.stats.framegen_behind && !self.told_framegen && self.streaming() && !self.quick_open {
+            self.told_framegen = true;
+            self.show_toast("gauge.with.dots.needle.33percent", tr("Smoother motion paused. It’ll retry on its own."));
+        }
+    }
+
+    /// The quick menu closed (`onChange(of: quickMenuOpen)`): one notice at a time, the held
+    /// network one first; Smoother motion's stays untold and comes at the next chance. True when
+    /// a notice was shown (and so published).
+    fn quick_closed(&mut self) -> bool {
+        if let Some((symbol, text)) = self.held_notice.take()
+            && self.streaming()
+        {
+            self.show_toast(symbol, text);
+            return true;
+        }
+        let told = self.told_framegen;
+        self.tell_framegen_behind();
+        told != self.told_framegen
+    }
+
+    /// Shows a notice for a few seconds; a newer one replaces it and restarts the clock.
+    pub fn show_toast(&mut self, symbol: &'static str, text: String) {
+        self.toasts += 1;
+        let id = self.toasts;
+        self.toast = Some((id, symbol, text));
+        self.publish();
+        std::thread::spawn(move || {
+            std::thread::sleep(TOAST_TIME);
+            run_on_main(move || {
+                with_app(|app| {
+                    if app.toast.as_ref().is_some_and(|t| t.0 == id) {
+                        app.toast = None;
+                        app.publish();
+                    }
+                })
+            });
+        });
+    }
+
     // MARK: What the overlay draws
 
     /// `overlay`: hands the overlay what to show now.
     pub fn publish(&mut self) {
+        // Every way the quick menu closes comes through here.
+        if std::mem::replace(&mut self.was_quick, self.quick_open) && !self.quick_open && self.quick_closed() {
+            return;
+        }
         // While full screen moves AppKit scales a snapshot of the window: nothing is drawn.
         if self.playing_since.is_none() || self.full_screen_moving {
             link::set_state(String::new());
@@ -584,6 +686,10 @@ impl App {
                 "title": trf("Switching to %@…", &[to]),
                 "message": tr("Back in a few seconds. Your game keeps running."),
             });
+        }
+        // At the top while the quick menu owns the bottom.
+        if let Some((id, symbol, text)) = &self.toast {
+            state["toast"] = json!({ "id": id.to_string(), "symbol": symbol, "text": text, "top": self.quick_open });
         }
         let mut names = Vec::new();
         icons(&state, &mut names);

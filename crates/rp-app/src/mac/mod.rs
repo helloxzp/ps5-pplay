@@ -137,6 +137,11 @@ pub fn run(target: Target) -> Result<(), String> {
         turn_off_error: None,
         asked_hdr,
         switching_to: None,
+        toast: None,
+        toasts: 0,
+        held_notice: None,
+        told_framegen: false,
+        was_quick: false,
     }));
     with_app(|app| {
         app.apply_sound();
@@ -181,12 +186,7 @@ fn drive(events: Receiver<SessionEvent>) {
                 run_on_main(move || with_app(|app| app.on_streaming(format)));
             }
             SessionEvent::Stats(stats) => run_on_main(move || with_app(|app| app.on_stats(stats))),
-            SessionEvent::NetCheck(check) => run_on_main(move || {
-                with_app(|app| {
-                    app.net_check = Some(check);
-                    app.publish();
-                })
-            }),
+            SessionEvent::NetCheck(check) => run_on_main(move || with_app(|app| app.on_net_check(check))),
             _ => {}
         }
     }

@@ -204,9 +204,43 @@ thread_local! {
     static SEEN: std::cell::RefCell<Vec<Retained<GCExtendedGamepad>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// The controllers of the last look; `None` before the first, which says nothing.
+    static KNOWN: std::cell::RefCell<Option<Vec<Retained<GCController>>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `Pad.displayName`: the kind for a PlayStation pad, else the name the pad gives.
+fn display_name(c: &GCController) -> String {
+    if is_kind(c, true) {
+        "DualSense".into()
+    } else if is_kind(c, false) {
+        crate::tr::tr("DualShock 4")
+    } else {
+        // SAFETY: GameController on the main thread.
+        unsafe { objc2_game_controller::GCDevice::vendorName(c) }.map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string())
+    }
+}
+
+/// `Toast.padChange`: a controller that just connected or went away, said in the stream window;
+/// battery and other updates say nothing.
+fn notice_changes() {
+    // SAFETY: GameController on the main thread.
+    let now = unsafe { GCController::controllers() }.to_vec();
+    let Some(before) = KNOWN.replace(Some(now.clone())) else { return };
+    let notice = if let Some(pad) = now.iter().find(|c| !before.contains(c)) {
+        ("gamecontroller.fill", crate::tr::trf("%@ connected", &[&display_name(pad)]))
+    } else if let Some(pad) = before.iter().find(|c| !now.contains(c)) {
+        ("gamecontroller", crate::tr::trf("%@ disconnected", &[&display_name(pad)]))
+    } else {
+        return;
+    };
+    super::with_app(|app| app.show_toast(notice.0, notice.1));
+}
+
 /// Main thread: gives every gamepad not seen yet its handler.
 fn attach() {
     reload_options();
+    notice_changes();
     let streaming = SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some();
     // SAFETY: GameController on the main thread, its handlers' queue.
     unsafe {
