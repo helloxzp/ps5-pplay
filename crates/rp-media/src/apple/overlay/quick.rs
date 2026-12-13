@@ -14,6 +14,11 @@ use super::ui::{Icons, SEMIBOLD};
 
 /// `Layout.gutter`: the menu's margin.
 const GUTTER: f32 = 40.0;
+/// The row of controls from the bottom edge: in the middle of the 54 points of letterbox a
+/// 16:9 picture leaves on a 16:10 screen, off the picture, as the bar sits at the top.
+const ROW_BOTTOM: f32 = 9.0;
+/// The readout's and the key guide's top: 12 points into the picture, below the same 54.
+const PANEL_TOP: f32 = 66.0;
 /// Between the panels and the row, and between the readout and the key guide.
 const SPACING: f32 = 16.0;
 /// A pill's height, its padding across, and its icon's slot.
@@ -141,10 +146,10 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
     let words = titles.iter().map(worded).sum::<f32>() + leads <= size.x - GUTTER * 2.0;
     let widths: Vec<f32> = titles.iter().map(|t| if words { worded(t) } else { PILL_PAD * 2.0 + ICON_SLOT }).collect();
     let row_width = widths.iter().sum::<f32>() + leads;
-    let row_top = size.y - GUTTER - PILL;
+    let row_top = size.y - ROW_BOTTOM - PILL;
 
     // Above it: the readout, as much as fits the height, and the key guide where it fits beside.
-    let room = vec2(size.x - GUTTER * 2.0, row_top - SPACING - GUTTER);
+    let room = vec2(size.x - GUTTER * 2.0, row_top - SPACING - PANEL_TOP);
     let (readout_size, mut readout) = [Detail::Full, Detail::Timing]
         .into_iter()
         .map(|d| monitor::readout(&painter, &quick.readout, icons, d, Look::Glass, 1.0))
@@ -171,11 +176,11 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
             painter.extend(std::mem::take(shapes));
         };
         // Clicks on the panels stay in the menu.
-        let panel = Rect::from_min_size(pos2(GUTTER, GUTTER), readout_size);
+        let panel = Rect::from_min_size(pos2(GUTTER, PANEL_TOP), readout_size);
         ui.interact(panel, Id::unique("quick.readout"), Sense::click());
         place(&mut readout, panel.min.to_vec2());
         if let Some((keys_size, mut shapes)) = keys {
-            let rect = Rect::from_min_size(pos2(size.x - GUTTER - keys_size.x, GUTTER), keys_size);
+            let rect = Rect::from_min_size(pos2(size.x - GUTTER - keys_size.x, PANEL_TOP), keys_size);
             ui.interact(rect, Id::unique("quick.keys"), Sense::click());
             place(&mut shapes, rect.min.to_vec2());
         }
@@ -198,8 +203,11 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
             }
             let ink = if pill.primary { Color32::BLACK } else { Color32::WHITE };
             let slot = pos2(rect.left() + PILL_PAD + ICON_SLOT / 2.0, rect.center().y);
-            if let Some((tex, g)) = icons.get(&pill.icon) {
-                painter.image(*tex, Rect::from_center_size(slot, *g), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), ink);
+            let bounce = super::ui::bounced_icon(ctx, response.id, response.clicked());
+            for (name, scale, alpha) in super::ui::swapped_icon(ctx, response.id, &pill.icon) {
+                if let Some((tex, g)) = icons.get(&name) {
+                    painter.image(*tex, Rect::from_center_size(slot, *g * scale * bounce), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), ink.gamma_multiply(alpha));
+                }
             }
             if words {
                 let at = pos2(rect.left() + PILL_PAD + ICON_SLOT + LABEL_SPACING, rect.center().y - title.size().y / 2.0);
@@ -403,12 +411,12 @@ mod tests {
         pass(&ctx, 0.05, vec![], &q);
         // A click on the game, and one on the readout.
         assert_eq!(click(&ctx, 0.1, pos2(700.0, 400.0), &q), [RESUME]);
-        assert!(click(&ctx, 0.2, pos2(GUTTER + 20.0, GUTTER + 20.0), &q).is_empty());
+        assert!(click(&ctx, 0.2, pos2(GUTTER + 20.0, PANEL_TOP + 20.0), &q).is_empty());
 
         // The row sits centred on the bottom margin; Sound answers.
         let pill = |id: &str| ctx.read_response(Id::unique(("quick.pill", id))).expect("a pill").rect;
         let (resume, end) = (pill("resume"), pill("end"));
-        assert!(((resume.left() + end.right()) / 2.0 - 500.0).abs() <= 0.5 && end.bottom() == 700.0 - GUTTER, "{resume:?} {end:?}");
+        assert!(((resume.left() + end.right()) / 2.0 - 500.0).abs() <= 0.5 && end.bottom() == 700.0 - ROW_BOTTOM, "{resume:?} {end:?}");
         let row = end.center().y;
         assert_eq!(click(&ctx, 0.3, pill("sound").center(), &q), ["sound"]);
         // End, the last, opens its menu above it; a press on the game then only closes it.

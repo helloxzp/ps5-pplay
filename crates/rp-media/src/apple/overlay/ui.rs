@@ -207,6 +207,57 @@ fn frame_graph(painter: &Painter, rect: Rect, history: &[u32]) {
     }
 }
 
+/// How long an icon takes to give way to another (`.contentTransition(.symbolEffect(.replace))`).
+const ICON_SWAP: f64 = 0.35;
+
+/// The icons to draw for a button whose icon is now `name`, each with its scale and opacity:
+/// SF Symbols' replace, the old one shrinking away as the new one grows in past its size and
+/// settles. Just `name` at full size when it hasn't changed lately (or is new here).
+pub(super) fn swapped_icon(ctx: &egui::Context, id: egui::Id, name: &str) -> Vec<(String, f32, f32)> {
+    let key = id.with("icon");
+    let now = ctx.input(|i| i.time);
+    let (current, previous, since) = ctx
+        .data(|d| d.get_temp::<(String, String, f64)>(key))
+        .unwrap_or_else(|| (name.to_owned(), String::new(), f64::NEG_INFINITY));
+    let (previous, since) = if current == name { (previous, since) } else { (current, now) };
+    ctx.data_mut(|d| d.insert_temp(key, (name.to_owned(), previous.clone(), since)));
+    let t = ((now - since) / ICON_SWAP).clamp(0.0, 1.0) as f32;
+    if t >= 1.0 {
+        return vec![(name.to_owned(), 1.0, 1.0)];
+    }
+    ctx.request_repaint();
+    use egui::emath::easing::{back_out, cubic_out};
+    // The old one goes in the first half; the new one comes from a quarter in.
+    let gone = cubic_out((t * 2.0).min(1.0));
+    let come = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+    vec![
+        (previous, 1.0 - 0.5 * gone, 1.0 - gone),
+        (name.to_owned(), 0.5 + 0.5 * back_out(come), cubic_out(come)),
+    ]
+}
+
+/// How long a clicked button's icon bounces (`.symbolEffect(.bounce)`).
+const ICON_BOUNCE: f64 = 0.3;
+
+/// The scale of a button's icon as it bounces after a click (`clicked` this frame): down a
+/// little, back up past its size, and settled; 1 otherwise.
+pub(super) fn bounced_icon(ctx: &egui::Context, id: egui::Id, clicked: bool) -> f32 {
+    let key = id.with("bounce");
+    let now = ctx.input(|i| i.time);
+    if clicked {
+        ctx.data_mut(|d| d.insert_temp(key, now));
+    }
+    let Some(since) = ctx.data(|d| d.get_temp::<f64>(key)) else { return 1.0 };
+    let t = ((now - since) / ICON_BOUNCE) as f32;
+    if t >= 1.0 {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return 1.0;
+    }
+    ctx.request_repaint();
+    // Three quarters of a swing, dying away: 0.9 at a third, a touch past 1 near the end.
+    1.0 - 0.15 * (t * std::f32::consts::TAU * 0.75).sin() * (1.0 - t)
+}
+
 /// `s` in `font` at `weight` on SF's weight axis.
 pub(super) fn text(painter: &Painter, s: &str, font: FontId, color: Color32, weight: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob::default();
@@ -225,6 +276,29 @@ mod tests {
         let Some(Monitor::Metal { fps, rows, .. }) = state.monitor else { panic!("no monitor") };
         assert_eq!((fps, rows[0][0].as_str()), (60, "画面"));
         assert_eq!(serde_json::from_str::<State>("{}").unwrap(), State::default());
+    }
+
+    #[test]
+    fn a_new_icon_replaces_the_old_and_a_click_bounces_it() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("button");
+        let at = |time: f64, name: &str, clicked: bool| {
+            let mut got = (Vec::new(), 1.0);
+            let mut out = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+                got = (swapped_icon(ui.ctx(), id, name), bounced_icon(ui.ctx(), id, clicked));
+            });
+            out.textures_delta.clear();
+            got
+        };
+        assert_eq!(at(0.0, "speaker", false).0, vec![("speaker".to_string(), 1.0, 1.0)], "new here: no swap");
+        let (swap, _) = at(1.0, "speaker.slash", false);
+        assert_eq!(swap.iter().map(|(n, ..)| n.as_str()).collect::<Vec<_>>(), ["speaker", "speaker.slash"]);
+        let (swap, _) = at(1.1, "speaker.slash", false);
+        assert!(swap[0].2 < 1.0 && swap[1].1 < 1.2, "the old fades as the new grows: {swap:?}");
+        assert_eq!(at(1.5, "speaker.slash", false).0.len(), 1, "settled");
+        at(2.0, "speaker.slash", true);
+        assert!(at(2.1, "speaker.slash", false).1 < 0.95, "pressed in");
+        assert_eq!(at(2.5, "speaker.slash", false).1, 1.0, "settled");
     }
 
     #[test]

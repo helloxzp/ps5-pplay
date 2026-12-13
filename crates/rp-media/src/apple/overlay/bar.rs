@@ -152,9 +152,12 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                     let scale = 1.0 - 0.08 * p;
                     let enabled = if b.disabled { 0.5 } else { 1.0 };
                     painter.circle_filled(circle.center(), CIRCLE / 2.0 * scale, Color32::from_white_alpha((fill * 255.0) as u8).gamma_multiply(t * enabled));
-                    if let Some((tex, g)) = icon(&b.icon) {
-                        let tint = if b.dim { SECONDARY } else { Color32::WHITE };
-                        draw_icon(painter, tex, g * scale, circle.center(), tint.gamma_multiply(t * enabled));
+                    let tint = if b.dim { SECONDARY } else { Color32::WHITE };
+                    let scale = scale * super::ui::bounced_icon(ctx, response.id, response.clicked() && !b.disabled);
+                    for (name, swap, alpha) in super::ui::swapped_icon(ctx, response.id, &b.icon) {
+                        if let Some((tex, g)) = icon(&name) {
+                            draw_icon(painter, tex, g * scale * swap, circle.center(), tint.gamma_multiply(t * enabled * alpha));
+                        }
                     }
                     if !b.disabled && !swallowing && press(ctx, &response, b, circle, actions) {
                         set_popped(ctx, Some(Popped::Menu(b.id.clone(), circle)), actions);
