@@ -76,6 +76,19 @@ pub fn string(key: &str, default: &str) -> String {
         .map_or_else(|| default.to_owned(), |s| s.to_string())
 }
 
+/// The value at `key` as Foundation writes it (`"\(value)"`), none when unset.
+pub fn describe(key: &str) -> Option<String> {
+    let object = defaults()?.objectForKey(&NSString::from_str(key))?;
+    Some(description(&object))
+}
+
+/// `-description` of any object.
+pub fn description(object: &objc2::runtime::AnyObject) -> String {
+    // SAFETY: every NSObject answers `description` with an NSString.
+    let text: Retained<NSString> = unsafe { objc2::msg_send![object, description] };
+    text.to_string()
+}
+
 /// No value at `key`: its default again.
 pub fn remove(key: &str) {
     if let Some(d) = defaults() {

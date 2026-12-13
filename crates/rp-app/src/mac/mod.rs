@@ -11,6 +11,7 @@ mod gloss;
 mod host;
 mod library;
 mod menubar;
+mod report;
 mod settings;
 mod settings_window;
 mod stream;
@@ -65,6 +66,12 @@ fn with_app(f: impl FnOnce(&mut App)) {
 /// library. Main thread.
 pub fn run(target: Option<Target>) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("the app must start on the main thread")?;
+    report::keep_panics();
+    // `RP_REPORT=1`: Copy Report's text on stdout, to check it, and nothing else.
+    if std::env::var_os("RP_REPORT").is_some() {
+        println!("{}", report::current(library::secrets()));
+        return Ok(());
+    }
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     // 16:9.5 gave way to 16:9 (2026-12-13): a picture kept as it was chosen.
@@ -153,6 +160,18 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
                 high_quality: picture.high_quality,
                 microphone: false,
             };
+            // A new report for Settings › Help (`DiagnosticsLog.begin`).
+            let (model, firmware) = library::known(&host.to_string()).unwrap_or((if ps5 { "PS5" } else { "PS4" }, String::new()));
+            let on_off = |b: bool| if b { "on" } else { "off" };
+            let asked = format!(
+                "{}p, {} fps, HDR {}, more bitrate {}, bitrate {}, microphone off",
+                cfg.height,
+                cfg.fps,
+                on_off(cfg.hdr),
+                on_off(cfg.high_quality),
+                cfg.bitrate_kbps.map_or_else(|| "automatic".into(), |k| format!("manual {} Mbps", k / 1000))
+            );
+            report::begin(model, &firmware, asked, vec![target.name.clone(), host.to_string()]);
             session = Some(start_session(&window, cfg.clone())?);
             config = Some(cfg);
         }
@@ -256,6 +275,7 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
 /// The driver thread: the session's events to the main thread, until it ends.
 fn drive(events: Receiver<SessionEvent>) {
     while let Ok(event) = events.recv() {
+        keep_for_report(&event);
         match event {
             SessionEvent::Ended { error } => {
                 if let Some(e) = &error {
@@ -285,6 +305,56 @@ fn drive(events: Receiver<SessionEvent>) {
             _ => {}
         }
     }
+}
+
+/// `keepForReport`: the event, as a line of Settings › Help's report.
+fn keep_for_report(event: &SessionEvent) {
+    let line = match event {
+        SessionEvent::Waking => "waking the console".to_owned(),
+        SessionEvent::Connecting => "connecting".to_owned(),
+        SessionEvent::Reconnecting => "reconnecting".to_owned(),
+        SessionEvent::PasscodeNeeded { wrong } => format!("passcode needed wrong={wrong}"),
+        SessionEvent::Streaming { width, height, codec, hdr } => {
+            let summary = format!(
+                "{width} × {height} · {}{}",
+                if *codec == Codec::H264 { "H.264" } else { "H.265" },
+                if *hdr { " · HDR" } else { "" }
+            );
+            report::picture(&summary);
+            format!("streaming {summary}")
+        }
+        SessionEvent::Stats(s) => format!(
+            "stats fps_presented={} fps_net={} fps_generated={} dropped={} lost_net={} late={} dropped_display={} glass_ms={} \
+             decode_ms={} assembly_ms={} rtt_ms={} mbps={} loss_pct={} framegen_behind={}",
+            s.fps_presented,
+            s.fps_net,
+            s.fps_generated,
+            s.frames_dropped,
+            s.frames_lost_network,
+            s.frames_late,
+            s.frames_dropped_display,
+            s.glass_ms,
+            s.decode_ms,
+            s.assembly_ms,
+            s.rtt_ms,
+            s.mbps,
+            s.loss_pct,
+            s.framegen_behind
+        ),
+        SessionEvent::NetCheck(c) => {
+            let rtt = c.rtt_ms.map_or_else(|| "none".into(), |r| r.to_string());
+            let measured = format!("rtt_ms={rtt} mtu={} loss_pct={} jitter_ms={}", c.mtu, c.loss_pct, c.jitter_ms);
+            report::net_check(format!("{} ({measured})", c.advice));
+            format!("net check: {} {measured}", c.advice)
+        }
+        SessionEvent::Ended { error } => {
+            let how = error.as_ref().map_or_else(|| "stopped".to_owned(), ToString::to_string);
+            report::end(how.clone());
+            format!("ended: {how}")
+        }
+        SessionEvent::Rumble(_) | SessionEvent::Triggers(_) => return,
+    };
+    report::note(line);
 }
 
 /// Loops `data` into the sink at 60 fps until told to stop.

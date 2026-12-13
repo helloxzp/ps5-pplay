@@ -2,8 +2,8 @@
 //! the way System Settings lists its own (`SettingsSidebar`) and the chosen one beside it, a
 //! grouped form. It reopens on the page last used. A change reaches a game being played at once.
 //!
-//! ponytail: PlayStation Network and Help aren't carried over yet; their rows are listed,
-//! greyed. No pad focus.
+//! ponytail: PlayStation Network isn't carried over yet; its row is listed, greyed. No pad
+//! focus.
 
 mod form;
 mod pages;
@@ -89,7 +89,7 @@ impl Page {
 
     /// Carried over to this app yet.
     fn ready(self) -> bool {
-        matches!(self, Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Licenses)
+        matches!(self, Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Help | Page::Licenses)
     }
 }
 

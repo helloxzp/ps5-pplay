@@ -15,6 +15,7 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Optio
         Page::Picture => picture(ui, popup),
         Page::Controller => controller(ui, popup),
         Page::Buttons => buttons_page(ui, settings, popup),
+        Page::Help => help(ui, popup),
         Page::Sound => sound(ui, popup),
         Page::Language => language(ui, settings, popup),
         Page::Licenses => licenses(ui, settings, popup),
@@ -452,6 +453,34 @@ fn buttons_page(ui: &mut egui::Ui, settings: &Settings, popup: &mut Option<Popup
     if save {
         b::save(&kind, &map);
         changed(&b::key(&kind));
+    }
+}
+
+// MARK: Help
+
+/// `HelpPage`: Report a problem, Copy Report. "Copied" for 4 s after a copy.
+fn help(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
+    let id = egui::Id::unique("report copied");
+    let now = ui.input(|i| i.time);
+    let copied_at = ui.ctx().data(|d| d.get_temp::<f64>(id)).filter(|t| now - t < 4.0);
+    if let Some(at) = copied_at {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((4.0 - (now - at)).max(0.0)));
+    }
+    let note = if copied_at.is_some() {
+        tr("Copied. Paste it into your report.")
+    } else {
+        trf(
+            "Copies the app and system versions, this %@’s model, your controller types, your picture and control settings, your console’s model and system software, the last minute of your last game’s log, and the last crash report if PPlayer crashed in the past 30 days. Your console’s name, network addresses and keys are left out.",
+            &[&"Mac"],
+        )
+    };
+    let mut copy = false;
+    section(ui, None, None, popup, |rows| {
+        copy = rows.actions(&tr("Report a problem"), Some(&note), &[(&tr("Copy Report"), true)]).is_some();
+    });
+    if copy {
+        crate::mac::report::copy(crate::mac::library::secrets());
+        ui.ctx().data_mut(|d| d.insert_temp(id, now));
     }
 }
 

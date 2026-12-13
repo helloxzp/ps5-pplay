@@ -337,6 +337,18 @@ fn act(a: Act) {
     });
 }
 
+/// `Library.savedSecrets`: every saved console's name, id and address, for the report to cut.
+pub(super) fn secrets() -> Vec<String> {
+    let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
+    consoles.into_iter().flat_map(|c| [c.name, c.id, c.address]).collect()
+}
+
+/// The saved console at `address`: its model and system software, for the report.
+pub(super) fn known(address: &str) -> Option<(&'static str, String)> {
+    let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
+    consoles.into_iter().find(|c| c.address == address).map(|c| (c.model(), c.firmware))
+}
+
 /// `quickPlay`, the pad's PS button with no game open: the selected console if it can play,
 /// else the only one that can. Waking it from rest mode is the session's.
 pub(super) fn quick_play() {
