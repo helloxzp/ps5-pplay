@@ -4,10 +4,9 @@
 //!   egui into each frame of the picture through rp-media's `overlay::Overlay`. On every Apple
 //!   platform: the SwiftUI app drives it through rp-ffi until its stream window is Rust's.
 //! - [`mac`]: the Mac's stream window, AppKit through objc2, owned whole: no title bar of its
-//!   own, full screen, resizing (snapping to 16:9), the pointer.
+//!   own, full screen, resizing (held at 16:9), the pointer.
 
 pub mod picture;
-pub mod snap;
 pub mod tr;
 
 #[cfg(target_vendor = "apple")]

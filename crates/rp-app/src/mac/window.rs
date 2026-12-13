@@ -1,13 +1,13 @@
 //! The stream window: an NSWindow without a title bar of its own (the overlay draws the
 //! window's buttons into the picture, so nothing sits over the layer and the picture can go
 //! straight to the display), a view that hosts the `CAMetalLayer` and reports the pointer, and
-//! the window's delegate: full screen without the menu bar, 16:9 snapping, closing.
+//! the window's delegate: full screen without the menu bar, closing.
 
 use std::cell::Cell;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplicationPresentationOptions, NSBackingStoreType, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
     NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
@@ -247,17 +247,11 @@ impl PictureView {
     }
 }
 
-/// The delegate's state: the window's size as the resize began.
 #[derive(Default)]
-struct DelegateIvars {
-    snapping: Cell<bool>,
-    /// The window's size when the person started resizing it: which side leads is judged
-    /// against it, not against the last snap, or a corner drag flips between the two sides.
-    resize_start: Cell<Option<CGSize>>,
-}
+struct DelegateIvars {}
 
-/// The smallest the window goes: the bar and the window's buttons still fit, at 16:9.
-const MIN_SIZE: CGSize = CGSize { width: 960.0, height: 540.0 };
+/// The smallest the window goes, at 16:9.
+const MIN_SIZE: CGSize = CGSize { width: 1280.0, height: 720.0 };
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements; no Drop.
@@ -284,27 +278,6 @@ define_class!(
                 | NSApplicationPresentationOptions::FullScreen
                 | NSApplicationPresentationOptions::HideDock
                 | NSApplicationPresentationOptions::HideMenuBar
-        }
-
-        #[unsafe(method(windowWillResize:toSize:))]
-        fn will_resize(&self, window: &NSWindow, proposed: CGSize) -> CGSize {
-            if !self.ivars().snapping.get() || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-                return proposed;
-            }
-            let from = self.ivars().resize_start.get().unwrap_or_else(|| window.frame().size);
-            let (width, height) = crate::snap::snapped((proposed.width, proposed.height), (from.width, from.height));
-            // The follower too stays above the smallest size.
-            CGSize::new(width.max(MIN_SIZE.width), height.max(MIN_SIZE.height))
-        }
-
-        #[unsafe(method(windowWillStartLiveResize:))]
-        fn will_start_live_resize(&self, n: &NSNotification) {
-            self.ivars().resize_start.set(window_of(n).map(|w| w.frame().size));
-        }
-
-        #[unsafe(method(windowDidEndLiveResize:))]
-        fn did_end_live_resize(&self, _n: &NSNotification) {
-            self.ivars().resize_start.set(None);
         }
 
         #[unsafe(method(windowWillEnterFullScreen:))]
@@ -453,7 +426,7 @@ impl StreamWindow {
             | NSWindowStyleMask::Miniaturizable
             | NSWindowStyleMask::Resizable
             | NSWindowStyleMask::FullSizeContentView;
-        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width.max(MIN_SIZE.width), height.max(MIN_SIZE.height)));
         // SAFETY: plain initialiser with valid arguments, on the main thread.
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -505,11 +478,14 @@ impl StreamWindow {
         window.setContentView(Some(&view));
 
         let delegate: Retained<Delegate> = {
-            let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars { snapping: Cell::new(true), ..Default::default() });
+            let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars::default());
             // SAFETY: NSObject's initialiser.
             unsafe { msg_send![super(alloc), init] }
         };
         window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        // Always 16:9, held by AppKit as the person drags: the picture spans the width, with no
+        // snap to overshoot and spring back. Full screen keeps the screen's own shape.
+        window.setContentAspectRatio(CGSize::new(16.0, 9.0));
         window.setContentMinSize(MIN_SIZE);
         window.center();
         window.makeKeyAndOrderFront(None);
