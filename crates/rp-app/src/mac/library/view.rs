@@ -134,8 +134,8 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
             act(Act::Select(console.id.clone()));
         }
         if response.secondary_clicked() {
-            let at = response.interact_pointer_pos().unwrap_or(row.left_bottom());
-            act(Act::Menu(console.id.clone(), Rect::from_center_size(at, vec2(1.0, 1.0))));
+            // Beside the card, its arrow at the card's middle, wherever the click was.
+            act(Act::Menu(console.id.clone(), row));
         }
         y += height + 2.0;
     }
