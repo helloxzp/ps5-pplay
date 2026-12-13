@@ -3,6 +3,7 @@
 //! Threads: AppKit and all state here on the main thread; the session's driver thread forwards
 //! its events here (`run_on_main`), and the overlay's buttons report from the thread that draws.
 
+mod pad;
 mod symbols;
 pub mod window;
 
@@ -96,6 +97,7 @@ pub fn run(target: Target) -> Result<(), String> {
                 high_quality: false,
                 microphone: false,
             };
+            pad::watch();
             thread.spawn(move || drive(cfg, sink, inbox))
         }
         Source::Clip(path) => {
@@ -130,13 +132,15 @@ fn drive(cfg: SessionConfig, sink: VtMetalSink, inbox: Receiver<Command>) {
     let (tx, events) = mpsc::channel();
     // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
     let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
-    let session = Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning);
+    let session = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
+    pad::set_session(Some(Arc::clone(&session)));
     loop {
         match events.recv_timeout(Duration::from_millis(50)) {
             Ok(SessionEvent::Ended { error }) => {
                 if let Some(e) = error {
                     eprintln!("session ended: {e}");
                 }
+                pad::set_session(None);
                 run_on_main(|| std::process::exit(0));
                 return;
             }

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 rp-core = { path = "../rp-core" }
 rp-media = { path = "../rp-media" }
+rp-proto = { path = "../rp-proto" }
 serde_json = "1"
 
 # The stream screen (src/overlay), drawn with egui into the video's own drawable.
@@ -31,3 +32,5 @@ serde = { version = "1", features = ["derive"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = "0.3.2"
 objc2-core-graphics = "0.3.2"
+block2 = "0.6.2"
+objc2-game-controller = "0.3.2"
