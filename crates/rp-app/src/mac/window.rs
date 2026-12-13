@@ -38,9 +38,13 @@ thread_local! {
     static HANDLER: Cell<Option<fn(Event)>> = const { Cell::new(None) };
 }
 
+/// Hands `event` to the app on the next turn of the main loop, never from inside the AppKit
+/// call that raised it: the app may be in the middle of a call into AppKit itself (a button of
+/// the overlay toggling full screen, which tells the delegate at once), and handling it there
+/// borrowed the app's state twice and aborted.
 fn send(event: Event) {
     if let Some(handler) = HANDLER.get() {
-        handler(event);
+        rp_media::apple::window::run_on_main(move || handler(event));
     }
 }
 

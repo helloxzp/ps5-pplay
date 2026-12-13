@@ -115,8 +115,13 @@ impl Overlay {
         backdrop: Backdrop,
     ) -> Vec<(String, egui::Rect)> {
         if let Some(json) = json {
-            // JSON it cannot read shows nothing.
-            self.state = serde_json::from_str(&json).unwrap_or_default();
+            // JSON it cannot read shows nothing, and says why.
+            self.state = serde_json::from_str(&json).unwrap_or_else(|e| {
+                if !json.is_empty() {
+                    eprintln!("overlay: unreadable state ({e})");
+                }
+                ui::State::default()
+            });
         }
         if self.state == ui::State::default() {
             return Vec::new();
