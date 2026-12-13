@@ -345,8 +345,8 @@ fn reconnecting(ui: &mut egui::Ui, rect: Rect, now: f64) {
 
 fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str) {
     let close = tr("Close");
+    crate::mac::ui::backdrop(ui.painter(), rect, Palette::OFFLINE, true);
     let screen = Message {
-        palette: Palette::OFFLINE,
         title,
         progress: None,
         message: Some(message),

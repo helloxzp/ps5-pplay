@@ -1,0 +1,475 @@
+//! `Backdrop` and its moving part `Gloss` (Backdrop.swift, Gloss.swift): a glossy PlayStation-blue
+//! surface drawn by the same shader, different for every console and launch, always slowly
+//! moving; its highlights warm toward the console's state colour and it dims when the console
+//! can't be reached. Its own view and Metal layer under a window's egui, drawn 30 times a second
+//! while the app is in front and the window shows. The light follows the pointer over the window
+//! and a click sends a ring through it; a new scene fades in over the old one.
+//!
+//! The Mac's `Grain` overlay (grey noise, overlay blend at 14%) is folded into the shader.
+
+use std::cell::RefCell;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::time::Instant;
+
+use block2::RcBlock;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::ProtocolObject;
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{NSApplication, NSEvent, NSView, NSWindowOcclusionState, NSWorkspace};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSString, NSTimer};
+use objc2_metal::{
+    MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
+    MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction,
+};
+use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
+
+use super::ui::Palette;
+
+/// Gloss.swift's `Uniforms`, laid out as Metal's struct (`float4` on 16, `float2` on 8).
+#[repr(C, align(16))]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Uniforms {
+    size: [f32; 2],
+    time: f32,
+    lit: f32,
+    tint: [f32; 4],
+    seed: [f32; 4],
+    /// Where the light is, in drawable pixels, and how much of it the pointer holds (0...1).
+    pointer: [f32; 2],
+    hold: f32,
+    scale: f32,
+    /// The last press, in drawable pixels, and seconds since it.
+    press: [f32; 2],
+    press_age: f32,
+    _pad: f32,
+    /// Which way is down across the screen; zero on the Mac.
+    tilt: [f32; 2],
+}
+
+/// What a scene draws from: the palette's tint and warmth, the room's light, the console's seed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scene {
+    tint: [f32; 4],
+    lit: f32,
+    seed: [f32; 4],
+}
+
+impl Scene {
+    fn new(palette: Palette, key: &str, quiet: bool) -> Self {
+        let light = palette.light;
+        let warm = palette != Palette::STANDBY && palette != Palette::OFFLINE;
+        let tint = [f32::from(light.r()) / 255.0, f32::from(light.g()) / 255.0, f32::from(light.b()) / 255.0, if warm { 0.45 } else { 0.0 }];
+        // Lit when the console is on, low at rest, almost out when it can't be reached.
+        let room = if palette == Palette::OFFLINE {
+            0.2
+        } else if palette == Palette::REST {
+            0.8
+        } else {
+            1.0
+        };
+        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed: seed(key) }
+    }
+
+    fn apply(self, u: &mut Uniforms) {
+        u.tint = self.tint;
+        u.lit = self.lit;
+        u.seed = self.seed;
+    }
+}
+
+/// `Gloss.seed(for:)`: which look and how it is shaped, from `key`, new each launch (the hasher's
+/// keys are drawn once a process). `COUCHJET_BACKDROP` (0...1) pins the look: under 0.8 liquid,
+/// then blades.
+fn seed(key: &str) -> [f32; 4] {
+    use std::hash::BuildHasher;
+    thread_local! {
+        static KEYS: std::collections::hash_map::RandomState = std::collections::hash_map::RandomState::new();
+    }
+    let mut seed = [0.0; 4];
+    KEYS.with(|keys| {
+        for (i, s) in seed.iter_mut().enumerate() {
+            *s = (keys.hash_one((key, i)) as u32) as f32 / u32::MAX as f32;
+        }
+    });
+    if let Some(pinned) = std::env::var("COUCHJET_BACKDROP").ok().and_then(|v| v.parse().ok()) {
+        seed[0] = pinned;
+    }
+    seed
+}
+
+struct State {
+    view: Retained<NSView>,
+    layer: Retained<CAMetalLayer>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pass: Retained<MTLRenderPassDescriptor>,
+    uniforms: Uniforms,
+    scene: Option<Scene>,
+    /// The scene fading out under the new one, and when the fade began.
+    fading: Option<(Scene, Instant)>,
+    last: Instant,
+    /// The left button was down at the last frame; the last press began then.
+    down: bool,
+    press_start: Option<Instant>,
+    /// What the frame on screen was drawn from; none when the next must be drawn regardless.
+    shown: Option<Uniforms>,
+}
+
+/// The backdrop's view.
+pub struct Gloss {
+    state: Rc<RefCell<State>>,
+    timer: Retained<NSTimer>,
+}
+
+impl Gloss {
+    pub fn new(mtm: MainThreadMarker) -> Option<Self> {
+        let device = MTLCreateSystemDefaultDevice()?;
+        let library = device.newLibraryWithSource_options_error(&NSString::from_str(SOURCE), None).ok()?;
+        let function = |name: &str| library.newFunctionWithName(&NSString::from_str(name));
+        let descriptor = MTLRenderPipelineDescriptor::new();
+        descriptor.setVertexFunction(function("corner").as_deref());
+        descriptor.setFragmentFunction(function("backdrop").as_deref());
+        // SAFETY: index 0 is always a valid colour attachment slot.
+        let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
+        attachment.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        // The blend colour's alpha is how far a scene has faded in over the one before.
+        attachment.setBlendingEnabled(true);
+        attachment.setSourceRGBBlendFactor(MTLBlendFactor::BlendAlpha);
+        attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusBlendAlpha);
+        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::Zero);
+        let pipeline = device.newRenderPipelineStateWithDescriptor_error(&descriptor).ok()?;
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: as above.
+        let target = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        target.setLoadAction(MTLLoadAction::DontCare);
+        target.setStoreAction(MTLStoreAction::Store);
+
+        let layer = CAMetalLayer::new();
+        layer.setDevice(Some(&device));
+        layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        layer.setOpaque(true);
+        let view = NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0)));
+        let as_layer: &CALayer = &layer;
+        view.setLayer(Some(as_layer));
+        view.setWantsLayer(true);
+        let state = Rc::new(RefCell::new(State {
+            view,
+            layer,
+            queue: device.newCommandQueue()?,
+            pipeline,
+            pass,
+            uniforms: Uniforms { lit: 1.0, scale: 2.0, press_age: 9.0, ..Default::default() },
+            scene: None,
+            fading: None,
+            last: Instant::now(),
+            down: false,
+            press_start: None,
+            shown: None,
+        }));
+        let ticking = state.clone();
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| ticking.borrow_mut().draw());
+        // SAFETY: the block keeps the state; the timer runs on the main run loop in every mode.
+        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
+        // SAFETY: the main run loop, and its common modes constant.
+        unsafe { objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
+        Some(Self { state, timer })
+    }
+
+    pub fn view(&self) -> Retained<NSView> {
+        self.state.borrow().view.clone()
+    }
+
+    /// Fills `rect` (points from the top left of its superview) with `palette`'s scene for `key`;
+    /// `quiet` holds it low enough for words in the middle of the window.
+    pub fn show(&self, rect: egui::Rect, palette: Palette, key: &str, quiet: bool) {
+        let mut state = self.state.borrow_mut();
+        // SAFETY: read on the main thread; the window's content view holds it.
+        let height = unsafe { state.view.superview() }.map_or(0.0, |s| s.bounds().size.height);
+        let frame = CGRect::new(
+            CGPoint::new(rect.left().into(), height - f64::from(rect.bottom())),
+            CGSize::new(rect.width().into(), rect.height().into()),
+        );
+        if state.view.frame() != frame {
+            state.view.setFrame(frame);
+            state.shown = None;
+        }
+        let scene = Scene::new(palette, key, quiet);
+        match state.scene {
+            Some(old) if old == scene => {}
+            // The first scene is there at once; each after fades in over the last.
+            Some(old) => {
+                state.fading = Some((old, Instant::now()));
+                state.scene = Some(scene);
+            }
+            None => state.scene = Some(scene),
+        }
+    }
+}
+
+impl Drop for Gloss {
+    fn drop(&mut self) {
+        // The timer's block holds the state: stopped, both go.
+        self.timer.invalidate();
+    }
+}
+
+impl State {
+    fn draw(&mut self) {
+        let Some(window) = self.view.window() else { return };
+        let Some(scene) = self.scene else { return };
+        if !window.occlusionState().contains(NSWindowOcclusionState::Visible) {
+            return;
+        }
+        let mtm = MainThreadMarker::from(&*self.view);
+        let scale = window.backingScaleFactor();
+        let size = self.view.bounds().size;
+        let pixels = CGSize::new((size.width * scale).round().max(1.0), (size.height * scale).round().max(1.0));
+        if self.layer.drawableSize() != pixels {
+            self.layer.setContentsScale(scale);
+            self.layer.setDrawableSize(pixels);
+        }
+        let u = &mut self.uniforms;
+        u.size = [pixels.width as f32, pixels.height as f32];
+        u.scale = scale as f32;
+        scene.apply(u);
+        // Moves while the app is in front; Reduce Motion holds it still.
+        let reduce = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        let paused = reduce || !NSApplication::sharedApplication(mtm).isActive();
+        let now = Instant::now();
+        if !paused {
+            // Time advances only while drawing, so the picture resumes where it paused.
+            u.time += (now - self.last).as_secs_f32().min(1.0 / 15.0) * 0.7;
+            // The light eases after the pointer while it is over the window, and lets go when it leaves.
+            let at = self.view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+            let inside = point_in(self.view.bounds(), at) && window.isKeyWindow();
+            let target = [at.x as f32 * u.scale, (size.height - at.y) as f32 * u.scale];
+            if inside {
+                let k = if u.hold < 0.02 { 1.0 } else { 0.10 };
+                u.pointer = [u.pointer[0] + (target[0] - u.pointer[0]) * k, u.pointer[1] + (target[1] - u.pointer[1]) * k];
+            }
+            u.hold += (if inside { 1.0 } else { 0.0 } - u.hold) * 0.05;
+            // A click on the window starts a ring there.
+            let down = NSEvent::pressedMouseButtons() & 1 != 0;
+            if down && !self.down && inside {
+                u.press = target;
+                self.press_start = Some(now);
+            }
+            self.down = down;
+        }
+        // The ring is gone by 1.6 s; holding the age past it lets a resting frame compare equal.
+        u.press_age = self.press_start.map_or(9.0, |s| (now - s).as_secs_f32().min(9.0));
+        self.last = now;
+        let fade = self.fading.map(|(old, start)| (old, ((now - start).as_secs_f32() / 0.5).min(1.0)));
+        if fade.is_some_and(|(_, t)| t >= 1.0) {
+            self.fading = None;
+        }
+        // A held frame is drawn once.
+        if paused && fade.is_none() && self.shown == Some(*u) {
+            return;
+        }
+        self.shown = Some(*u);
+        let uniforms = *u;
+        autoreleasepool(|_| {
+            let (Some(drawable), Some(commands)) = (self.layer.nextDrawable(), self.queue.commandBuffer()) else { return };
+            // SAFETY: index 0 is always a valid colour attachment slot.
+            let target = unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) };
+            target.setTexture(Some(&drawable.texture()));
+            if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&self.pass) {
+                encoder.setRenderPipelineState(&self.pipeline);
+                let pass = |u: &Uniforms, alpha: f32| {
+                    encoder.setBlendColorRed_green_blue_alpha(0.0, 0.0, 0.0, alpha);
+                    // SAFETY: the bytes of a plain `repr(C)` struct, copied by Metal before this returns.
+                    unsafe { encoder.setFragmentBytes_length_atIndex(NonNull::from(u).cast(), size_of::<Uniforms>(), 0) };
+                    // SAFETY: one triangle the vertex function makes from its ids.
+                    unsafe { encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3) };
+                };
+                match fade {
+                    Some((old, t)) => {
+                        let mut under = uniforms;
+                        old.apply(&mut under);
+                        pass(&under, 1.0);
+                        // `.smooth`: eased in and out.
+                        pass(&uniforms, t * t * (3.0 - 2.0 * t));
+                    }
+                    None => pass(&uniforms, 1.0),
+                }
+                encoder.endEncoding();
+            }
+            target.setTexture(None);
+            let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
+            commands.presentDrawable(drawable);
+            commands.commit();
+        });
+    }
+}
+
+fn point_in(rect: CGRect, p: CGPoint) -> bool {
+    p.x >= rect.origin.x && p.y >= rect.origin.y && p.x < rect.origin.x + rect.size.width && p.y < rect.origin.y + rect.size.height
+}
+
+/// Gloss.swift's shader, as it is there, but for its last lines: the fragment's colour is
+/// `surface`, and `backdrop` lays the Mac's grain over it.
+const SOURCE: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+
+struct Uniforms {
+    float2 size;
+    float time;
+    float lit;
+    float4 tint;
+    float4 seed;
+    float2 pointer;
+    float hold;
+    float scale;
+    float2 press;
+    float pressAge;
+    float2 tilt;
+};
+
+// One triangle that covers the view.
+vertex float4 corner(uint id [[vertex_id]]) {
+    return float4(float2((id << 1) & 2, id & 2) * 2.0 - 1.0, 0.0, 1.0);
+}
+
+static float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+
+// Two clocks for everything that moves. On the Mac both are the slow drift. On a device that
+// is being tilted the drift stands still and each axis of lean winds its own clock, so the
+// picture travels the same paths, steered by hand. Kept faint, so it is felt more than seen:
+// a quarter turn is worth 6 s of drift.
+static float2 clocks(constant Uniforms &u) { return u.time + 6.0 * u.tilt; }
+// The lamp slides toward the raised edge, as a reflection does on a tilted pane.
+static float2 slide(constant Uniforms &u) { return u.tilt * float2(0.05, 0.035); }
+
+// A fan of glossy blades opening from a right-hand corner, just outside the window, so the
+// folds run out toward the left, where the text is, already in shadow.
+static float pleats(float2 p, float aspect, constant Uniforms &u) {
+    bool top = fract(u.seed.x * 7.3) > 0.5;
+    float2 origin = float2(aspect + 0.05 + 0.12 * u.seed.y, top ? -0.06 - 0.12 * u.seed.z : 1.06 + 0.12 * u.seed.z);
+    float2 q = p - origin;
+    float r = length(q);
+    float a = atan2(q.y, q.x);
+    float s = top ? (a - M_PI_2_F) / M_PI_2_F : (a + M_PI_F) / M_PI_2_F;
+    float2 t = clocks(u);
+    // Blades bow a little, like cloth under its own weight.
+    s += (u.seed.w - 0.5) * 0.45 * (r - 0.8) + 0.07 * sin(r * 2.6 + u.seed.z * 30.0 + t.x * 0.05);
+
+    float count = floor(4.0 + 3.0 * u.seed.y);
+    float w = s * count
+        + 0.34 * sin(s * 5.0 + u.seed.z * 40.0)
+        + 0.17 * sin(s * 11.0 + u.seed.w * 70.0 + t.y * 0.07)
+        + 0.07 * sin(s * 3.0 + t.x * 0.11);
+    float blade = floor(w);
+    float f = fract(w);
+
+    // Under the pointer the bands gather at its distance and the lamp comes to it.
+    float2 hand = u.pointer / u.size.y;
+    float reach = 0.78 + 0.36 * sin(blade * 1.9 + u.seed.z * 20.0 + t.y * 0.13);
+    reach = mix(reach, length(hand - origin), 0.75 * u.hold);
+    float band = exp(-pow((r - reach) / mix(0.50, 0.30, u.hold), 2.0));
+    float2 lamp = float2(aspect * (0.62 + 0.12 * u.seed.w) + 0.06 * sin(t.x * 0.05), 0.36 + 0.10 * cos(t.y * 0.04)) - slide(u);
+    lamp = mix(lamp, hand, u.hold);
+    float pool = exp(-dot(p - lamp, p - lamp) / 0.42);
+
+    // Each blade climbs from the shadow of the fold before it to a lit lip at its own edge.
+    // Out of focus everywhere, a little less so near the light: folds melt into each other.
+    float soft = 0.45 + 0.45 * (1.0 - pool);
+    float face = smoothstep(0.0, 0.75, f) * smoothstep(1.0, 1.0 - soft, f);
+    float lip = (1.0 - f - soft * 0.5) * r * u.size.y / u.scale * M_PI_2_F / count;
+    float rim = exp(-lip * lip / mix(6000.0, 1200.0, pool));
+
+    return face * (0.05 + 0.80 * band) * (0.10 + 0.90 * pool) * (0.70 + 0.30 * hash(blade + u.seed.x * 9.0)) * 0.85
+        + rim * 0.10 * (0.12 + band) * (0.12 + pool);
+}
+
+// Thick liquid: the plane folded through itself a few times, lit along one contour.
+static float liquid(float2 p, constant Uniforms &u) {
+    // Turned and stretched by the seed, so no two fields share a grain.
+    float turn = u.seed.w * 6.2832;
+    float2 q = float2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+    q = q * float2(1.25 + 0.6 * u.seed.y, 1.45 + 0.5 * u.seed.z) + u.seed.zw * 9.0;
+    float2 t = clocks(u);
+    // Folded through itself four times: long tongues of light curling round pools of dark.
+    q += 1.10 * float2(sin(q.y * 1.25 + t.x * 0.090), cos(q.x * 1.05 - t.y * 0.075));
+    q += 0.70 * float2(sin(q.y * 1.90 - t.x * 0.060 + 1.7), cos(q.x * 1.70 + t.y * 0.050 + 4.1));
+    q += 0.42 * float2(sin(q.y * 2.80 + t.x * 0.040 + 0.6), cos(q.x * 2.60 - t.y * 0.045 + 2.9));
+    q += 0.20 * float2(sin(q.y * 4.30 - t.x * 0.030 + 3.3), cos(q.x * 4.10 + t.y * 0.035 + 5.2));
+    float v = 0.5 + 0.5 * sin(q.x * 1.10 + q.y * 0.80);
+    // Black hollows, a wide blue body, and white where a fold crests.
+    float body = pow(smoothstep(0.16, 0.88, v), 1.15);
+    float gloss = exp(-pow((v - 0.93) / 0.06, 2.0));
+    // A lamp high on the right keeps a seed that lands in a hollow from drawing nothing.
+    float2 lamp = p - float2(u.size.x / u.size.y * 0.64, 0.30) + slide(u);
+    return body * 0.95 + gloss * 0.22 + 0.42 * exp(-dot(lamp, lamp) / 0.30) * (0.40 + 0.60 * v);
+}
+
+// The lower left stays dark for the title and the status rows.
+static float shade(float2 uv) {
+    return 1.0 - 0.88 * smoothstep(0.34, 0.70, uv.y) * smoothstep(0.90, 0.38, uv.x);
+}
+
+static float3 ramp(float lum, constant Uniforms &u) {
+    const float3 navy = float3(0.008, 0.016, 0.045);
+    const float3 deep = float3(0.000, 0.216, 0.569);
+    const float3 blue = float3(0.000, 0.439, 0.820);
+    float3 ice = mix(float3(0.84, 0.92, 1.00), u.tint.rgb, u.tint.a);
+    float3 color = mix(navy, deep, smoothstep(0.0, 0.40, lum));
+    color = mix(color, blue, smoothstep(0.26, 0.72, lum));
+    return mix(color, ice, smoothstep(0.62, 1.15, lum));
+}
+
+// Film grain, fixed to the pixels: it gives the gloss a tooth and hides banding in the dark.
+static float3 grain(float2 pixel) {
+    float n = fract(sin(dot(floor(pixel), float2(12.9898, 78.233))) * 43758.5453);
+    return float3((n - 0.5) * 0.075);
+}
+
+static float3 surface(float4 position, constant Uniforms &u) {
+    float aspect = u.size.x / u.size.y;
+    float2 p = position.xy / u.size.y;
+    float2 uv = position.xy / u.size;
+
+    // A pane of reeded glass over the surface: each rib is a lens that squeezes a wider
+    // slice of what is behind it into its own width, so shapes break and stretch from rib
+    // to rib.
+    float rib = 30.0 * u.scale;
+    float f = fract(position.x / rib);
+    float2 behind = float2((floor(position.x / rib) + 0.5 + (f - 0.5) * 3.2) * rib, position.y);
+    // A press sends one slow ring through the surface under the glass. It bends the picture
+    // that is already there and adds no light, so it reads as touch, not as a highlight.
+    if (u.pressAge < 1.6) {
+        float2 d = behind - u.press;
+        float dist = length(d);
+        float pt = u.scale;
+        float front = 300.0 * pt * (1.0 - exp(-u.pressAge * 2.4));
+        float fade = 1.0 - u.pressAge / 1.6;
+        float wave = sin((dist - front) / (26.0 * pt)) * exp(-pow((dist - front) / (60.0 * pt), 2.0));
+        behind += d / max(dist, 1.0) * wave * fade * fade * 14.0 * pt;
+    }
+    float lum;
+    if (u.seed.x < 0.8) {
+        float2 off = (behind - u.pointer) / u.size.y;
+        lum = liquid(behind / u.size.y, u) * (0.50 + 0.20 * u.hold * exp(-dot(off, off) / 0.06));
+    } else {
+        lum = pleats(behind / u.size.y, aspect, u);
+    }
+    // Light runs down one side of each rib and the seam between two stays dark.
+    float seam = exp(-pow(f * rib / u.scale / 1.1, 2.0));
+    lum = lum * (0.88 + 0.20 * f) + 0.012 * f;
+    return ramp(lum * shade(uv) * u.lit, u) * (1.0 - 0.30 * seam) + grain(position.xy);
+}
+
+// `Grain`: grey noise from 96 to 160, one value a point, laid over at 14% in overlay blend.
+fragment float4 backdrop(float4 position [[position]], constant Uniforms &u [[buffer(0)]]) {
+    float3 b = clamp(surface(position, u), 0.0, 1.0);
+    float2 point = floor(position.xy / u.scale);
+    float g = (96.0 + 64.0 * fract(sin(dot(point, float2(41.31, 289.97))) * 24634.6345)) / 255.0;
+    float3 over = select(1.0 - 2.0 * (1.0 - b) * (1.0 - g), 2.0 * b * g, b < 0.5);
+    return float4(mix(b, over, 0.14), 1.0);
+}
+"#;

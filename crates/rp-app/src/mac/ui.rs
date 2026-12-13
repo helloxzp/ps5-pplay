@@ -1,10 +1,9 @@
 //! What the Mac's egui pages share, as the SwiftUI app's views share them: the type sizes, text
 //! laid out at a weight (`fonts::format`), the capsule buttons (`glassCapsuleButton`,
-//! `glassProminentCapsuleButton`), the backdrop's palettes (`Backdrop`, flat) and the full-window
-//! `MessageScreen` (the failure, the library's empty pages).
+//! `glassProminentCapsuleButton`), the backdrop's palettes (`Backdrop`; the moving one is
+//! [`super::gloss`]) and the full-window `MessageScreen` (the failure, the library's empty pages).
 //!
-//! ponytail: the backdrop is a flat gradient of its palette, not Gloss's moving light; buttons
-//! have no glass.
+//! ponytail: buttons have no glass.
 
 use std::sync::Arc;
 
@@ -50,7 +49,7 @@ impl Palette {
     }
 }
 
-/// `Backdrop`, flat: the palette's body at the top to its shadow at the bottom, a little of its
+/// `Backdrop`, flat, where no `Gloss` is under the egui (over the stream's picture): the palette's body at the top to its shadow at the bottom, a little of its
 /// light up in the top corner. `quiet` holds it lower, for words in the middle of the window.
 pub fn backdrop(painter: &Painter, rect: Rect, palette: Palette, quiet: bool) {
     let mix = |a: Color32, b: Color32, t: f32| {
@@ -150,9 +149,9 @@ pub const SYMBOL_REGULAR: f64 = 0.0;
 
 /// `MessageScreen`: one line that names a full-window state, what is going on, what to check,
 /// and a column of buttons, the first prominent. Returns the id of the button pressed (Return
-/// presses the first, Escape the last when there are two or more).
+/// presses the first, Escape the last when there are two or more). Drawn over a quiet backdrop
+/// the caller lays.
 pub struct Message<'a> {
-    pub palette: Palette,
     pub title: &'a str,
     /// Under the title, beside a small spinner: work is going on.
     pub progress: Option<&'a str>,
@@ -164,7 +163,6 @@ pub struct Message<'a> {
 
 pub fn message(ui: &mut egui::Ui, rect: Rect, m: &Message) -> Option<&'static str> {
     let painter = ui.painter().clone();
-    backdrop(&painter, rect, m.palette, true);
     let now = ui.input(|i| i.time);
     let x = rect.center().x;
     let title = galley(ui, m.title, SCREEN_TITLE, BOLD, Color32::WHITE, rect.width() - 80.0);

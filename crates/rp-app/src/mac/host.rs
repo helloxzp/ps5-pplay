@@ -425,12 +425,21 @@ impl Drop for Host {
 pub struct HostWindow {
     pub window: Retained<NSWindow>,
     host: Host,
+    backdrop: Option<super::gloss::Gloss>,
 }
 
 impl HostWindow {
     /// A `width` × `height` point window titled `title`, no smaller than `min`, drawn by `draw`,
     /// with the taller title bar of a window with a unified toolbar, as SwiftUI's library.
-    pub fn open(mtm: MainThreadMarker, title: &str, (width, height): (f64, f64), min: (f64, f64), draw: Draw) -> Option<Self> {
+    /// `backdrop`: the egui drawn over a `Gloss`, which the drawing places ([`Self::backdrop`]).
+    pub fn open(
+        mtm: MainThreadMarker,
+        title: &str,
+        (width, height): (f64, f64),
+        min: (f64, f64),
+        backdrop: bool,
+        draw: Draw,
+    ) -> Option<Self> {
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
@@ -449,11 +458,28 @@ impl HostWindow {
         window.setToolbar(Some(&NSToolbar::new(mtm)));
         window.setToolbarStyle(NSWindowToolbarStyle::Unified);
         window.setContentMinSize(CGSize::new(min.0, min.1));
-        let host = Host::new(mtm, rect, true, draw)?;
-        window.setContentView(Some(&host.view));
+        let backdrop = if backdrop { super::gloss::Gloss::new(mtm) } else { None };
+        let host = Host::new(mtm, rect, backdrop.is_none(), draw)?;
+        match &backdrop {
+            Some(gloss) => {
+                let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
+                content.addSubview(&gloss.view());
+                host.view.setAutoresizingMask(
+                    objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+                );
+                content.addSubview(&host.view);
+                window.setContentView(Some(&content));
+            }
+            None => window.setContentView(Some(&host.view)),
+        }
         window.makeFirstResponder(Some(&host.view));
         window.center();
-        Some(Self { window, host })
+        Some(Self { window, host, backdrop })
+    }
+
+    /// The window's `Gloss`, if it was opened with one.
+    pub fn backdrop(&self) -> Option<&super::gloss::Gloss> {
+        self.backdrop.as_ref()
     }
 
     /// Something the drawing reads changed: a frame now.

@@ -6,6 +6,7 @@
 //! from the thread that draws.
 
 mod controller;
+mod gloss;
 mod host;
 mod library;
 mod menubar;

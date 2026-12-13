@@ -53,7 +53,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
         // Skipped while the library is in use; it asks for the frame again when done.
         with(|l| view::draw(ui, l));
     });
-    let Some(window) = HostWindow::open(mtm, "PPlayer", (1120.0, 740.0), (860.0, 600.0), draw) else { return };
+    let Some(window) = HostWindow::open(mtm, "PPlayer", (1120.0, 740.0), (860.0, 600.0), true, draw) else { return };
     let consoles = consoles::decode(settings::data(CONSOLES).as_deref());
     let saved = settings::string(SELECTION, "");
     let selection = consoles.iter().find(|c| c.id == saved).or(consoles.first()).map(|c| c.id.clone());

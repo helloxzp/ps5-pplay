@@ -36,6 +36,14 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     }
 }
 
+/// The window's `Gloss` under `rect`, or the flat one if it couldn't be made.
+fn backdrop(ui: &egui::Ui, l: &Library, rect: Rect, palette: Palette, key: &str, quiet: bool) {
+    match l.window.backdrop() {
+        Some(gloss) => gloss.show(rect, palette, key, quiet),
+        None => ui::backdrop(ui.painter(), rect, palette, quiet),
+    }
+}
+
 // MARK: Sidebar
 
 fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
@@ -93,12 +101,13 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
 
 fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let painter = ui.painter().clone();
+    // `Console.palette`. ponytail: no game's own tone while it plays.
     let palette = match c.state {
         State::Ready => Palette::STANDBY,
         State::Resting => Palette::REST,
         State::Unreachable => Palette::OFFLINE,
     };
-    ui::backdrop(&painter, rect, palette, false);
+    backdrop(ui, l, rect, palette, &c.id, false);
     let left = rect.left() + GUTTER;
     let width = rect.width() - 2.0 * GUTTER;
     let hero_bottom = rect.top() + (rect.height() - CONNECTION_HEIGHT).max(360.0) - 28.0;
@@ -267,10 +276,11 @@ fn finding(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     let (looking, still, again) = (tr("Looking for your PlayStation"), tr("Searching this network…"), tr("Search Again"));
     let (none, waiting) = (tr("No PlayStation found yet"), tr("Still looking…"));
     // ponytail: no Add PlayStation… or Sign In… buttons until their sheets are carried over.
+    backdrop(ui, l, rect, Palette::STANDBY, "", true);
     let screen = if l.scanned {
-        Message { palette: Palette::STANDBY, title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &[("again", &again)] }
+        Message { title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &[("again", &again)] }
     } else {
-        Message { palette: Palette::STANDBY, title: &looking, progress: Some(&still), message: None, steps: &[], buttons: &[] }
+        Message { title: &looking, progress: Some(&still), message: None, steps: &[], buttons: &[] }
     };
     if ui::message(ui, rect, &screen) == Some("again") {
         act(Act::SearchAgain);
