@@ -193,8 +193,14 @@ impl Gloss {
             CGPoint::new(rect.left().into(), height - f64::from(rect.bottom())),
             CGSize::new(rect.width().into(), rect.height().into()),
         );
-        if state.view.frame() != frame {
+        let moved = state.view.frame() != frame;
+        if moved {
+            // At once, not eased by Core Animation's implicit move, which leaves a gap under the
+            // egui's sidebar as it slides.
+            objc2_quartz_core::CATransaction::begin();
+            objc2_quartz_core::CATransaction::setDisableActions(true);
             state.view.setFrame(frame);
+            objc2_quartz_core::CATransaction::commit();
             state.shown = None;
         }
         let scene = Scene::new(palette, key, quiet);
@@ -206,6 +212,10 @@ impl Gloss {
                 state.scene = Some(scene);
             }
             None => state.scene = Some(scene),
+        }
+        // A new size is drawn in the same frame as the egui over it, not at the next tick.
+        if moved {
+            state.draw();
         }
     }
 }

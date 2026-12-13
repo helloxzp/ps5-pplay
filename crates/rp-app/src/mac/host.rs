@@ -462,6 +462,13 @@ impl HostWindow {
         let host = Host::new(mtm, rect, backdrop.is_none(), draw)?;
         match &backdrop {
             Some(gloss) => {
+                // `Color.ink` under it all, where the backdrop hasn't drawn yet.
+                window.setBackgroundColor(Some(&objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
+                    3.0 / 255.0,
+                    5.0 / 255.0,
+                    9.0 / 255.0,
+                    1.0,
+                )));
                 let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
                 content.addSubview(&gloss.view());
                 host.view.setAutoresizingMask(
