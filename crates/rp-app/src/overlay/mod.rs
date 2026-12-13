@@ -8,16 +8,16 @@
 //! through its `contentsRect`, so a crop or zoom of the picture leaves the overlay where it was.
 
 mod bar;
-pub(crate) mod fonts;
+mod fonts;
 pub mod link;
 mod menu;
 mod monitor;
-pub(crate) mod paint;
+mod paint;
 mod popover;
 mod quick;
 mod switching;
 mod toast;
-pub(crate) mod ui;
+mod ui;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -145,13 +145,13 @@ impl Overlay {
         // narrower or wider than the view is fitted in it (`resizeAspect`), with bars beside.
         // The overlay is laid out in that part; the pointer, given in the view, moves with it.
         let shown_px = egui::vec2(shown.size.width as f32 * width, shown.size.height as f32 * height);
-        let (size, offset, zoom, scale) = covered(egui::vec2(bounds.width as f32, bounds.height as f32), shown_px);
+        let (size, offset, scale) = covered(egui::vec2(bounds.width as f32, bounds.height as f32), shown_px);
         // Where the covered part's top left is in the drawable.
         let origin = [shown.origin.x as f32 * width, shown.origin.y as f32 * height];
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             time: Some(self.started.elapsed().as_secs_f64()),
-            events: inputs.iter().map(|i| egui_event(i, offset, zoom)).collect(),
+            events: inputs.iter().map(|i| egui_event(i, offset)).collect(),
             focused: true,
             ..Default::default()
         };
@@ -170,36 +170,27 @@ impl Overlay {
     }
 }
 
-/// The overlay is laid out at this size at least, and a larger picture shows it larger: its
-/// panels keep their place and size against the picture as the window grows (2026-12-13).
-/// 1280 × 720 is the stream window's smallest; a smaller view (an iPad) keeps its points.
-const LAYOUT: egui::Vec2 = egui::vec2(1280.0, 720.0);
-
-/// Where the overlay goes over a `view` (points) showing `shown` drawable pixels fitted in it:
-/// the size it is laid out at, the covered part's offset in the view (points), the view's
-/// points a laid-out point, and the drawable pixels a laid-out point.
-fn covered(view: egui::Vec2, shown: egui::Vec2) -> (egui::Vec2, egui::Vec2, f32, f32) {
+/// A `view` (points) showing `shown` drawable pixels fitted in it: the covered part's size and
+/// its offset in the view, in points, and the drawable pixels a point.
+fn covered(view: egui::Vec2, shown: egui::Vec2) -> (egui::Vec2, egui::Vec2, f32) {
     let fit = (view.x / shown.x).min(view.y / shown.y);
     let size = shown * fit;
-    let zoom = (size.x / LAYOUT.x).min(size.y / LAYOUT.y).max(1.0);
-    (size / zoom, (view - size) / 2.0, zoom, zoom / fit)
+    (size, (view - size) / 2.0, 1.0 / fit)
 }
 
-/// The app's pointer report (view points) as egui takes it: `offset` into the covered part,
-/// `zoom` view points a laid-out point.
-fn egui_event(input: &Input, offset: egui::Vec2, zoom: f32) -> egui::Event {
-    let at = |x: f32, y: f32| (egui::pos2(x, y) - offset) / zoom;
+/// The app's pointer report as egui takes it, `offset` from the view into the overlay.
+fn egui_event(input: &Input, offset: egui::Vec2) -> egui::Event {
     match *input {
-        Input::Moved { x, y } => egui::Event::PointerMoved(at(x, y)),
+        Input::Moved { x, y } => egui::Event::PointerMoved(egui::pos2(x, y) - offset),
         Input::Button { x, y, pressed } => egui::Event::PointerButton {
-            pos: at(x, y),
+            pos: egui::pos2(x, y) - offset,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
         },
         Input::Scroll { dx, dy } => egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(dx, dy) / zoom,
+            delta: egui::vec2(dx, dy),
             phase: egui::TouchPhase::Move,
             modifiers: egui::Modifiers::NONE,
             source: egui::MouseWheelSource::Unknown,
@@ -215,27 +206,15 @@ mod tests {
     #[test]
     fn the_overlay_lies_over_the_picture_where_a_fixed_shape_leaves_bars_beside_it() {
         // Fit: the drawable is the view's, at 2 pixels a point; nothing moves.
-        let (size, offset, zoom, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2560.0, 1440.0));
-        assert_eq!((size, offset, zoom, scale), (egui::vec2(1280.0, 720.0), egui::Vec2::ZERO, 1.0, 2.0));
+        let (size, offset, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2560.0, 1440.0));
+        assert_eq!((size, offset, scale), (egui::vec2(1280.0, 720.0), egui::Vec2::ZERO, 2.0));
         // 16:9.5 in a 16:9 window: narrower, its height the view's, centred with bars beside.
-        let (size, offset, zoom, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2425.0, 1440.0));
+        let (size, offset, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2425.0, 1440.0));
         assert!((size.y - 720.0).abs() < 1e-3 && (size.x - 1212.5).abs() < 1e-3, "{size:?}");
-        assert!((offset.x - 33.75).abs() < 1e-3 && offset.y.abs() < 1e-3 && zoom == 1.0 && (scale - 2.0).abs() < 1e-6);
+        assert!((offset.x - 33.75).abs() < 1e-3 && offset.y.abs() < 1e-3 && (scale - 2.0).abs() < 1e-6);
         // A click at the view's x of a button laid out at the overlay's x lands on it.
-        let event = egui_event(&Input::Button { x: 33.75 + 100.0, y: 50.0, pressed: true }, offset, zoom);
+        let event = egui_event(&Input::Button { x: 33.75 + 100.0, y: 50.0, pressed: true }, offset);
         assert!(matches!(event, egui::Event::PointerButton { pos, .. } if (pos.x - 100.0).abs() < 1e-3));
-    }
-
-    #[test]
-    fn a_larger_window_shows_the_overlay_larger_laid_out_the_same() {
-        // 2560 × 1440 points at 2 pixels each: laid out at 1280 × 720, twice as large.
-        let (size, offset, zoom, scale) = covered(egui::vec2(2560.0, 1440.0), egui::vec2(5120.0, 2880.0));
-        assert_eq!((size, offset, zoom, scale), (egui::vec2(1280.0, 720.0), egui::Vec2::ZERO, 2.0, 4.0));
-        let event = egui_event(&Input::Moved { x: 400.0, y: 200.0 }, offset, zoom);
-        assert!(matches!(event, egui::Event::PointerMoved(p) if p == egui::pos2(200.0, 100.0)));
-        // An iPad's 1180 × 820 points: as they are.
-        let (size, _, zoom, _) = covered(egui::vec2(1180.0, 820.0), egui::vec2(2360.0, 1640.0));
-        assert_eq!((size, zoom), (egui::vec2(1180.0, 820.0), 1.0));
     }
 
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
