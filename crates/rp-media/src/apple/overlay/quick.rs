@@ -17,8 +17,8 @@ const GUTTER: f32 = 40.0;
 /// The row of controls from the bottom edge: in the middle of the 54 points of letterbox a
 /// 16:9 picture leaves on a 16:10 screen, off the picture, as the bar sits at the top.
 const ROW_BOTTOM: f32 = 9.0;
-/// The readout's and the key guide's top: 12 points into the picture, below the same 54.
-const PANEL_TOP: f32 = 66.0;
+/// The readout's and the key guide's top: 28 points into the picture, below the same 54.
+const PANEL_TOP: f32 = 82.0;
 /// Between the panels and the row, and between the readout and the key guide.
 const SPACING: f32 = 16.0;
 /// A pill's height, its padding across, and its icon's slot.
