@@ -107,6 +107,15 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
                 open.push(k);
             }
         }
+    } else if at.is_some() && !open.is_empty() {
+        // Off every level: the submenus close and no row stays lit, unless the pointer is on its
+        // way to the deepest one across a corner outside them.
+        let deepest = levels.last().map(|(_, _, r)| *r).expect("the first level");
+        if levels.len() > 1 && held(ctx, id, &trail, deepest) {
+            ctx.request_repaint();
+        } else {
+            open.clear();
+        }
     }
     if open != was {
         ctx.request_repaint();
@@ -469,6 +478,13 @@ mod tests {
         step(vec![egui::Event::PointerMoved(colour_row)]);
         step(vec![]);
         assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![1]));
+
+        // Off the menu altogether, away from the submenu: it closes and no row is lit.
+        step(vec![egui::Event::PointerMoved(pos2(first.left() - 120.0, first.center().y))]);
+        for _ in 0..30 {
+            step(vec![]);
+        }
+        assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![]));
     }
 
     #[test]
