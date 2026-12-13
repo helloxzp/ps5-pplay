@@ -141,14 +141,17 @@ impl Overlay {
         if bounds.width <= 0.0 || bounds.height <= 0.0 || shown.size.width <= 0.0 {
             return Vec::new();
         }
-        // Drawable pixels a point, and where the view's top left is in the drawable.
-        let scale = (shown.size.width as f32 * width) / bounds.width as f32;
+        // The part of the view the shown drawable covers: all of it, unless a fixed shape
+        // narrower or wider than the view is fitted in it (`resizeAspect`), with bars beside.
+        // The overlay is laid out in that part; the pointer, given in the view, moves with it.
+        let shown_px = egui::vec2(shown.size.width as f32 * width, shown.size.height as f32 * height);
+        let (size, offset, scale) = covered(egui::vec2(bounds.width as f32, bounds.height as f32), shown_px);
+        // Where the covered part's top left is in the drawable.
         let origin = [shown.origin.x as f32 * width, shown.origin.y as f32 * height];
-        let size = egui::vec2(bounds.width as f32, bounds.height as f32);
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             time: Some(self.started.elapsed().as_secs_f64()),
-            events: inputs.iter().map(egui_event).collect(),
+            events: inputs.iter().map(|i| egui_event(i, offset)).collect(),
             focused: true,
             ..Default::default()
         };
@@ -167,12 +170,20 @@ impl Overlay {
     }
 }
 
-/// The app's pointer report as egui takes it.
-fn egui_event(input: &Input) -> egui::Event {
+/// A `view` (points) showing `shown` drawable pixels fitted in it: the covered part's size and
+/// its offset in the view, in points, and the drawable pixels a point.
+fn covered(view: egui::Vec2, shown: egui::Vec2) -> (egui::Vec2, egui::Vec2, f32) {
+    let fit = (view.x / shown.x).min(view.y / shown.y);
+    let size = shown * fit;
+    (size, (view - size) / 2.0, 1.0 / fit)
+}
+
+/// The app's pointer report as egui takes it, `offset` from the view into the overlay.
+fn egui_event(input: &Input, offset: egui::Vec2) -> egui::Event {
     match *input {
-        Input::Moved { x, y } => egui::Event::PointerMoved(egui::pos2(x, y)),
+        Input::Moved { x, y } => egui::Event::PointerMoved(egui::pos2(x, y) - offset),
         Input::Button { x, y, pressed } => egui::Event::PointerButton {
-            pos: egui::pos2(x, y),
+            pos: egui::pos2(x, y) - offset,
             button: egui::PointerButton::Primary,
             pressed,
             modifiers: egui::Modifiers::NONE,
@@ -191,6 +202,21 @@ fn egui_event(input: &Input) -> egui::Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_overlay_lies_over_the_picture_where_a_fixed_shape_leaves_bars_beside_it() {
+        // Fit: the drawable is the view's, at 2 pixels a point; nothing moves.
+        let (size, offset, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2560.0, 1440.0));
+        assert_eq!((size, offset, scale), (egui::vec2(1280.0, 720.0), egui::Vec2::ZERO, 2.0));
+        // 16:9.5 in a 16:9 window: narrower, its height the view's, centred with bars beside.
+        let (size, offset, scale) = covered(egui::vec2(1280.0, 720.0), egui::vec2(2425.0, 1440.0));
+        assert!((size.y - 720.0).abs() < 1e-3 && (size.x - 1212.5).abs() < 1e-3, "{size:?}");
+        assert!((offset.x - 33.75).abs() < 1e-3 && offset.y.abs() < 1e-3 && (scale - 2.0).abs() < 1e-6);
+        // A click at the view's x of a button laid out at the overlay's x lands on it.
+        let event = egui_event(&Input::Button { x: 33.75 + 100.0, y: 50.0, pressed: true }, offset);
+        assert!(matches!(event, egui::Event::PointerButton { pos, .. } if (pos.x - 100.0).abs() < 1e-3));
+    }
+
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_metal::{
         MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize,
