@@ -27,7 +27,7 @@ pub(super) const ROUNDED: &str = "sf-rounded";
 /// SF Pro as egui's proportional family, SF Mono as its monospace one, PingFang after each for
 /// what they lack. A face missing on this system is left out, and egui's own family list still
 /// draws the rest.
-pub(super) fn definitions() -> FontDefinitions {
+pub(crate) fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     let mut add = |name: &str, data: Option<FontData>| {
         let added = data.is_some();

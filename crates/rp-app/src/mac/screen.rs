@@ -192,6 +192,15 @@ pub(super) struct App {
     pub was_quick: bool,
     /// `appInFront`: this app is the active one.
     pub in_front: bool,
+    /// Over the picture while there's no game to see: connecting, reconnecting, failed.
+    pub cover: Option<super::cover::CoverView>,
+    /// What the session was started with, to try again; none for a clip.
+    pub config: Option<rp_core::SessionConfig>,
+    /// For the failure's wording (`ConsoleModel`).
+    pub ps5: bool,
+    /// The person ended it (Stop, Turn Off, the window closed): the end closes the app, not a
+    /// failure screen.
+    pub stopping: bool,
 }
 
 /// How long a notice stays (StreamView's `.toast(…, for: .seconds(5))`).
@@ -366,6 +375,13 @@ impl App {
         self.playing_since.get_or_insert_with(Instant::now);
         // The new session landed: the switching screen goes.
         self.switching_to = None;
+        // The first picture opens the connecting screen onto the game; back from reconnecting,
+        // the game is simply there again.
+        match self.cover.as_ref().map(|c| c.cover()) {
+            Some(super::cover::Cover::Connecting { .. }) => self.cover.as_ref().into_iter().for_each(|c| c.arrive()),
+            Some(_) => self.hide_cover(),
+            None => {}
+        }
         self.publish();
     }
 
@@ -556,19 +572,113 @@ impl App {
         }
     }
 
-    /// Ends the session; the app quits once it has said goodbye to the console.
+    /// Ends the session; the app quits once it has said goodbye to the console, or at once with
+    /// none running (on the failure screen).
     pub fn stop(&mut self) {
+        self.stopping = true;
         if let Some(session) = &self.session {
             session.stop();
-        }
-        if let Some(stop) = &self.clip_stop {
+        } else if let Some(stop) = &self.clip_stop {
             let _ = stop.send(());
+        } else {
+            std::process::exit(0);
+        }
+    }
+
+    // MARK: The cover
+
+    fn show_cover(&mut self, cover: super::cover::Cover) {
+        match &self.cover {
+            Some(view) => view.set(cover),
+            None => {
+                let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+                self.cover = super::cover::CoverView::new(mtm, cover);
+                self.window.cover(self.cover.as_ref().map(|c| c.view()));
+            }
+        }
+    }
+
+    fn hide_cover(&mut self) {
+        if self.cover.take().is_some() {
+            self.window.cover(None);
+        }
+    }
+
+    /// `SessionEvent::Waking` / `Connecting`: what the connecting screen says is happening.
+    pub fn on_connecting(&mut self, waking: bool) {
+        let step = tr(if waking { "Waking up…" } else { "Connecting…" });
+        // A restart into another picture reports as a connect: its own screen says so.
+        if self.switching_to.is_none() {
+            self.show_cover(super::cover::Cover::Connecting { name: self.name.clone(), step, waking });
+        }
+    }
+
+    pub fn on_reconnecting(&mut self) {
+        self.quick_open = false;
+        if self.switching_to.is_none() {
+            self.show_cover(super::cover::Cover::Reconnecting);
+        }
+        self.publish();
+    }
+
+    /// The session ended: closed if the person ended it, else why it ended, with Try Again.
+    pub fn on_ended(&mut self, error: Option<rp_core::SessionError>) {
+        use rp_core::SessionError as E;
+        self.session = None;
+        if self.stopping || self.config.is_none() {
+            std::process::exit(0);
+        }
+        let name = &self.name;
+        let (title, message, retry) = match error {
+            Some(e) => {
+                let was_playing = self.playing_since.is_some();
+                let message = match e {
+                    E::Unreachable => trf("%@ isn’t answering. Make sure it’s plugged in and connected to the internet, then try again.", &[name]),
+                    E::CannotWake if self.ps5 => trf("%@ didn’t wake up. On your PS5, go to Settings ›\u{a0}System ›\u{a0}Power Saving ›\u{a0}Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS5 from Network.", &[name]),
+                    E::CannotWake => trf("%@ didn’t wake up. On your PS4, go to Settings ›\u{a0}Power Saving Settings ›\u{a0}Set Features Available in Rest Mode, and turn on Stay Connected to the Internet and Enable Turning On PS4 from Network.", &[name]),
+                    E::Busy => trf("Someone else is playing %@ remotely. When they stop, try again.", &[name]),
+                    E::ConnectionLost => trf("The connection to %@ dropped and didn’t come back. Moving closer to your Wi-Fi router can help.", &[name]),
+                    E::RemotePlayOff if self.ps5 => trf("Remote Play is turned off on %@. On your PS5, go to Settings ›\u{a0}System ›\u{a0}Remote Play and turn on Enable Remote Play.", &[name]),
+                    E::RemotePlayOff => trf("Remote Play is turned off on %@. On your PS4, go to Settings ›\u{a0}Remote Play Connection Settings and turn on Enable Remote Play.", &[name]),
+                    E::Other(_) => trf("%@ stopped the game. Try again. If it keeps happening, restart the console.", &[name]),
+                };
+                (tr(if was_playing { "Connection lost" } else { "Couldn’t connect" }), message, tr("Try Again"))
+            }
+            None => (tr("Disconnected"), trf("The connection to %@ ended.", &[name]), tr("Reconnect")),
+        };
+        self.quick_open = false;
+        self.chrome_visible = false;
+        self.switching_to = None;
+        self.show_cover(super::cover::Cover::Failed { title, message, retry });
+        self.publish();
+    }
+
+    /// A button on the cover, or the arrival finishing.
+    pub fn cover_action(&mut self, id: &str) {
+        match id {
+            "arrived" => self.hide_cover(),
+            "cancel" | "close" => self.stop(),
+            "retry" => {
+                let Some(cfg) = self.config.clone() else { return };
+                match super::start_session(&self.window, cfg) {
+                    Ok(session) => {
+                        self.session = Some(session);
+                        self.playing_since = None;
+                        self.format = None;
+                        self.on_connecting(false);
+                        self.apply_sound();
+                    }
+                    Err(e) => eprintln!("try again: {e}"),
+                }
+            }
+            _ => {}
         }
     }
 
     /// `endAndRest`: the console to rest mode, then the session ends.
     fn end_and_rest(&mut self) {
         let Some(session) = self.session.clone() else { return self.stop() };
+        self.stopping = true;
         self.turning_off = true;
         self.turn_off_error = None;
         self.publish();

@@ -115,9 +115,9 @@ pub(super) enum Monitor {
 }
 
 /// SwiftUI's `.secondary` on white in a dark panel.
-pub(super) const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
+pub(crate) const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
 /// SF's semibold on its weight axis.
-pub(super) const SEMIBOLD: f32 = 590.0;
+pub(crate) const SEMIBOLD: f32 = 590.0;
 /// `.regularMaterial` in the dark, over its blurred backdrop.
 // ponytail: matched by eye to the popover's (2026-12-13); a closer match needs the material
 // measured over a flat colour.

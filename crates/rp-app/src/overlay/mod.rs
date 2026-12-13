@@ -8,16 +8,16 @@
 //! through its `contentsRect`, so a crop or zoom of the picture leaves the overlay where it was.
 
 mod bar;
-mod fonts;
+pub(crate) mod fonts;
 pub mod link;
 mod menu;
 mod monitor;
-mod paint;
+pub(crate) mod paint;
 mod popover;
 mod quick;
-mod switching;
+pub(crate) mod switching;
 mod toast;
-mod ui;
+pub(crate) mod ui;
 
 use std::collections::HashMap;
 use std::sync::Arc;

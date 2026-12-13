@@ -84,7 +84,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, switching: Option<&Switching>) {
     let message = text(&shown.message, BODY, 400.0, SECONDARY);
     let height = SPINNER + SPACING + 6.0 + title.size().y + SPACING + message.size().y;
     let mut y = centre.y - height / 2.0;
-    spinner(&painter, pos2(centre.x, y + SPINNER / 2.0), now);
+    spinner(&painter, pos2(centre.x, y + SPINNER / 2.0), now, 1.0);
     y += SPINNER + SPACING + 6.0;
     let title_height = title.size().y;
     painter.galley(pos2(centre.x, y), title, Color32::WHITE);
@@ -93,8 +93,9 @@ pub(super) fn draw(ctx: &Context, size: Vec2, switching: Option<&Switching>) {
     ctx.request_repaint();
 }
 
-/// The Mac's spinning wheel: twelve spokes, the leading one brightest, a turn a second.
-fn spinner(painter: &egui::Painter, centre: egui::Pos2, now: f64) {
+/// The Mac's spinning wheel: twelve spokes, the leading one brightest, a turn a second; `scale`
+/// 1 for `.large`.
+pub(crate) fn spinner(painter: &egui::Painter, centre: egui::Pos2, now: f64, scale: f32) {
     const SPOKES: usize = 12;
     let lead = ((now % 1.0) * SPOKES as f64) as usize;
     for i in 0..SPOKES {
@@ -103,7 +104,7 @@ fn spinner(painter: &egui::Painter, centre: egui::Pos2, now: f64) {
         let age = (lead + SPOKES - i) % SPOKES;
         let alpha = 1.0 - age as f32 / SPOKES as f32 * 0.75;
         let color = Color32::WHITE.gamma_multiply(alpha);
-        painter.line_segment([centre + dir * 8.0, centre + dir * 15.0], egui::Stroke::new(3.0, color));
+        painter.line_segment([centre + dir * 8.0 * scale, centre + dir * 15.0 * scale], egui::Stroke::new(3.0 * scale, color));
     }
 }
 

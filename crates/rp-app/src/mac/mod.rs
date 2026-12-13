@@ -6,8 +6,10 @@
 //! from the thread that draws.
 
 mod bluetooth;
+mod cover;
 mod dualsense;
 mod feedback;
+mod host;
 mod menubar;
 mod pad;
 mod screen;
@@ -27,6 +29,7 @@ use rp_core::{Codec, RegistFile, Session, SessionConfig, SessionEvent};
 use rp_media::apple::VtMetalSink;
 use rp_media::apple::window::run_on_main;
 
+use crate::tr;
 use screen::App;
 use window::{Event, StreamWindow};
 
@@ -68,10 +71,7 @@ pub fn run(target: Target) -> Result<(), String> {
     }
 
     let window = StreamWindow::open(mtm, &target.name, 1280.0, 720.0, on_window);
-    // SAFETY: the window's own live CAMetalLayer; the sink retains it.
-    let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
-    let thread = std::thread::Builder::new().name("rp-app-session".into());
-    let (mut session, mut clip_stop) = (None, None);
+    let (mut session, mut clip_stop, mut config, mut ps5) = (None, None, None, true);
     let asked_hdr = matches!(target.source, Source::Console { .. })
         && settings::bool(settings::HDR, true)
         && window.screen().1;
@@ -82,6 +82,8 @@ pub fn run(target: Target) -> Result<(), String> {
             let picture = screen::picture(&quality);
             let bitrate = settings::bool(settings::BITRATE_MANUAL, false)
                 .then(|| settings::int(settings::BITRATE_MBPS, 15) as u32 * 1000);
+            // The pairing's target says which console it is (`Ps4_…`, `Ps5_…`).
+            ps5 = !regist.target.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("ps4"));
             let cfg = SessionConfig {
                 host,
                 regist_key: regist.regist_key,
@@ -96,24 +98,27 @@ pub fn run(target: Target) -> Result<(), String> {
                 high_quality: picture.high_quality,
                 microphone: false,
             };
-            let (tx, events) = mpsc::channel();
-            // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
-            let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
-            let started = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
-            pad::set_session(Some(Arc::clone(&started)));
-            feedback::apply_session(&started);
+            session = Some(start_session(&window, cfg.clone())?);
+            config = Some(cfg);
             pad::watch();
-            session = Some(started);
-            thread.spawn(move || drive(events))
         }
         Source::Clip(path) => {
             let data = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+            // SAFETY: the window's own live CAMetalLayer; the sink retains it.
+            let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
             let (stop, inbox) = mpsc::channel();
             clip_stop = Some(stop);
-            thread.spawn(move || play_clip(sink, &data, inbox))
+            std::thread::Builder::new()
+                .name("rp-app-clip".into())
+                .spawn(move || play_clip(sink, &data, inbox))
+                .map_err(|e| format!("spawn: {e}"))?;
         }
     }
-    .map_err(|e| format!("spawn: {e}"))?;
+    // The connecting screen until the first picture is in.
+    let cover = config
+        .as_ref()
+        .and_then(|_| cover::CoverView::new(mtm, cover::Cover::Connecting { name: target.name.clone(), step: tr::tr("Connecting…"), waking: false }));
+    window.cover(cover.as_ref().map(|c| c.view()));
 
     crate::overlay::link::set_actions(Some(Box::new(|id, _frame| {
         run_on_main(move || with_app(|app| app.action(&id)));
@@ -143,6 +148,10 @@ pub fn run(target: Target) -> Result<(), String> {
         told_framegen: false,
         was_quick: false,
         in_front: true,
+        cover,
+        config,
+        ps5,
+        stopping: false,
     }));
     with_app(|app| {
         app.apply_sound();
@@ -188,21 +197,41 @@ fn watch_activity() {
     }
 }
 
-/// The driver thread: the session's events to the main thread; the app ends with the session.
+/// A session for `cfg` playing into `window`, its events driven to the main thread.
+pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result<Arc<Session>, String> {
+    // SAFETY: the window's own live CAMetalLayer; the sink retains it.
+    let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
+    let (tx, events) = mpsc::channel();
+    // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
+    let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
+    let started = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
+    pad::set_session(Some(Arc::clone(&started)));
+    feedback::apply_session(&started);
+    std::thread::Builder::new()
+        .name("rp-app-session".into())
+        .spawn(move || drive(events))
+        .map_err(|e| format!("spawn: {e}"))?;
+    Ok(started)
+}
+
+/// The driver thread: the session's events to the main thread, until it ends.
 fn drive(events: Receiver<SessionEvent>) {
     while let Ok(event) = events.recv() {
         match event {
             SessionEvent::Ended { error } => {
-                if let Some(e) = error {
+                if let Some(e) = &error {
                     eprintln!("session ended: {e}");
                 }
                 pad::set_session(None);
                 run_on_main(|| {
                     feedback::reset();
-                    std::process::exit(0)
+                    with_app(|app| app.on_ended(error));
                 });
                 return;
             }
+            SessionEvent::Waking => run_on_main(|| with_app(|app| app.on_connecting(true))),
+            SessionEvent::Connecting => run_on_main(|| with_app(|app| app.on_connecting(false))),
+            SessionEvent::Reconnecting => run_on_main(|| with_app(|app| app.on_reconnecting())),
             SessionEvent::Streaming { width, height, codec, hdr } => {
                 // `StreamFormat.summary`.
                 let format = format!(

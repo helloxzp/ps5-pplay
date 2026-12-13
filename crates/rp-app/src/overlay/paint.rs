@@ -103,7 +103,7 @@ const BLUR_PASSES: usize = 2;
 /// Laid out as the shader's struct, whose `float2`s sit on 8 bytes.
 #[repr(C, align(8))]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Place {
+pub(crate) struct Place {
     origin: [f32; 2],
     target: [f32; 2],
     scale: f32,
@@ -114,7 +114,7 @@ pub(super) struct Place {
 }
 
 impl Place {
-    pub(super) fn new(origin: [f32; 2], scale: f32, target: [f32; 2], hdr: bool) -> Self {
+    pub(crate) fn new(origin: [f32; 2], scale: f32, target: [f32; 2], hdr: bool) -> Self {
         Self { origin, target, scale, hdr: u32::from(hdr), white: HDR_WHITE_NITS, backdrop: 0 }
     }
 
@@ -135,7 +135,7 @@ impl Place {
 type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 
-pub(super) struct Painter {
+pub(crate) struct Painter {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// One per fragment function and format.
@@ -148,7 +148,7 @@ pub(super) struct Painter {
 }
 
 impl Painter {
-    pub(super) fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
+    pub(crate) fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
         let library = device.newLibraryWithSource_options_error(&NSString::from_str(SHADER), None).ok()?;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: index 0 is always a valid colour attachment slot.
@@ -167,7 +167,7 @@ impl Painter {
 
     /// Applies egui's texture changes, then draws `primitives` into `target` at `place`; glass
     /// with `backdrop` blurred, or not at all without it.
-    pub(super) fn paint(
+    pub(crate) fn paint(
         &mut self,
         commands: &ProtocolObject<dyn MTLCommandBuffer>,
         target: &ProtocolObject<dyn MTLTexture>,

@@ -400,7 +400,8 @@ define_class!(
         /// Sharpening and the refresh rate are the screen's (`applyScreen`).
         #[unsafe(method(windowDidChangeScreen:))]
         fn did_change_screen(&self, n: &NSNotification) {
-            if let Some(view) = window_of(n).and_then(|w| w.contentView()).and_then(|v| v.downcast::<PictureView>().ok()) {
+            let picture = window_of(n).and_then(|w| w.contentView()).and_then(|c| c.subviews().firstObject());
+            if let Some(view) = picture.and_then(|v| v.downcast::<PictureView>().ok()) {
                 view.place();
             }
         }
@@ -554,7 +555,12 @@ impl StreamWindow {
             NSTrackingArea::initWithRect_options_owner_userInfo(<NSTrackingArea as objc2::AnyThread>::alloc(), rect, options, Some(owner), None)
         };
         view.addTrackingArea(&area);
-        window.setContentView(Some(&view));
+        // In a plain container, so a cover (`cover`) can lie over the picture: a layer-hosting
+        // view takes no subviews.
+        let container = NSView::initWithFrame(NSView::alloc(mtm), rect);
+        view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+        container.addSubview(&view);
+        window.setContentView(Some(&container));
 
         let delegate: Retained<Delegate> = {
             let alloc = Delegate::alloc(mtm).set_ivars(DelegateIvars::default());
@@ -603,5 +609,23 @@ impl StreamWindow {
 
     pub fn is_full_screen(&self) -> bool {
         self.window.styleMask().contains(NSWindowStyleMask::FullScreen)
+    }
+
+    /// `view` over the picture, sized with the window, taking the keys; `None` takes it away.
+    pub fn cover(&self, view: Option<&NSView>) {
+        let Some(container) = self.window.contentView() else { return };
+        for (i, sub) in container.subviews().iter().enumerate() {
+            if i > 0 {
+                sub.removeFromSuperview();
+            }
+        }
+        if let Some(view) = view {
+            view.setFrame(container.bounds());
+            view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+            container.addSubview(view);
+            self.window.makeFirstResponder(Some(view));
+        } else {
+            self.window.makeFirstResponder(Some(&self._view));
+        }
     }
 }
