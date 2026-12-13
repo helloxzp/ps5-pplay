@@ -290,7 +290,10 @@ fn draw_level(
         let rect = Rect::from_min_size(ui.max_rect().min, laid.size);
         ui.allocate_exact_size(rect.size(), Sense::hover());
         let at = rect.min.to_vec2();
-        let arrow = arrow.map(|(x, edge)| (x + rect.left() - frame.left(), edge));
+        let arrow = arrow.map(|(x, edge)| match edge {
+            popover::Edge::Right => (x + rect.top() - frame.top(), edge),
+            _ => (x + rect.left() - frame.left(), edge),
+        });
         popover::appear(ui, arrow.map(|(x, edge)| popover::tip(rect, x, edge)));
         let painter = ui.painter();
         popover::chrome(painter, rect, arrow);

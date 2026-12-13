@@ -62,6 +62,8 @@ fn enabled() -> bool {
 pub(super) enum Edge {
     Below,
     Above,
+    /// To its right, the arrow in the popover's left side; the arrow's place is then a y.
+    Right,
 }
 
 /// Cards of rows and notes between them, 320 points wide.
@@ -124,18 +126,32 @@ pub(super) struct Outcome {
 /// The popover's frame, `size` large: on `edge` of `anchor` (its arrow at its middle), kept
 /// inside `view` across.
 pub(super) fn frame(anchor: Rect, size: Vec2, view: Vec2, edge: Edge) -> (Rect, f32) {
+    let inset = f32::from(RADIUS) + ARROW.x / 2.0;
     let top = match edge {
         Edge::Below => anchor.bottom() + ARROW.y,
         Edge::Above => anchor.top() - ARROW.y - size.y,
+        Edge::Right => {
+            let top = (anchor.center().y - size.y / 2.0).clamp(8.0, (view.y - 8.0 - size.y).max(8.0));
+            let rect = Rect::from_min_size(pos2(anchor.right() + ARROW.y, top), size);
+            return (rect, anchor.center().y.clamp(rect.top() + inset, rect.bottom() - inset));
+        }
     };
     let left = (anchor.center().x - size.x / 2.0).clamp(8.0, (view.x - 8.0 - size.x).max(8.0));
     let rect = Rect::from_min_size(pos2(left, top), size);
-    let arrow_x = anchor.center().x.clamp(rect.left() + f32::from(RADIUS) + ARROW.x / 2.0, rect.right() - f32::from(RADIUS) - ARROW.x / 2.0);
+    let arrow_x = anchor.center().x.clamp(rect.left() + inset, rect.right() - inset);
     (rect, arrow_x)
 }
 
+/// Popovers in this context are opaque: a window with no picture behind to blur (the library).
+pub(crate) fn set_solid(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("popover.solid"), true));
+}
+
+/// The opaque panel's fill: the dark menu's grey.
+const SOLID: Color32 = Color32::from_rgb(40, 40, 42);
+
 /// The panel and its arrow (`x` and the side it points from; a submenu has none): the blurred
-/// picture, the material, a hairline edge.
+/// picture, the material, a hairline edge; or, made solid, one opaque fill.
 pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) {
     // One outline, the arrow part of it, filled once: two shapes would overlap (and each
     // soften its edge) where the arrow meets the panel, drawing the translucent material twice
@@ -145,6 +161,7 @@ pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) 
     let centre = match arrow {
         Some((x, Edge::Below)) => pos2(x, rect.top() + 1.0),
         Some((x, Edge::Above)) => pos2(x, rect.bottom() - 1.0),
+        Some((y, Edge::Right)) => pos2(rect.left() + 1.0, y),
         None => rect.center(),
     };
     let fan = |texture: egui::TextureId, color: Color32| {
@@ -155,8 +172,12 @@ pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) 
         mesh.indices.extend((0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]));
         mesh
     };
-    painter.add(fan(BACKDROP, Color32::WHITE));
-    painter.add(fan(egui::TextureId::default(), MATERIAL));
+    if painter.ctx().data(|d| d.get_temp::<bool>(Id::unique("popover.solid"))).unwrap_or(false) {
+        painter.add(fan(egui::TextureId::default(), SOLID));
+    } else {
+        painter.add(fan(BACKDROP, Color32::WHITE));
+        painter.add(fan(egui::TextureId::default(), MATERIAL));
+    }
     painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(0.5, BORDER)));
 }
 
@@ -167,6 +188,12 @@ fn outline(rect: Rect, arrow: Option<(f32, Edge)>) -> Vec<Pos2> {
     match arrow {
         // Upside down: the same outline turned over the rectangle's middle.
         Some((_, Edge::Above)) => points.into_iter().map(|p| pos2(p.x, rect.top() + rect.bottom() - p.y)).collect(),
+        // In the left side: the top-arrow outline of the rectangle mirrored over its diagonal.
+        Some((y, Edge::Right)) => {
+            let flip = |p: Pos2| pos2(p.y, p.x);
+            let across = Rect::from_min_max(flip(rect.min), flip(rect.max));
+            outline_below(across, Some(y)).into_iter().map(flip).collect()
+        }
         _ => points,
     }
 }
@@ -230,6 +257,7 @@ pub(super) fn tip(rect: Rect, arrow_x: f32, edge: Edge) -> Pos2 {
     match edge {
         Edge::Below => pos2(arrow_x, rect.top() - ARROW.y),
         Edge::Above => pos2(arrow_x, rect.bottom() + ARROW.y),
+        Edge::Right => pos2(rect.left() - ARROW.y, arrow_x),
     }
 }
 
@@ -243,7 +271,8 @@ pub(super) fn pressed_outside(ctx: &Context, inside: &[Rect], anchor: Rect) -> b
 
 /// The frame with the arrow, for what a press inside counts.
 pub(super) fn with_arrow(rect: Rect) -> Rect {
-    rect.expand2(vec2(0.0, ARROW.y))
+    // Either way it points: a few points more of the side than the arrow takes don't matter.
+    rect.expand(ARROW.y)
 }
 
 // --- Panel ------------------------------------------------------------------------------------
@@ -458,6 +487,18 @@ mod tests {
                 assert!(points.iter().any(|p| (p.y - tip_y).abs() < 0.01), "{edge:?}: the tip is in it");
             }
         }
+    }
+
+    #[test]
+    fn a_popover_to_the_right_points_left_at_what_opened_it() {
+        let view = vec2(1000.0, 600.0);
+        let anchor = Rect::from_min_size(pos2(100.0, 300.0), vec2(44.0, 44.0));
+        let (rect, y) = frame(anchor, vec2(200.0, 150.0), view, Edge::Right);
+        assert_eq!((rect.left(), y), (anchor.right() + ARROW.y, anchor.center().y));
+        assert_eq!(tip(rect, y, Edge::Right), pos2(anchor.right(), y));
+        let points = outline(rect, Some((y, Edge::Right)));
+        assert!(points.contains(&pos2(rect.left() - ARROW.y, y)), "the tip is in it");
+        assert!(points.iter().all(|p| p.x >= rect.left() - ARROW.y && p.y >= rect.top() && p.y <= rect.bottom()));
     }
 
     #[test]
