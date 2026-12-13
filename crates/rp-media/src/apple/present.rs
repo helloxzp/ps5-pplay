@@ -384,9 +384,10 @@ pub(super) struct Presenter {
     flight: Arc<Flight>,
     /// One block for every drawable, so registering it allocates nothing.
     on_presented: Option<PresentedBlock>,
-    /// Drawn over each picture (see [`super::overlay`]); made at the first frame, `Err` if it
-    /// could not be (its shader did not compile), and then never tried again.
-    overlay: Option<std::result::Result<super::overlay::Overlay, ()>>,
+    /// Drawn over each picture (see [`super::overlay`]); made at the first frame the app has
+    /// given a maker by, `Err` if it could not be (its shader did not compile), and then never
+    /// tried again.
+    overlay: Option<std::result::Result<Box<dyn super::overlay::Overlay>, ()>>,
     /// The picture again at a quarter of the drawable's size, for the overlay's glass to blur;
     /// drawn only while glass is shown.
     backdrop: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
@@ -933,18 +934,23 @@ impl Presenter {
         unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
         let device = self.device.clone();
         // Diagnostic: `RP_MEDIA_OVERLAY=0` leaves the overlay out, to measure the picture alone.
-        let mut overlay = self.overlay.take().unwrap_or_else(|| {
-            let off = std::env::var(OVERLAY_ENV).is_ok_and(|v| v == "0");
-            if off { Err(()) } else { super::overlay::Overlay::new(device).ok_or(()) }
-        });
-        if let Ok(overlay) = &mut overlay {
+        let overlay = match self.overlay.take() {
+            Some(made) => Some(made),
+            None if std::env::var(OVERLAY_ENV).is_ok_and(|v| v == "0") => Some(Err(())),
+            // Not yet when the app has given no maker: it may give one later.
+            None => super::overlay::make(device).map(Ok),
+        };
+        if let Some(Ok(mut drawn)) = overlay {
+            super::overlay::take_dirty();
             let layer = self.layer.clone();
             let planes = (&*luma_tex, &*chroma_tex);
-            overlay.draw(&commands, &target, &layer, hdr, &mut || {
+            drawn.draw(&commands, &target, &layer, hdr, &mut || {
                 self.backdrop(&commands, &pipeline, planes, viewport, (target.width(), target.height()))
             });
+            self.overlay = Some(Ok(drawn));
+        } else {
+            self.overlay = overlay;
         }
-        self.overlay = Some(overlay);
 
         // The decoder may reuse the IOSurface as soon as the pixel buffer is released, so the
         // buffer and its texture wrappers must live until the GPU has sampled them. The block

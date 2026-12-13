@@ -392,7 +392,7 @@ enum StreamBitrate {
 }
 
 /// What the app asks the console for. Built from settings and the screen the stream window is on.
-/// What rp-media draws into the picture on the Mac (crates/rp-media/src/apple/overlay/ui.rs,
+/// What rp-app draws into the picture on the Mac (crates/rp-app/src/overlay/ui.rs,
 /// `State`): every word already in the person's language, every figure already formatted.
 /// Drawn into the frame itself, nothing sits above the video layer, and full screen goes straight
 /// to the display.

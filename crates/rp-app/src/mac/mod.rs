@@ -105,7 +105,7 @@ pub fn run(target: Target) -> Result<(), String> {
     }
     .map_err(|e| format!("spawn: {e}"))?;
 
-    rp_media::apple::stream_overlay::set_actions(Some(Box::new(|id, _frame| {
+    crate::overlay::link::set_actions(Some(Box::new(|id, _frame| {
         run_on_main(move || with_app(|app| app.action(&id)));
     })));
     APP.set(Some(App {
@@ -245,7 +245,7 @@ impl App {
     /// Hands the overlay what to show now.
     fn publish(&mut self) {
         if self.moving {
-            rp_media::apple::stream_overlay::set_state(String::new());
+            crate::overlay::link::set_state(String::new());
             return;
         }
         let full = self.window.is_full_screen();
@@ -265,7 +265,7 @@ impl App {
                 "windowControls": !full,
             },
         });
-        rp_media::apple::stream_overlay::set_state(state.to_string());
+        crate::overlay::link::set_state(state.to_string());
     }
 }
 

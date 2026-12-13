@@ -614,21 +614,21 @@ pub trait OverlayActions: Send + Sync {
 #[uniffi::export]
 pub fn overlay_set_image(name: String, width: u32, height: u32, scale: f32, rgba: Vec<u8>) {
     #[cfg(target_vendor = "apple")]
-    rp_media::apple::stream_overlay::set_image(
+    rp_app::overlay::link::set_image(
         name,
-        rp_media::apple::stream_overlay::Image { size: [width as usize, height as usize], scale, rgba },
+        rp_app::overlay::link::Image { size: [width as usize, height as usize], scale, rgba },
     );
     #[cfg(not(target_vendor = "apple"))]
     let _ = (name, width, height, scale, rgba);
 }
 
-/// The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
-/// `apple/overlay/ui.rs`, `State`); empty for nothing. Process-wide, like Picture in Picture:
+/// The stream screen drawn into the picture on the Mac, as JSON (rp-app's `overlay/ui.rs`,
+/// `State`); empty for nothing. Process-wide, like Picture in Picture:
 /// it outlives a stream's restarts. Does nothing off Apple.
 #[uniffi::export]
 pub fn overlay_set_state(json: String) {
     #[cfg(target_vendor = "apple")]
-    rp_media::apple::stream_overlay::set_state(json);
+    rp_app::overlay::link::set_state(json);
     #[cfg(not(target_vendor = "apple"))]
     let _ = json;
 }
@@ -638,7 +638,7 @@ pub fn overlay_set_state(json: String) {
 pub fn overlay_push(input: OverlayInput) {
     #[cfg(target_vendor = "apple")]
     {
-        use rp_media::apple::stream_overlay::{Input, push};
+        use rp_app::overlay::link::{Input, push};
         push(match input {
             OverlayInput::Moved { x, y } => Input::Moved { x, y },
             OverlayInput::Button { x, y, pressed } => Input::Button { x, y, pressed },
@@ -654,7 +654,7 @@ pub fn overlay_push(input: OverlayInput) {
 #[uniffi::export]
 pub fn overlay_set_actions(actions: Arc<dyn OverlayActions>) {
     #[cfg(target_vendor = "apple")]
-    rp_media::apple::stream_overlay::set_actions(Some(Box::new(move |id, [x, y, w, h]| actions.on_action(id, x, y, w, h))));
+    rp_app::overlay::link::set_actions(Some(Box::new(move |id, [x, y, w, h]| actions.on_action(id, x, y, w, h))));
     #[cfg(not(target_vendor = "apple"))]
     let _ = actions;
 }
@@ -664,7 +664,7 @@ pub fn overlay_set_actions(actions: Arc<dyn OverlayActions>) {
 #[uniffi::export]
 pub fn overlay_wants_pointer() -> bool {
     #[cfg(target_vendor = "apple")]
-    return rp_media::apple::stream_overlay::wants_pointer();
+    return rp_app::overlay::link::wants_pointer();
     #[cfg(not(target_vendor = "apple"))]
     false
 }

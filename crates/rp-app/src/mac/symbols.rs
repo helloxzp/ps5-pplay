@@ -25,14 +25,14 @@ pub fn ensure<'a>(names: impl IntoIterator<Item = &'a str>) {
             continue;
         }
         if let Some(image) = render(name) {
-            rp_media::apple::stream_overlay::set_image(name.to_owned(), image);
+            crate::overlay::link::set_image(name.to_owned(), image);
             SENT.with_borrow_mut(|s| s.insert(name.to_owned()));
         }
     }
 }
 
 /// `name` at `.body` semibold in white, as premultiplied RGBA rows from the top.
-fn render(name: &str) -> Option<rp_media::apple::stream_overlay::Image> {
+fn render(name: &str) -> Option<crate::overlay::link::Image> {
     // SAFETY: plain AppKit calls with valid arguments, on the main thread.
     unsafe {
         let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?;
@@ -65,6 +65,6 @@ fn render(name: &str) -> Option<rp_media::apple::stream_overlay::Image> {
         let data: NonNull<c_void> = NonNull::new(CGBitmapContextGetData(Some(&context)))?;
         // A bitmap context keeps its top row first.
         let rgba = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), width * height * 4).to_vec();
-        Some(rp_media::apple::stream_overlay::Image { size: [width, height], scale: SCALE as f32, rgba })
+        Some(crate::overlay::link::Image { size: [width, height], scale: SCALE as f32, rgba })
     }
 }

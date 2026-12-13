@@ -1,8 +1,15 @@
-//! The Mac app in Rust (docs/mac-rust-app.md). Phase 0: the stream window, which AppKit hosts
-//! and Rust owns whole: its title bar (none: the overlay draws the window's buttons), full
-//! screen, resizing (snapping to 16:9), the pointer, and what the overlay shows.
+//! The app's UI in Rust (docs/mac-rust-app.md):
+//!
+//! - [`overlay`]: the stream screen (bar, quick menu, popovers, notices, monitor), drawn with
+//!   egui into each frame of the picture through rp-media's `overlay::Overlay`. On every Apple
+//!   platform: the SwiftUI app drives it through rp-ffi until its stream window is Rust's.
+//! - [`mac`]: the Mac's stream window, AppKit through objc2, owned whole: no title bar of its
+//!   own, full screen, resizing (snapping to 16:9), the pointer.
 
 pub mod snap;
+
+#[cfg(target_vendor = "apple")]
+pub mod overlay;
 
 #[cfg(target_os = "macos")]
 pub mod mac;

@@ -89,9 +89,8 @@ mod framegen;
 pub mod pip;
 mod hud;
 mod ledger;
-mod overlay;
-/// The stream screen drawn into the picture: what to show, the pointer, and the buttons pressed.
-pub use overlay::link as stream_overlay;
+/// What the app draws over the picture.
+pub mod overlay;
 mod policy;
 mod present;
 mod still;
@@ -227,7 +226,7 @@ impl VtMetalSink {
             // A change to the overlay wakes the pace thread, which draws it if no frame comes.
             // ponytail: the display link mode (`link`) draws the overlay with its frames only.
             let shared = Arc::downgrade(&sink.shared);
-            overlay::link::link().set_waker(Some(Box::new(move || {
+            overlay::set_waker(Some(Box::new(move || {
                 if let Some(shared) = shared.upgrade() {
                     shared.paced.wake.notify_one();
                 }
@@ -693,7 +692,6 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
     // At the default class a wake-up came a few milliseconds late, onto the next refresh of a
     // 120 Hz screen: a fifth of the frames 8 or 25 ms apart instead of 17 (2026-12-13).
     interactive_qos();
-    let overlay = overlay::link::link();
     // (frames presented, when that last changed), and when the overlay alone was last drawn.
     let mut shown = (0, Instant::now());
     let mut redrawn = Instant::now();
@@ -707,7 +705,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         // Only with no drawable on its way: a redraw holding one starved the frames behind it
         // in a window, where each stays out ~22 ms (875 dropped in a minute, 2026-12-13).
         // Read before `due` is locked, never under it.
-        let idle = overlay.is_dirty() && strong.flight.as_ref().is_some_and(|f| f.snapshot().idle);
+        let idle = overlay::is_dirty() && strong.flight.as_ref().is_some_and(|f| f.snapshot().idle);
         let mut due = lock(&strong.paced.due);
         let presented = strong.counters.presented.load(Relaxed);
         if presented != shown.0 {
@@ -744,7 +742,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         }
         let now = objc2_quartz_core::CACurrentMediaTime();
         // While the overlay waits to be drawn, often enough to animate it.
-        let poll = if overlay.is_dirty() { OVERLAY_POLL } else { PACED_POLL };
+        let poll = if overlay::is_dirty() { OVERLAY_POLL } else { PACED_POLL };
         let wait = due.front().map_or(poll.as_secs_f64(), |(at, _)| at - now);
         if wait <= 0.0 {
             if let Some((_, frame)) = due.pop_front() {

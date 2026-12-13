@@ -20,8 +20,8 @@ Swift（StreamView、VideoLayerView）
   │ 状态：要显示什么、文案（已本地化）、数值（已格式化）──► overlay_set_state(OverlayState JSON)
   │ 输入：鼠标移动、按下、抬起、滚轮、离开               ──► overlay_push
   ◄── 操作：按钮 id（"end"、"quality.sharp"、"mute"……）── OverlayActions 回调
-rp-media apple/overlay/link.rs  进程级的收件箱；有变化时唤醒节奏线程
-rp-media apple/overlay
+rp-app overlay/link.rs  进程级的收件箱；有变化时经 rp-media 的 overlay::changed 唤醒节奏线程
+rp-app overlay（2026-12-13 从 rp-media 移来；rp-media 的 apple/overlay.rs 只剩 Overlay 特征和变化标记）
   ui.rs     按 State 用 egui 画，手工排版，1:1 对齐原 SwiftUI
   paint.rs  egui 网格 → Metal，画进同一个 drawable；HDR 时换算到 PQ、203 尼特
   bar.rs    串流栏，按 macOS 15 的样子：72% 黑的胶囊底板，磨砂的状态和电量胶囊，14% 白的圆形按钮

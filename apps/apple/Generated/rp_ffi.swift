@@ -4675,8 +4675,8 @@ public func overlaySetImage(name: String, width: UInt32, height: UInt32, scale: 
 }
 }
 /**
- * The stream screen rp-media draws into the picture on the Mac, as JSON (rp-media's
- * `apple/overlay/ui.rs`, `State`); empty for nothing. Process-wide, like Picture in Picture:
+ * The stream screen drawn into the picture on the Mac, as JSON (rp-app's `overlay/ui.rs`,
+ * `State`); empty for nothing. Process-wide, like Picture in Picture:
  * it outlives a stream's restarts. Does nothing off Apple.
  */
 public func overlaySetState(json: String)  {try! rustCall() {
@@ -4942,7 +4942,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_func_overlay_set_image() != 11601) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rp_ffi_checksum_func_overlay_set_state() != 50620) {
+    if (uniffi_rp_ffi_checksum_func_overlay_set_state() != 10170) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_func_overlay_wants_pointer() != 167) {

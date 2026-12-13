@@ -48,8 +48,8 @@ fn send(event: Event) {
     }
 }
 
-fn overlay(input: rp_media::apple::stream_overlay::Input) {
-    rp_media::apple::stream_overlay::push(input);
+fn overlay(input: crate::overlay::link::Input) {
+    crate::overlay::link::push(input);
 }
 
 define_class!(
@@ -83,12 +83,12 @@ define_class!(
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            overlay(rp_media::apple::stream_overlay::Input::Left);
+            overlay(crate::overlay::link::Input::Left);
         }
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            use rp_media::apple::stream_overlay::{Input, wants_pointer};
+            use crate::overlay::link::{Input, wants_pointer};
             let (x, y) = self.point(event);
             overlay(Input::Button { x, y, pressed: true });
             if wants_pointer() {
@@ -110,7 +110,7 @@ define_class!(
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
-            overlay(rp_media::apple::stream_overlay::Input::Button { x, y, pressed: false });
+            overlay(crate::overlay::link::Input::Button { x, y, pressed: false });
         }
 
         #[unsafe(method(rightMouseDown:))]
@@ -120,7 +120,7 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            overlay(rp_media::apple::stream_overlay::Input::Scroll {
+            overlay(crate::overlay::link::Input::Scroll {
                 dx: event.scrollingDeltaX() as f32,
                 dy: event.scrollingDeltaY() as f32,
             });
@@ -138,7 +138,7 @@ define_class!(
 impl PictureView {
     fn moved(&self, event: &NSEvent) {
         let (x, y) = self.point(event);
-        overlay(rp_media::apple::stream_overlay::Input::Moved { x, y });
+        overlay(crate::overlay::link::Input::Moved { x, y });
     }
 
     /// The event's place in the view's points, from the top left.

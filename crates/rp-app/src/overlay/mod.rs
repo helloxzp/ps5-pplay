@@ -1,5 +1,6 @@
-//! The stream screen's overlay (performance monitor, stream bar, and in time the menus), drawn
-//! with egui into each frame's drawable after the picture.
+//! The stream screen (performance monitor, stream bar, quick menu, popovers, notices), drawn
+//! with egui into each frame's drawable after the picture: rp-media's sink calls it through
+//! `rp_media::apple::overlay::Overlay` ([`install`]).
 //!
 //! The app sends what to show as JSON ([`ui::State`]), its pictures and the pointer through
 //! [`link`]; every frame the presenter lays it out and paints it ([`paint`]), and a button
@@ -27,11 +28,19 @@ use objc2_metal::{MTLCommandBuffer, MTLDevice, MTLTexture};
 use objc2_quartz_core::CAMetalLayer;
 
 use link::Input;
+use rp_media::apple::overlay::Backdrop;
 
-/// The picture the presenter draws again, small, for the glass to blur (see `paint`).
-pub(super) type Backdrop<'a> = &'a mut dyn FnMut() -> Option<Retained<ProtocolObject<dyn MTLTexture>>>;
+/// Makes every video sink from now on draw this overlay. Once is enough; again does nothing.
+pub fn install() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        rp_media::apple::overlay::set_maker(Some(Box::new(|device| {
+            Overlay::new(device).map(|o| Box::new(o) as Box<dyn rp_media::apple::overlay::Overlay>)
+        })));
+    });
+}
 
-pub(super) struct Overlay {
+struct Overlay {
     ctx: egui::Context,
     painter: paint::Painter,
     state: ui::State,
@@ -42,8 +51,35 @@ pub(super) struct Overlay {
     images_seen: u64,
 }
 
+impl rp_media::apple::overlay::Overlay for Overlay {
+    /// Draws the overlay the app asks for; nothing when it asks for nothing.
+    fn draw(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        target: &ProtocolObject<dyn MTLTexture>,
+        layer: &CAMetalLayer,
+        hdr: bool,
+        backdrop: Backdrop,
+    ) {
+        let link = link::link();
+        let (json, inputs) = link.take();
+        if let Some((seen, images)) = link.images_since(self.images_seen) {
+            self.images_seen = seen;
+            self.load(images);
+        }
+        let actions = self.draw_with(commands, target, layer, hdr, json, &inputs, backdrop);
+        link.set_wants_pointer(self.ctx.is_pointer_over_egui() || bar::holds_pointer(&self.ctx));
+        if self.ctx.has_requested_repaint() {
+            rp_media::apple::overlay::redraw();
+        }
+        for (id, r) in actions {
+            link.act(id, [r.min.x, r.min.y, r.width(), r.height()]);
+        }
+    }
+}
+
 impl Overlay {
-    pub(super) fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
+    fn new(device: Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Self> {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
         Some(Self {
@@ -55,34 +91,6 @@ impl Overlay {
             icons: ui::Icons::new(),
             images_seen: 0,
         })
-    }
-
-    /// Draws the overlay the app asks for into `target`, the drawable's texture of `layer`,
-    /// after the picture; nothing when it asks for nothing. `backdrop` is asked for only when
-    /// glass is shown.
-    pub(super) fn draw(
-        &mut self,
-        commands: &ProtocolObject<dyn MTLCommandBuffer>,
-        target: &ProtocolObject<dyn MTLTexture>,
-        layer: &CAMetalLayer,
-        hdr: bool,
-        backdrop: Backdrop,
-    ) {
-        let link = link::link();
-        link.take_dirty();
-        let (json, inputs) = link.take();
-        if let Some((seen, images)) = link.images_since(self.images_seen) {
-            self.images_seen = seen;
-            self.load(images);
-        }
-        let actions = self.draw_with(commands, target, layer, hdr, json, &inputs, backdrop);
-        link.set_wants_pointer(self.ctx.is_pointer_over_egui() || bar::holds_pointer(&self.ctx));
-        if self.ctx.has_requested_repaint() {
-            link.redraw();
-        }
-        for (id, r) in actions {
-            link.act(id, [r.min.x, r.min.y, r.width(), r.height()]);
-        }
     }
 
     /// Makes textures of the app's pictures it doesn't have yet.

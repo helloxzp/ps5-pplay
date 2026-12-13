@@ -23,7 +23,7 @@ Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件
 | App 服务 | CouchjetApp、Platform、Intents、UpdateNotice、DiagnosticsReport、LastCrash、PostHog、InstallCount、LocalNetworkAccess、VPN、PSNSignIn、UpdatesPage | 约 1900 |
 | iPad 专用 | TouchPad、PictureInPicture | 约 900，不迁移 |
 
-串流画面的绘制已经全部交给 egui（`crates/rp-media/src/apple/overlay`，见 `stream-overlay-egui.md`）。
+串流画面的绘制已经全部交给 egui（`crates/rp-app/src/overlay`，见 `stream-overlay-egui.md`）。
 
 ## 架构
 
@@ -32,7 +32,7 @@ Swift 共约 1.9 万行，不含生成的 `rp_ffi.swift`。行数较多的文件
   - 每个窗口一个 CAMetalLayer，egui 用 rp-media 现有的 Metal 绘制器来画（`overlay/paint.rs`）。这样不引入 wgpu，串流窗口和其他窗口走同一套绘制。
   - 系统接口用 objc2 直接调用：AppKit（菜单、全屏、标题栏、Dock）、GameController（手柄）、AVFoundation（麦克风）、AuthenticationServices（PSN 登录）、UserDefaults、Network（本地网络权限）。
 - **引擎直接调用。** rp-core、rp-media、rp-mic、rp-psn 都在 Rust 进程内调用。Mac 不再需要 rp-ffi 的 Swift 绑定；iPad 继续使用。
-- **可共享的界面部分**（字体、SF Symbols 渲染、毛玻璃、弹窗、菜单、提示条）从 `rp-media/overlay` 移到一个界面 crate，串流浮层和 App 的其他窗口共用。
+- **界面全部在 `rp-app`**（2026-12-13 从 rp-media 移来）：串流浮层（`src/overlay`：串流栏、快捷菜单、弹窗、提示条、性能监视器、字体、Metal 绘制器）。rp-media 只留一个窄接口 `apple::overlay`：一个「在这一帧画面上画」的 `Overlay` 特征，加一个「内容变了」的标记，用来唤醒节奏线程。rp-media 不再依赖 egui。rp-ffi 在苹果平台上依赖 rp-app，Swift App 通过它驱动浮层。
 - **文案**：在构建时读取 `apps/apple/Sources/Localizable.xcstrings`，生成 Rust 的中英文文案表。Mac 和 iPad 共用同一份文案。
 - **设置**：继续存在 UserDefaults 里，使用相同的键名。用户升级后原有设置保留。
 - **打包**：用脚本把 Rust 可执行文件组装成 `Couchjet.app`，包括 Info.plist、权限声明（entitlements）、图标，并放入由 Xcode 构建的小组件和快捷指令扩展，然后统一签名。

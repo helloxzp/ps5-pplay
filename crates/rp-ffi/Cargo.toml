@@ -31,6 +31,10 @@ rp-media = { path = "../rp-media" }
 rp-mic = { path = "../rp-mic" }
 rp-psn = { path = "../rp-psn" }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# The stream screen drawn into the picture (`overlay_*`).
+rp-app = { path = "../rp-app" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # `NativeWindow.init`: the JVM and app context for cpal's Android device listing.
 jni-sys = "0.3.1"

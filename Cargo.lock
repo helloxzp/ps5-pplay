@@ -2043,14 +2043,19 @@ dependencies = [
 name = "rp-app"
 version = "0.1.0"
 dependencies = [
+ "egui",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-text",
  "objc2-foundation",
+ "objc2-metal",
  "objc2-quartz-core",
+ "read-fonts",
  "rp-core",
  "rp-media",
+ "serde",
  "serde_json",
 ]
 
@@ -2108,6 +2113,7 @@ dependencies = [
  "jni",
  "jni-sys 0.3.1",
  "ndk-context",
+ "rp-app",
  "rp-core",
  "rp-media",
  "rp-mic",
@@ -2123,7 +2129,6 @@ name = "rp-media"
 version = "0.1.0"
 dependencies = [
  "block2",
- "egui",
  "libc",
  "ndk",
  "objc2",
@@ -2131,7 +2136,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
- "objc2-core-text",
  "objc2-core-video",
  "objc2-foundation",
  "objc2-image-io",
@@ -2140,10 +2144,7 @@ dependencies = [
  "objc2-metal-fx",
  "objc2-quartz-core",
  "objc2-video-toolbox",
- "read-fonts",
  "rp-media",
- "serde",
- "serde_json",
  "windows",
 ]
 

@@ -1,6 +1,6 @@
 [package]
 name = "rp-app"
-description = "The Mac app, in Rust (docs/mac-rust-app.md): the stream window first"
+description = "The app's UI in Rust (docs/mac-rust-app.md): the stream screen drawn into the picture, and the Mac's stream window"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -15,10 +15,19 @@ rp-core = { path = "../rp-core" }
 rp-media = { path = "../rp-media" }
 serde_json = "1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# The stream screen (src/overlay), drawn with egui into the video's own drawable.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+egui = { version = "0.38.0", default-features = false }
 objc2 = "0.6.5"
-objc2-foundation = "0.3.2"
-objc2-app-kit = "0.3.2"
 objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
+objc2-core-text = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-metal = "0.3.2"
 objc2-quartz-core = "0.3.2"
+read-fonts = "0.46.0"
+serde = { version = "1", features = ["derive"] }
+
+# The stream window (src/mac).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = "0.3.2"
+objc2-core-graphics = "0.3.2"

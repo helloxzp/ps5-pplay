@@ -2,8 +2,9 @@
 //! Process-wide, like Picture in Picture's renderer: the app shows one stream at a time, and the
 //! overlay outlives a stream's restarts (a Picture switch).
 //!
-//! Anything that changes what the overlay shows marks it dirty and wakes the sink's pace thread,
-//! which redraws the last picture with it when no new frame is coming to carry the change.
+//! Anything that changes what the overlay shows tells rp-media (`overlay::changed`), whose pace
+//! thread draws the last picture again with it when no new frame is coming to carry the change.
+//! The first thing the app sends installs the overlay in rp-media ([`super::install`]).
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
@@ -36,7 +37,6 @@ pub(super) type Named = (String, std::sync::Arc<Image>);
 /// A button's id and its frame (x, y, width, height) in the view's points, for a menu to open
 /// beside it.
 type Actions = Box<dyn Fn(String, [f32; 4]) + Send + Sync>;
-type Waker = Box<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct Pending {
@@ -46,13 +46,11 @@ struct Pending {
 }
 
 #[derive(Default)]
-pub(in crate::apple) struct Link {
+pub(super) struct Link {
     pending: Mutex<Pending>,
     /// Kept for every overlay to come (one a sink), and counted, so each loads what it lacks.
     images: Mutex<(u64, std::collections::HashMap<String, std::sync::Arc<Image>>)>,
     actions: Mutex<Option<Actions>>,
-    waker: Mutex<Option<Waker>>,
-    dirty: AtomicBool,
     wants_pointer: AtomicBool,
 }
 
@@ -62,7 +60,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(in crate::apple) fn link() -> &'static Link {
+pub(super) fn link() -> &'static Link {
     &LINK
 }
 
@@ -110,29 +108,8 @@ impl Link {
     }
 
     fn touch(&self) {
-        self.dirty.store(true, Relaxed);
-        if let Some(wake) = &*lock(&self.waker) {
-            wake();
-        }
-    }
-
-    /// The sink's pace thread, woken on every change; `None` when the sink goes.
-    pub(in crate::apple) fn set_waker(&self, waker: Option<Waker>) {
-        *lock(&self.waker) = waker;
-    }
-
-    /// Clears and returns whether something changed since the last frame drawn.
-    pub(super) fn take_dirty(&self) -> bool {
-        self.dirty.swap(false, Relaxed)
-    }
-
-    /// Marks it to be drawn again: egui is animating.
-    pub(super) fn redraw(&self) {
-        self.dirty.store(true, Relaxed);
-    }
-
-    pub(in crate::apple) fn is_dirty(&self) -> bool {
-        self.dirty.load(Relaxed)
+        super::install();
+        rp_media::apple::overlay::changed();
     }
 
     /// The new state, if any, and the pointer since the last frame.
@@ -162,23 +139,14 @@ impl Link {
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
 
-    /// On a link of its own: every sink a test makes wakes through the process-wide one.
+    /// On a link of its own.
     #[test]
-    fn what_the_app_sends_reaches_the_frame_and_wakes_the_pace_thread() {
+    fn what_the_app_sends_reaches_the_frame_and_its_buttons_report() {
         let link = Link::default();
-        let woken = Arc::new(AtomicUsize::new(0));
-        let w = Arc::clone(&woken);
-        link.set_waker(Some(Box::new(move || {
-            w.fetch_add(1, Relaxed);
-        })));
         link.set_state("{}".into());
         link.push(Input::Moved { x: 1.0, y: 2.0 });
         link.push(Input::Left);
-        assert_eq!(woken.load(Relaxed), 3);
-        assert!(link.take_dirty());
-        assert!(!link.is_dirty());
         assert_eq!(link.take(), (Some("{}".into()), vec![Input::Moved { x: 1.0, y: 2.0 }, Input::Left]));
         assert_eq!(link.take(), (None, vec![]));
 
