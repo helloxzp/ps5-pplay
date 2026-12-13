@@ -141,6 +141,16 @@ define_class!(
             // SAFETY: NSView's own setFrameSize:.
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.place();
+            // The last frame again at the new size now, not at the next picture.
+            rp_media::apple::overlay::changed();
+        }
+
+        #[unsafe(method(viewDidEndLiveResize))]
+        fn did_end_live_resize(&self) {
+            // SAFETY: NSView's own.
+            let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
+            // Back to stretching (`place`).
+            self.place();
         }
     }
 );
@@ -172,15 +182,19 @@ impl PictureView {
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
         // Until the presenter draws at the new size (the next frame), the layer shows the last
-        // drawable. Fit's drawable has the view's shape: stretched over a step of a resize it is
-        // a frame barely off, where fitted it left black edges as the window widened (a 24-point
-        // snap). A fixed shape is narrower than the view and must stay fitted.
+        // drawable, overlay and all. While the person drags the window's edge it stays as drawn,
+        // from the top left: stretched, each step scaled the overlay's panels and they shook
+        // (2026-12-13); the edge the drag uncovers shows black for a frame. Otherwise Fit's
+        // drawable has the view's shape and is stretched to it (fitted, it left black edges as
+        // the window widened); a fixed shape is narrower than the view and stays fitted.
         // SAFETY: Core Animation's constants.
         let gravity = unsafe {
-            if fit == crate::picture::Fit::Fit {
-                objc2_quartz_core::kCAGravityResize
-            } else {
+            if fit != crate::picture::Fit::Fit {
                 objc2_quartz_core::kCAGravityResizeAspect
+            } else if self.inLiveResize() {
+                objc2_quartz_core::kCAGravityTopLeft
+            } else {
+                objc2_quartz_core::kCAGravityResize
             }
         };
         if *layer.contentsGravity() != *gravity {
