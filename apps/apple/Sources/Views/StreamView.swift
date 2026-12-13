@@ -367,7 +367,10 @@ struct StreamView: View {
                            guard pointerGame.playing, !pointerGame.small, !pointerGame.menuOpen, !pointerHeld else { return }
                            clickedGame()
                            if !keyboardMouse { toggleChrome() }
-                       })
+                       },
+                       // The quick menu, unless the mouse plays the game (its right button
+                       // is the pad's then).
+                       onRightClick: { if !pointerHeld { toggleQuickMenu() } })
             .onAppear {
                 overlayActions.handler = { id, _ in overlayAction(id) }
                 overlaySetActions(actions: overlayActions)

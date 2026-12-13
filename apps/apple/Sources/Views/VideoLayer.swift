@@ -124,6 +124,8 @@ struct VideoLayerView: PlatformViewWrapper {
     #if os(macOS)
     /// A click on the picture, not on the overlay's buttons.
     var onClick: (() -> Void)?
+    /// A right click on the picture.
+    var onRightClick: (() -> Void)?
     #endif
     @AppStorage(SettingKey.deband) private var deband = false
     @AppStorage(SettingKey.chroma) private var chroma = false
@@ -334,6 +336,13 @@ struct VideoLayerView: PlatformViewWrapper {
         /// A title bar's height, from the top.
         private static let dragStrip: Float = 28
 
+        /// A right click on the picture.
+        var onRightClick: (() -> Void)?
+
+        override func rightMouseDown(with event: NSEvent) {
+            onRightClick?()
+        }
+
         override func mouseUp(with event: NSEvent) {
             let (x, y) = point(event)
             overlayPush(input: .button(x: x, y: y, pressed: false))
@@ -438,6 +447,7 @@ struct VideoLayerView: PlatformViewWrapper {
     func update(_ view: Host, _ context: Context) {
         #if os(macOS)
         view.onClick = onClick
+        view.onRightClick = onRightClick
         #endif
         view.sharpen = sharpen
         // The extra pixels of Super Sampling are only worth it through MetalFX too.
