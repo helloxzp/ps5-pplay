@@ -11,12 +11,10 @@ uniffi::setup_scaffolding!();
 mod crash;
 mod discovery;
 mod nat;
-mod orientation;
 mod pairing;
 mod remote;
 
 use rp_core as core;
-use rp_proto::discovery::Console;
 use rp_proto::feedback::{self, RawTrigger};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -333,7 +331,7 @@ pub struct EngineStream {
     /// `None` when the microphone is off for this session.
     mic: Mutex<Option<rp_mic::MicEncoder>>,
     /// Touch ids and the fused pose: both live across `set_controller` calls.
-    pad: Mutex<PadTrack>,
+    pad: Mutex<core::pad::PadTrack>,
     /// The sink's newest picture; it outlives the sink, so it still answers after `Ended`.
     last_frame: Option<Arc<dyn rp_media::LastFrame>>,
 }
@@ -471,17 +469,10 @@ impl EngineStream {
         // No session yet (PSN is still finding the console): nothing takes input.
         let Some(session) = self.slot.get() else { return };
         let mut state = core_controller(&input);
-        let mut pad = self.pad.lock().unwrap_or_else(|e| e.into_inner());
-        pad.touchpad.apply(&input.touches, session.console(), &mut state);
+        let fingers: Vec<_> = input.touches.iter().map(|t| core::pad::Finger { slot: t.slot, x: t.x, y: t.y }).collect();
         // Without motion from the app the pose stays idle, like gyro and accel.
-        if input.gyro.len() == 3 && input.accel.len() == 3 {
-            let now_us = pad.started.elapsed().as_micros() as u64;
-            state.orient = pad.orientation.update(state.gyro, state.accel, now_us);
-        } else {
-            // Motion stopped (focus lost, input released): the next sample starts a fresh pose.
-            pad.orientation = Default::default();
-        }
-        drop(pad);
+        let motion = input.gyro.len() == 3 && input.accel.len() == 3;
+        self.pad.lock().unwrap_or_else(|e| e.into_inner()).apply(&fingers, session.console(), motion, &mut state);
         session.set_controller(&state);
     }
 
@@ -991,58 +982,6 @@ fn flip(y: i16) -> i16 {
     y.saturating_neg().max(-32767)
 }
 
-/// The far corner of the console's touchpad grid, which touch positions are scaled to:
-/// DualShock 4 on a PS4, DualSense on a PS5 (picked by the console's target).
-fn touch_max(console: Console) -> (f32, f32) {
-    match console {
-        Console::Ps4 => (1920.0, 942.0),
-        Console::Ps5 => (1919.0, 1079.0),
-    }
-}
-
-/// Per-stream controller state the app doesn't send: touch ids and the fused pose.
-struct PadTrack {
-    touchpad: Touchpad,
-    orientation: orientation::Orientation,
-    started: std::time::Instant,
-}
-
-impl Default for PadTrack {
-    fn default() -> Self {
-        Self { touchpad: Touchpad::default(), orientation: Default::default(), started: std::time::Instant::now() }
-    }
-}
-
-/// Gives each finger a touch id for as long as it stays down; the app only sends positions.
-#[derive(Default)]
-struct Touchpad {
-    state: core::ControllerState,
-    ids: [Option<u8>; rp_proto::controller::TOUCHES_MAX],
-}
-
-impl Touchpad {
-    fn apply(&mut self, touches: &[EngineTouch], console: Console, out: &mut core::ControllerState) {
-        let (max_x, max_y) = touch_max(console);
-        for (slot, id) in self.ids.iter_mut().enumerate() {
-            let now = touches.iter().find(|t| usize::from(t.slot) == slot).map(|t| {
-                // NaN becomes 0 in the casts.
-                ((t.x.clamp(0.0, 1.0) * max_x).round() as u16, (t.y.clamp(0.0, 1.0) * max_y).round() as u16)
-            });
-            match (*id, now) {
-                (None, Some((x, y))) => *id = self.state.start_touch(x, y),
-                (Some(i), Some((x, y))) => self.state.set_touch_pos(i, x, y),
-                (Some(i), None) => {
-                    self.state.stop_touch(i);
-                    *id = None;
-                }
-                (None, None) => {}
-            }
-        }
-        out.touches = self.state.touches;
-        out.touch_id_next = self.state.touch_id_next;
-    }
-}
-
 fn core_controller(i: &EngineController) -> core::ControllerState {
     let idle = core::ControllerState::idle();
     core::ControllerState {
@@ -1256,54 +1195,5 @@ mod tests {
         assert_eq!((state.left_y, state.right_y), (-32767, 32767));
         assert_eq!(state.accel, [0.0, 1.0, 0.0]);
         assert_eq!(state.orient, [0.0, 0.0, 0.0, 1.0]);
-    }
-
-    fn touch(slot: u8, x: f32, y: f32) -> EngineTouch {
-        EngineTouch { slot, x, y }
-    }
-
-    #[test]
-    fn a_finger_keeps_its_touch_id_until_it_lifts() {
-        let mut pad = Touchpad::default();
-        let mut out = core::ControllerState::idle();
-        pad.apply(&[touch(0, 0.5, 0.0)], Console::Ps4, &mut out);
-        let first = out.touches[0];
-        assert!(first.active);
-        assert_eq!((first.x, first.y), (960, 0));
-
-        pad.apply(&[touch(0, 1.0, 1.0), touch(1, 0.0, 0.5)], Console::Ps4, &mut out);
-        assert_eq!(out.touches[0].id, first.id);
-        assert_eq!((out.touches[0].x, out.touches[0].y), (1920, 942));
-        assert!(out.touches[1].active);
-        assert_ne!(out.touches[1].id, first.id);
-
-        pad.apply(&[touch(1, 0.0, 0.5)], Console::Ps4, &mut out);
-        assert!(!out.touches[0].active);
-        assert!(out.touches[1].active);
-
-        // A new touch is a new finger to the console.
-        pad.apply(&[touch(0, 0.2, 0.2), touch(1, 0.0, 0.5)], Console::Ps4, &mut out);
-        assert!(out.touches[0].active);
-        assert_ne!(out.touches[0].id, first.id);
-    }
-
-    #[test]
-    fn out_of_range_touch_positions_clamp_to_the_pad() {
-        let mut pad = Touchpad::default();
-        let mut out = core::ControllerState::idle();
-        pad.apply(&[touch(0, -3.0, f32::NAN), touch(7, 0.5, 0.5)], Console::Ps5, &mut out);
-        assert_eq!((out.touches[0].x, out.touches[0].y), (0, 0));
-        assert!(!out.touches[1].active, "slots past the second finger are ignored");
-    }
-
-    #[test]
-    fn touch_reaches_each_consoles_far_corner() {
-        let corner = |console| {
-            let mut out = core::ControllerState::idle();
-            Touchpad::default().apply(&[touch(0, 1.0, 1.0)], console, &mut out);
-            (out.touches[0].x, out.touches[0].y)
-        };
-        assert_eq!(corner(Console::Ps5), (1919, 1079));
-        assert_eq!(corner(Console::Ps4), (1920, 942));
     }
 }

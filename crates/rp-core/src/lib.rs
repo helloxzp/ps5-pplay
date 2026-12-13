@@ -23,6 +23,8 @@ mod idr;
 mod input;
 mod mic;
 mod netcheck;
+mod orientation;
+pub mod pad;
 mod pair;
 mod passcode;
 mod pipeline;
