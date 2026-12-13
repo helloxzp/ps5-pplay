@@ -137,11 +137,25 @@ const TRAILING: f32 = 12.0;
 /// Draws `state` into a view `size` points large; returns the buttons pressed, by id and frame.
 pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &Icons) -> Vec<(String, Rect)> {
     let mut actions = Vec::new();
-    match &state.monitor {
-        Some(Monitor::Metal { top, fps, frame, graph, rows }) => metal_hud(ui.painter(), size, *top, *fps, frame, graph, rows),
-        Some(Monitor::Minimal { mid, text }) => super::monitor::minimal(ui.painter(), size, *mid, text),
-        Some(Monitor::Detailed { readout }) => super::monitor::detailed(ui.painter(), size, readout, icons),
-        None => {}
+    // In and out with `Motion.swap` (`.smooth(duration: 0.25)`): the last one is kept while it
+    // fades, as the quick menu opens over it.
+    let ctx = ui.ctx().clone();
+    let kept = egui::Id::unique("monitor.last");
+    if let Some(m) = &state.monitor {
+        ctx.data_mut(|d| d.insert_temp(kept, m.clone()));
+    }
+    let t = ctx.animate_bool_with_time_and_easing(egui::Id::unique("monitor"), state.monitor.is_some(), 0.25, egui::emath::easing::cubic_out);
+    let shown = state.monitor.clone().or_else(|| ctx.data(|d| d.get_temp::<Monitor>(kept)));
+    if t <= 0.0 {
+        ctx.data_mut(|d| d.remove::<Monitor>(kept));
+    } else if let Some(monitor) = shown {
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(t);
+        match &monitor {
+            Monitor::Metal { top, fps, frame, graph, rows } => metal_hud(&painter, size, *top, *fps, frame, graph, rows),
+            Monitor::Minimal { mid, text } => super::monitor::minimal(&painter, size, *mid, text),
+            Monitor::Detailed { readout } => super::monitor::detailed(&painter, size, readout, icons),
+        }
     }
     super::switching::draw(ui.ctx(), size, state.switching.as_ref());
     if let Some(bar) = &state.bar {

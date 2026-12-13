@@ -107,6 +107,9 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
                 open.push(k);
             }
         }
+    } else if at.is_some_and(|p| frames.iter().any(|r| r.contains(p))) {
+        // On a level but on no row (a header, a divider, the padding, a row turned off): as
+        // it was. Closing here dropped a submenu as the pointer crossed its header.
     } else if at.is_some() && !open.is_empty() {
         // Off every level: the submenus close and no row stays lit, unless the pointer is on its
         // way to the deepest one across a corner outside them.
@@ -439,6 +442,13 @@ mod tests {
         pass(&ctx, 0.08, vec![], draw);
         let sub = ctx.memory(|m| m.area_rect(level_id(id, 1))).expect("the submenu");
         assert!((sub.left() - (area.right() - OVERLAP)).abs() <= 1.0 && (sub.top() - area.top()).abs() <= 1.0, "{sub:?} beside {area:?}");
+
+        // On the submenu but on no row (its padding, as a header or a divider): it stays.
+        let padding = pos2(sub.center().x, sub.top() + 2.0);
+        for i in 0..20 {
+            pass(&ctx, 0.081 + i as f64 * 0.001, vec![egui::Event::PointerMoved(padding)], draw);
+        }
+        assert_eq!(ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open"))), Some(vec![0]), "the submenu stays");
 
         // Its second row, clicked: chosen, the menu then to close.
         let high = pos2(sub.center().x, sub.top() + PAD + ROW * 1.5);
