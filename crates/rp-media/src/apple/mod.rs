@@ -231,6 +231,10 @@ impl VtMetalSink {
                     shared.paced.wake.notify_one();
                 }
             })));
+            let shared = Arc::downgrade(&sink.shared);
+            overlay::set_now(Some(Box::new(move || {
+                shared.upgrade().is_some_and(|s| !s.present_stop.load(Relaxed) && present::draw_now(&s))
+            })));
         }
         Ok(sink)
     }

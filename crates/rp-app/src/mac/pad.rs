@@ -92,6 +92,24 @@ fn unreadable() -> bool {
     }
 }
 
+/// What GameController and Bluetooth report for each pad's charge (`RP_VERBOSE`).
+fn log_batteries() {
+    use objc2_game_controller::GCDevice;
+    // SAFETY: GameController on the main thread.
+    unsafe {
+        for c in GCController::controllers() {
+            let name = c.vendorName().map(|n| n.to_string()).unwrap_or_default();
+            let b = c.battery();
+            eprintln!(
+                "rp-app: pad {name:?}: level {:?}, state {:?}, bluetooth {:?}",
+                b.as_ref().map(|b| b.batteryLevel()),
+                b.as_ref().map(|b| b.batteryState().0),
+                super::bluetooth::level(&name),
+            );
+        }
+    }
+}
+
 /// Looks for controllers every second from now on, and sends each one's state as it changes.
 pub fn watch() {
     // SAFETY: a class property, set before any controller is used.
@@ -104,8 +122,11 @@ pub fn watch() {
             // Battery has no change notification; every 30 s is enough for a percentage. Only
             // once a pad GameController can't read shows up: making the Bluetooth manager asks
             // for permission.
-            if second % 30 == 1 {
+            if second % 30 == 3 {
                 run_on_main(|| {
+                    if std::env::var_os("RP_VERBOSE").is_some() {
+                        log_batteries();
+                    }
                     if unreadable()
                         && let Some(mtm) = objc2::MainThreadMarker::new()
                     {

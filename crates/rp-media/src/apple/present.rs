@@ -820,7 +820,8 @@ impl Presenter {
 
     /// Draws `image` into `drawable` and presents it. `claimed_us`: when the drawable was
     /// claimed (µs since the sink's epoch), for the claim-to-shown time. `Err`: why nothing was
-    /// presented.
+    /// presented. `transaction`: for [`draw_now`], the layer set to present with the main
+    /// thread's transaction.
     fn render(
         &mut self,
         drawable: &ProtocolObject<dyn CAMetalDrawable>,
@@ -828,6 +829,7 @@ impl Presenter {
         times: FrameTimes,
         claimed_us: u64,
         shared: &Shared,
+        transaction: bool,
     ) -> std::result::Result<(), Skip> {
         self.follow_color_choice();
         let counters = &shared.counters;
@@ -963,6 +965,14 @@ impl Presenter {
         unsafe { commands.addCompletedHandler(RcBlock::as_ptr(&completed)) };
 
         let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(drawable);
+        if transaction {
+            // The layer presents with the caller's transaction: scheduled first, then presented
+            // (CAMetalLayer.h). Outside the policy: no claim to give back, nothing counted.
+            commands.commit();
+            commands.waitUntilScheduled();
+            drawable.present();
+            return Ok(());
+        }
         let slot = drawable.drawableID() % self.flight.decoded_at.len();
         // 0 marks a frame that is not timed (see `FrameTimes::timed`).
         let decoded_us = if times.timed { times.decoded_us } else { 0 };
@@ -1406,6 +1416,26 @@ pub(super) fn on_frame_within(
     settle(shared, flight, applied, Some(id))
 }
 
+/// [`super::overlay::draw_now`], on the main thread: the newest picture drawn into a drawable
+/// of its own, outside the policy (it claims none and counts as no frame), and presented with
+/// the main thread's transaction. Only under the presenter lock is the layer set to present
+/// that way, and the present thread draws only under it too, so its frames never wait on a
+/// transaction.
+pub(super) fn draw_now(shared: &Shared) -> bool {
+    let Some(image) = shared.newest.image() else { return false };
+    let Some(mut presenter) = shared.presenter.as_ref().and_then(lock_briefly) else { return false };
+    autoreleasepool(|_| {
+        let layer = presenter.layer.clone();
+        layer.setPresentsWithTransaction(true);
+        let times = FrameTimes { arrival_us: 0, decoded_us: 0, timed: false, present_at: 0.0, ready: 0, redraw: true };
+        let drawn = layer
+            .nextDrawable()
+            .is_some_and(|drawable| presenter.render(&drawable, &image, times, 0, shared, true).is_ok());
+        layer.setPresentsWithTransaction(false);
+        drawn
+    })
+}
+
 /// Body of the present thread (`direct` mode): see [`Flight::run_present`].
 pub(super) fn run_present(shared: &Weak<Shared>, flight: &Flight) {
     flight.run_present(shared);
@@ -1518,7 +1548,7 @@ fn draw_slot(shared: &Shared, flight: &Flight, slot: Slot) -> (bool, Option<Slot
         Some((|| {
             let presenter = shared.presenter.as_ref().ok_or(Skip::NoPipeline)?;
             let mut presenter = lock_briefly(presenter).ok_or(Skip::PresenterBusy)?;
-            presenter.render(&drawable, &frame.image, frame.times, claimed_us, shared)
+            presenter.render(&drawable, &frame.image, frame.times, claimed_us, shared, false)
         })())
     });
     std::mem::forget(unwound); // the frame ends below, or ended in `next_drawable`
@@ -1939,7 +1969,7 @@ fn on_display_tick(shared: &Shared, update: &CAMetalDisplayLinkUpdate) {
         .fetch_max(frame.queued.elapsed().as_micros() as u64, Relaxed);
     let claimed_us = shared.us(Instant::now());
     if let Err(reason) =
-        lock(presenter).render(&drawable, &frame.image, frame.times, claimed_us, shared)
+        lock(presenter).render(&drawable, &frame.image, frame.times, claimed_us, shared, false)
     {
         counters.skips.add(reason);
     }

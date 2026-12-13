@@ -141,16 +141,12 @@ define_class!(
             // SAFETY: NSView's own setFrameSize:.
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.place();
-            // The last frame again, laid out for the new size, now rather than at the next picture.
-            rp_media::apple::overlay::changed();
-        }
-
-        #[unsafe(method(viewDidEndLiveResize))]
-        fn did_end_live_resize(&self) {
-            // SAFETY: NSView's own.
-            let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
-            // The drawable at the size the drag ended at (`place`).
-            self.place();
+            // The last frame at the new size, presented with this step of the drag so it lands
+            // with the window's frame; stretched until the next picture, the content shook as
+            // the edge was dragged (2026-12-13).
+            if !(self.inLiveResize() && rp_media::apple::overlay::draw_now()) {
+                rp_media::apple::overlay::changed();
+            }
         }
     }
 );
@@ -194,14 +190,8 @@ impl PictureView {
         if *layer.contentsGravity() != *gravity {
             layer.setContentsGravity(gravity);
         }
-        // While the person drags the window's edge the drawable keeps its size, stretched to the
-        // view, and takes the new one as the drag ends (VideoLayer.swift's settle). Each frame
-        // lays the overlay out for the view as it is, so its panels stay put. A new size at each
-        // step showed the last frame stretched, then one drawn at the size, in turn: the panels
-        // shook (2026-12-13); held from the top left instead, the uncovered edges showed black.
-        let settling = fit == crate::picture::Fit::Fit && self.inLiveResize() && layer.drawableSize().width > 0.0;
         // Only on a real change: layout runs far more often than the size changes.
-        if !settling && layer.drawableSize() != CGSize::new(w, h) {
+        if layer.drawableSize() != CGSize::new(w, h) {
             layer.setDrawableSize(CGSize::new(w, h));
         }
         let shown = CGRect::new(CGPoint::new(x, y), CGSize::new(cw, ch));

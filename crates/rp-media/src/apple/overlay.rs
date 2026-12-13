@@ -31,9 +31,11 @@ pub trait Overlay {
 /// Makes an overlay for a sink's Metal device; `None` when it cannot.
 pub type Maker = Box<dyn Fn(Retained<ProtocolObject<dyn MTLDevice>>) -> Option<Box<dyn Overlay>> + Send + Sync>;
 type Waker = Box<dyn Fn() + Send + Sync>;
+pub(super) type Now = Box<dyn Fn() -> bool + Send + Sync>;
 
 static MAKER: Mutex<Option<Maker>> = Mutex::new(None);
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+static NOW: Mutex<Option<Now>> = Mutex::new(None);
 static DIRTY: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -57,6 +59,20 @@ pub fn changed() {
     if let Some(wake) = &*lock(&WAKER) {
         wake();
     }
+}
+
+/// Main thread, while the window is resized live: the last picture and the overlay drawn at the
+/// layer's drawable size now and presented with the main thread's Core Animation transaction,
+/// so they reach the screen with the window's new frame instead of a refresh or two after it,
+/// stretched until then (the content shook as the edge was dragged). False when nothing was
+/// drawn (no picture yet, the presenter busy): draw it with [`changed`] then.
+pub fn draw_now() -> bool {
+    lock(&NOW).as_ref().is_some_and(|now| now())
+}
+
+/// The sink's [`draw_now`]; `None` when the sink goes.
+pub(super) fn set_now(now: Option<Now>) {
+    *lock(&NOW) = now;
 }
 
 /// Draw it again with the next refresh, without waking anyone (it is animating).
