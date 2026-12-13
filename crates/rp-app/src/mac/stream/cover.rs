@@ -152,8 +152,7 @@ fn connecting(ui: &mut egui::Ui, rect: Rect, now: f64, shown: &mut Shown, name: 
     let below = 1.0 - lift;
     let step = galley(ui, step, TITLE3, 400.0, SECONDARY.gamma_multiply(below), room);
     let cancel = tr("Cancel");
-    // `glassCapsuleButton`: as wide as its word, 26 either side, 40 tall.
-    let button = vec2(galley(ui, &cancel, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x + 52.0, 40.0);
+    let button = button_size(ui, &[&cancel]);
     let height = title.size().y + 6.0 + step.size().y + 28.0 + button.y;
     let mut y = middle.y - height / 2.0;
     centred(&painter, &title, middle.x, y);
@@ -373,11 +372,9 @@ fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str
     y += title.size().y + 8.0;
     centred(&painter, &message, x, y);
     y += message.size().y + 32.0;
-    // One width for both, from the longer word, 26 either side: a set, not a full-width bar.
     let close_title = tr("Close");
-    let word = |s: &str| galley(ui, s, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x;
-    let width = (word(retry).max(word(&close_title)) + 52.0).max(160.0);
-    let primary = Rect::from_min_size(pos2(x - width / 2.0, y), vec2(width, 40.0));
+    let size = button_size(ui, &[retry, &close_title]);
+    let primary = Rect::from_min_size(pos2(x - size.x / 2.0, y), size);
     let close = primary.translate(vec2(0.0, 52.0));
     let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
     if capsule(ui, primary, retry, true, 1.0, true) || enter {
@@ -389,6 +386,13 @@ fn failed(ui: &mut egui::Ui, rect: Rect, title: &str, message: &str, retry: &str
 }
 
 // MARK: Pieces
+
+/// Every cover button's size (`glassCapsuleButton`, 40 tall): the longest of `words` with 26
+/// either side, and no narrower than 160, so Cancel and the failure's pair are one width.
+fn button_size(ui: &egui::Ui, words: &[&str]) -> Vec2 {
+    let widest = words.iter().map(|s| galley(ui, s, BODY, SEMIBOLD, Color32::WHITE, f32::INFINITY).size().x).fold(0.0, f32::max);
+    vec2((widest + 52.0).max(160.0), 40.0)
+}
 
 /// A capsule button: the accent's when `prominent`, else plain translucent white. True when
 /// clicked.
