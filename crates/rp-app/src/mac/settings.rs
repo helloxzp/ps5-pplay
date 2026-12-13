@@ -37,6 +37,17 @@ pub const LIBRARY_LAST_PLAYED: &str = "library.lastPlayed";
 pub const LIBRARY_DEFAULT: &str = "library.defaultConsole";
 /// Settings › Hide Library While Playing.
 pub const HIDE_LIBRARY: &str = "stream.hideLibrary";
+pub const FRAME_RATE: &str = "picture.frameRate";
+/// Ask a PS5 for H.264 instead of H.265 (Streaming Codec: AVC).
+pub const H264: &str = "stream.h264";
+pub const PICTURE_IN_PICTURE: &str = "picture.pip";
+pub const AUTO_FULL_SCREEN: &str = "stream.autoFullScreen";
+pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
+pub const QUICK_LAUNCH: &str = "stream.quickLaunch";
+/// A short sound on connect and on disconnect.
+pub const CHIMES: &str = "sound.start";
+/// The Settings page last open.
+pub const SETTINGS_PAGE: &str = "settings.page";
 
 fn defaults() -> Option<Retained<NSUserDefaults>> {
     NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))
@@ -63,6 +74,28 @@ pub fn string(key: &str, default: &str) -> String {
     defaults()
         .and_then(|d| d.stringForKey(&NSString::from_str(key)))
         .map_or_else(|| default.to_owned(), |s| s.to_string())
+}
+
+/// `AppLanguage.chosen`: the language picked for this app alone (the first of `AppleLanguages`
+/// in its own domain, not the system's list); empty for the system's.
+pub fn language() -> String {
+    let Some(id) = objc2_foundation::NSBundle::mainBundle().bundleIdentifier() else { return String::new() };
+    let Some(domain) = NSUserDefaults::standardUserDefaults().persistentDomainForName(&id) else { return String::new() };
+    let list = domain.objectForKey(&NSString::from_str("AppleLanguages")).and_then(|o| o.downcast::<objc2_foundation::NSArray>().ok());
+    list.and_then(|l| l.firstObject()).and_then(|o| o.downcast::<NSString>().ok()).map_or_else(String::new, |s| s.to_string())
+}
+
+/// `AppLanguage.save`: `code` for this app from its next launch, or the system's when empty.
+pub fn set_language(code: &str) {
+    let standard = NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str("AppleLanguages");
+    if code.is_empty() {
+        standard.removeObjectForKey(&key);
+    } else {
+        let list = objc2_foundation::NSArray::from_retained_slice(&[NSString::from_str(code)]);
+        // SAFETY: an array of strings, which property lists take.
+        unsafe { standard.setObject_forKey(Some(&list), &key) };
+    }
 }
 
 /// An array of numbers (`[Float]` in the SwiftUI app); empty when there is none.

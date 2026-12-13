@@ -55,7 +55,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
         // Skipped while the library is in use; it asks for the frame again when done.
         with(|l| view::draw(ui, l));
     });
-    let Some(window) = HostWindow::open(mtm, "PPlayer", (1120.0, 740.0), (860.0, 600.0), true, draw) else { return };
+    let Some(window) = HostWindow::open(mtm, "PPlayer", (1120.0, 740.0), (860.0, 600.0), true, true, draw) else { return };
     let consoles = consoles::decode(settings::data(CONSOLES).as_deref());
     let saved = settings::string(SELECTION, "");
     let selection = consoles.iter().find(|c| c.id == saved).or(consoles.first()).map(|c| c.id.clone());
@@ -241,7 +241,7 @@ fn menu(id: String, at: (f64, f64)) {
     let Some((view, default)) = with(|l| (l.window.window.contentView(), l.default.as_ref() == Some(&id))) else { return };
     let Some(view) = view else { return };
     MENU_FOR.set(Some(id));
-    let rows = [("default", tr("Set as Default"), default), ("remove", tr("Remove from List"), false)];
+    let rows = [("default".into(), tr("Set as Default"), default), ("remove".into(), tr("Remove from List"), false)];
     crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
         let Some(id) = MENU_FOR.take() else { return };
         act(if pick == "default" { Act::ToggleDefault(id) } else { Act::Remove(id) });

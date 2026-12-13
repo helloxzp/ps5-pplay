@@ -11,6 +11,7 @@ mod host;
 mod library;
 mod menubar;
 mod settings;
+mod settings_window;
 mod stream;
 mod symbols;
 mod ui;
@@ -75,7 +76,12 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     watch_activity();
     pad::watch();
     menubar::install(mtm, menubar::Hooks {
-        pick: |id| with_app(|app| app.action(id)),
+        pick: |id| match id {
+            "settings" => settings_window::open(MainThreadMarker::new().expect("menus run on the main thread")),
+            // Quit with no game open: nothing to say goodbye to.
+            "end" if !playing() => std::process::exit(0),
+            _ => with_app(|app| app.action(id)),
+        },
         game: || {
             let mut sections = serde_json::Value::Null;
             with_app(|app| sections = app.game_menu());
@@ -85,6 +91,11 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     match target {
         Some(target) => play(mtm, target)?,
         None => library::open(mtm),
+    }
+    // `RP_SETTINGS=<page>`: Settings opens with the app on that page, for screenshots.
+    if let Ok(page) = std::env::var("RP_SETTINGS") {
+        settings::set_string(settings::SETTINGS_PAGE, &page);
+        settings_window::open(mtm);
     }
     #[allow(deprecated)] // no non-deprecated call forces activation
     app.activateIgnoringOtherApps(true);
@@ -130,11 +141,13 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
                 regist_key: regist.regist_key,
                 rp_key: regist.rp_key,
                 height: picture.height,
-                fps: 60,
+                // Settings › Frame rate: 60 or 30.
+                fps: if settings::int(settings::FRAME_RATE, 60) == 30 { 30 } else { 60 },
                 // `askedHDR`: the HDR setting, on a screen that shows it.
                 // ponytail: StreamView also needs a PS5 from the library; there is none yet.
                 hdr: asked_hdr,
-                codec_pref: Codec::H265,
+                // Streaming Codec: AVC asks for H.264; HDR wins over it.
+                codec_pref: if settings::bool(settings::H264, false) && !asked_hdr { Codec::H264 } else { Codec::H265 },
                 bitrate_kbps: bitrate,
                 high_quality: picture.high_quality,
                 microphone: false,

@@ -429,14 +429,16 @@ pub struct HostWindow {
 }
 
 impl HostWindow {
-    /// A `width` × `height` point window titled `title`, no smaller than `min`, drawn by `draw`,
-    /// with the taller title bar of a window with a unified toolbar, as SwiftUI's library.
-    /// `backdrop`: the egui drawn over a `Gloss`, which the drawing places ([`Self::backdrop`]).
+    /// A `width` × `height` point window titled `title`, no smaller than `min`, drawn by `draw`
+    /// under a transparent title bar. `toolbar`: the taller title bar of a window with a unified
+    /// toolbar, as SwiftUI's library. `backdrop`: the egui drawn over a `Gloss`, which the
+    /// drawing places ([`Self::backdrop`]).
     pub fn open(
         mtm: MainThreadMarker,
         title: &str,
         (width, height): (f64, f64),
         min: (f64, f64),
+        toolbar: bool,
         backdrop: bool,
         draw: Draw,
     ) -> Option<Self> {
@@ -455,8 +457,10 @@ impl HostWindow {
         window.setTitle(&NSString::from_str(title));
         window.setTitlebarAppearsTransparent(true);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-        window.setToolbar(Some(&NSToolbar::new(mtm)));
-        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        if toolbar {
+            window.setToolbar(Some(&NSToolbar::new(mtm)));
+            window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        }
         window.setContentMinSize(CGSize::new(min.0, min.1));
         let backdrop = if backdrop { super::gloss::Gloss::new(mtm) } else { None };
         let host = Host::new(mtm, rect, backdrop.is_none(), draw)?;

@@ -38,9 +38,9 @@ enum Monitor {
 }
 
 /// `StreamQuality`, lightest to sharpest after Automatic.
-const QUALITIES: [&str; 4] = ["auto", "light", "balanced", "sharp"];
+pub(in crate::mac) const QUALITIES: [&str; 4] = ["auto", "light", "balanced", "sharp"];
 
-fn quality_title(q: &str) -> String {
+pub(in crate::mac) fn quality_title(q: &str) -> String {
     tr(match q {
         "light" => "Smooth",
         "balanced" => "Balanced",
@@ -65,25 +65,25 @@ fn volume_steps() -> Vec<f64> {
 
 /// A setting's choices, in groups each under its title (`SettingOption.sections`): the raw value
 /// stored and the catalog key of its title.
-type Options = &'static [(Option<&'static str>, &'static [(&'static str, &'static str)])];
+pub(in crate::mac) type Options = &'static [(Option<&'static str>, &'static [(&'static str, &'static str)])];
 
-const RANGES: Options = &[(None, &[("0", "Automatic"), ("1", "Limited Range"), ("2", "Full Range")])];
-const GAMUTS: Options =
+pub(in crate::mac) const RANGES: Options = &[(None, &[("0", "Automatic"), ("1", "Limited Range"), ("2", "Full Range")])];
+pub(in crate::mac) const GAMUTS: Options =
     &[(None, &[("0", "Standard"), ("1", "sRGB"), ("2", "Display P3"), ("3", "Adobe RGB"), ("4", "Vivid")])];
-const SHARPEN: Options =
+pub(in crate::mac) const SHARPEN: Options =
     &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Very High")])];
 /// Raw values are what Settings stores; the order is the menu's.
-const SUPER_RESOLUTION: Options = &[(
+pub(in crate::mac) const SUPER_RESOLUTION: Options = &[(
     None,
     &[("0", "Disabled"), ("6", "Match Window"), ("1", "2K"), ("2", "2.5K"), ("3", "3K"), ("4", "4K"), ("5", "5K")],
 )];
-const SUPER_SAMPLING: Options =
+pub(in crate::mac) const SUPER_SAMPLING: Options =
     &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Ultra")])];
-const FITS: Options = &[
+pub(in crate::mac) const FITS: Options = &[
     (Some("Follow the Screen"), &[("fit", "Fit"), ("safeZoom", "Safe zoom"), ("fill", "Fill")]),
     (Some("Fixed Shape"), &[("16:9", "16:9"), ("16:10", "16:10"), ("4:3", "4:3"), ("5:4", "5:4")]),
 ];
-const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
+pub(in crate::mac) const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
 
 const GYRO: Options = &[(
     None,
@@ -122,12 +122,7 @@ fn controller_feedback() -> Value {
 /// `PopMenu.choices`: a setting's choices, the stored one checked; the first group under
 /// `title` when it has none of its own. Choosing one sends `set:<key>:<raw>`.
 fn choices(key: &str, options: Options, title: Option<String>) -> Vec<Value> {
-    let stored = if STRING_KEYS.contains(&key) {
-        // The default: Fit, Controller Gyroscope (the second), Full Touch, No Correction.
-        settings::string(key, options[0].1[if key == pad::GYRO { 1 } else { 0 }].0)
-    } else {
-        settings::int(key, 0).to_string()
-    };
+    let stored = stored(key, options);
     options
         .iter()
         .enumerate()
@@ -138,6 +133,27 @@ fn choices(key: &str, options: Options, title: Option<String>) -> Vec<Value> {
             })).collect::<Vec<_>>() })
         })
         .collect()
+}
+
+/// The raw value of `key`'s choice now, among `options`.
+pub(in crate::mac) fn stored(key: &str, options: Options) -> String {
+    if STRING_KEYS.contains(&key) {
+        // The default: Fit, Controller Gyroscope (the second), Full Touch, No Correction.
+        settings::string(key, options[0].1[if key == pad::GYRO { 1 } else { 0 }].0)
+    } else {
+        settings::int(key, 0).to_string()
+    }
+}
+
+/// Writes `raw` as `key`'s choice, as Settings and the menus store it.
+pub(in crate::mac) fn store(key: &str, raw: &str) {
+    if STRING_KEYS.contains(&key) {
+        settings::set_string(key, raw);
+    } else if let Ok(value) = raw.parse::<i64>() {
+        settings::set_int(key, value);
+    } else if let Ok(on) = raw.parse::<bool>() {
+        settings::set_bool(key, on);
+    }
 }
 
 /// `PopMenu.toggle`: a stored switch, checked when on. Choosing it sends `set:<key>:<new>`.
@@ -1088,19 +1104,20 @@ impl App {
     /// A choice or a switch of the Picture menu was made: stored, then applied as StreamView's
     /// settings observers do.
     fn set_setting(&mut self, key: &str, raw: &str) {
+        store(key, raw);
+        self.setting_changed(key);
+    }
+
+    /// `key` was just stored, here or in Settings: the game follows it now.
+    pub fn setting_changed(&mut self, key: &str) {
         if STRING_KEYS.contains(&key) {
-            settings::set_string(key, raw);
             pad::reload_options();
-        } else if let Ok(value) = raw.parse::<i64>() {
-            settings::set_int(key, value);
-        } else if let Ok(on) = raw.parse::<bool>() {
-            settings::set_bool(key, on);
-            if key == settings::HDR {
-                self.follow_hdr_setting(on);
-            }
-            if key == settings::MUTE_IN_BACKGROUND {
-                self.apply_sound();
-            }
+        }
+        if key == settings::HDR {
+            self.follow_hdr_setting(settings::bool(key, true));
+        }
+        if [settings::MUTE_IN_BACKGROUND, settings::SOUND_MUTED, settings::SOUND_VOLUME].contains(&key) {
+            self.apply_sound();
         }
         self.window.picture_changed();
         self.publish();

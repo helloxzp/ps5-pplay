@@ -35,10 +35,10 @@ thread_local! {
     static POPUP: Cell<Option<fn(&str)>> = const { Cell::new(None) };
 }
 
-/// A menu of `rows` (`(id, title, checked)`, an empty id a line between groups) popped up at
-/// `at` (points from `view`'s top left), its row picked sent to `pick`. Returns once the menu is
-/// gone.
-pub fn pop_up(view: &objc2_app_kit::NSView, at: (f64, f64), rows: &[(&str, String, bool)], pick: fn(&str)) {
+/// A menu of `rows` (`(id, title, checked)`, an empty id a line between groups, a `-` id a
+/// group's heading) popped up at `at` (points from `view`'s top left), its row picked sent to
+/// `pick`. Returns once the menu is gone.
+pub fn pop_up(view: &objc2_app_kit::NSView, at: (f64, f64), rows: &[(String, String, bool)], pick: fn(&str)) {
     let mtm = MainThreadMarker::from(view);
     let Some(target) = TARGET.with_borrow(Clone::clone) else { return };
     let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
@@ -49,6 +49,11 @@ pub fn pop_up(view: &objc2_app_kit::NSView, at: (f64, f64), rows: &[(&str, Strin
             continue;
         }
         let item = new_item(mtm, title, "", NSEventModifierFlags::Command);
+        if id == "-" {
+            item.setEnabled(false);
+            menu.addItem(&item);
+            continue;
+        }
         item.setState(if *checked { NSControlStateValueOn } else { NSControlStateValueOff });
         aim(&item, id, &target);
         menu.addItem(&item);
@@ -111,7 +116,7 @@ pub fn install(mtm: MainThreadMarker, hooks: Hooks) {
         Row::action(&system("About PPlayer", "关于 PPlayer"), sel!(orderFrontStandardAboutPanel:)),
         Row::off(&tr("Check for Updates…")),
         Row::Separator,
-        Row::off(&system("Settings…", "设置…")).key(",", cmd),
+        Row::pick(&system("Settings…", "设置…"), "settings").key(",", cmd),
         Row::Separator,
         Row::Submenu(services.clone()),
         Row::Separator,
