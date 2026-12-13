@@ -37,6 +37,10 @@ pub enum Event {
 
 /// The strip a title bar would have: it drags the window.
 const DRAG_STRIP: f64 = 28.0;
+/// A press there held longer than this (seconds), or moved farther (points), is a drag, not a
+/// click.
+const CLICK_HOLD: f64 = 0.3;
+const CLICK_SLOP: f64 = 4.0;
 
 thread_local! {
     /// Where the window's events go (main thread).
@@ -103,11 +107,16 @@ define_class!(
             }
             let Some(window) = self.window() else { return };
             if f64::from(y) < DRAG_STRIP && !window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-                let before = window.frame().origin;
+                let before = (window.frame().origin, NSEvent::mouseLocation());
                 window.performWindowDragWithEvent(event);
                 // AppKit took the release.
                 overlay(Input::Button { x, y, pressed: false });
-                if window.frame().origin != before {
+                // A press held or moved to drag the window is no click, even if the window ends
+                // where it was (the person asked, 2026-12-13): only a quick, still press is.
+                let held = objc2_foundation::NSProcessInfo::processInfo().systemUptime() - event.timestamp();
+                let after = NSEvent::mouseLocation();
+                let moved = (after.x - before.1.x).hypot(after.y - before.1.y);
+                if window.frame().origin != before.0 || held > CLICK_HOLD || moved > CLICK_SLOP {
                     return;
                 }
             }
