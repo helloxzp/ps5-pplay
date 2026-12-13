@@ -42,6 +42,7 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     if toggle(ui, pos2(rect.left() + x, rect.top() + TOOLBAR / 2.0)) {
         l.sidebar = Some(!shown);
     }
+    super::add::draw(ui, rect, l);
 }
 
 /// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
@@ -109,12 +110,18 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         }
         y += height + 2.0;
     }
-    // ponytail: Add PlayStation's sheet isn't carried over; the button shows, greyed.
+    // Add PlayStation…, pinned to the sidebar's foot.
     let add = tr("Add PlayStation…");
-    let words = ui::text(ui, &add, BODY, 400.0, SECONDARY.gamma_multiply(0.5), f32::INFINITY);
+    let words = ui::text(ui, &add, BODY, 400.0, SECONDARY, f32::INFINITY);
     let bottom = rect.bottom() - 14.0 - words.size().y;
-    paint_symbol(ui, "plus", BODY, SYMBOL_REGULAR, pos2(rect.left() + 26.0, bottom + words.size().y / 2.0), SECONDARY.gamma_multiply(0.5));
-    painter.galley(pos2(rect.left() + 42.0, bottom), words, Color32::WHITE);
+    let hit = Rect::from_min_max(pos2(rect.left() + 8.0, bottom - 8.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
+    let response = ui.interact(hit, egui::Id::unique("add-console"), Sense::click());
+    let tint = if response.is_pointer_button_down_on() { Color32::WHITE } else { SECONDARY };
+    paint_symbol(ui, "plus", BODY, SYMBOL_REGULAR, pos2(rect.left() + 26.0, bottom + words.size().y / 2.0), tint);
+    painter.galley(pos2(rect.left() + 42.0, bottom), words, tint);
+    if response.clicked() {
+        act(Act::Add);
+    }
 }
 
 // MARK: Page
@@ -156,17 +163,19 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let play = Rect::from_min_size(pos2(left, buttons_top), vec2((inner + 28.0).max(132.0) + 20.0, 44.0));
     let response = ui.interact(play, egui::Id::unique("play"), Sense::click());
     let fill = if response.is_pointer_button_down_on() { Color32::WHITE.gamma_multiply(0.8) } else { Color32::WHITE };
-    painter.rect_filled(play, 22.0, fill);
-    let start = play.center().x - inner / 2.0;
-    paint_symbol(ui, symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(start + 10.0, play.center().y), Color32::BLACK);
-    painter.galley(pos2(start + 26.0, play.center().y - words.size().y / 2.0), words, Color32::WHITE);
+    let shown = ui::pressed(ui, &response, play, Color32::WHITE, 1.0);
+    painter.rect_filled(shown, shown.height() / 2.0, fill);
+    let start = shown.center().x - inner / 2.0;
+    paint_symbol(ui, symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(start + 10.0, shown.center().y), Color32::BLACK);
+    painter.galley(pos2(start + 26.0, shown.center().y - words.size().y / 2.0), words, Color32::WHITE);
     if response.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         act(Act::Play(c.id.clone()));
     }
     let more = Rect::from_min_size(pos2(play.right() + 12.0, buttons_top), vec2(44.0, 44.0));
     let response = ui.interact(more, egui::Id::unique("more"), Sense::click());
     let fill = if response.is_pointer_button_down_on() { Color32::from_white_alpha(77) } else { Color32::from_white_alpha(36) };
-    painter.circle_filled(more.center(), 22.0, fill);
+    let shown = ui::pressed(ui, &response, more, Color32::WHITE, 1.0);
+    painter.circle_filled(more.center(), shown.height() / 2.0, fill);
     paint_symbol(ui, "ellipsis", TITLE3, SYMBOL_SEMIBOLD, more.center(), Color32::WHITE);
     if response.clicked() {
         act(Act::Menu(c.id.clone(), (more.left().into(), (more.bottom() + 6.0).into())));
@@ -295,14 +304,17 @@ fn finding(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     ];
     let (looking, still, again) = (tr("Looking for your PlayStation"), tr("Searching this network…"), tr("Search Again"));
     let (none, waiting) = (tr("No PlayStation found yet"), tr("Still looking…"));
-    // ponytail: no Add PlayStation… or Sign In… buttons until their sheets are carried over.
+    // ponytail: no Sign In… button until its sheet is carried over.
     backdrop(ui, l, rect, Palette::STANDBY, "", true);
+    let add = tr("Add PlayStation…");
     let screen = if l.scanned {
-        Message { title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &[("again", &again)] }
+        Message { title: &none, progress: Some(&waiting), message: None, steps: &steps, buttons: &[("again", &again), ("add", &add)] }
     } else {
         Message { title: &looking, progress: Some(&still), message: None, steps: &[], buttons: &[] }
     };
-    if ui::message(ui, rect, &screen) == Some("again") {
-        act(Act::SearchAgain);
+    match ui::message(ui, rect, &screen) {
+        Some("again") => act(Act::SearchAgain),
+        Some("add") => act(Act::Add),
+        _ => {}
     }
 }

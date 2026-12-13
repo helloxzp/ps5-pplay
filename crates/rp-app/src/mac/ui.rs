@@ -100,22 +100,52 @@ pub fn button_size(ui: &egui::Ui, words: &[&str]) -> Vec2 {
     vec2((widest + 52.0).max(160.0), 40.0)
 }
 
+/// Every round button's click: held, it gives a little and springs back when let go; a press
+/// sends a ring of `ring` out from its edge that fades as it goes. Paints the ring; returns the
+/// rect to draw the button in. `rect` is a capsule or a circle (its corners half its height).
+pub fn pressed(ui: &egui::Ui, response: &egui::Response, rect: Rect, ring: Color32, opacity: f32) -> Rect {
+    let (ctx, id) = (ui.ctx(), response.id);
+    let down = response.is_pointer_button_down_on();
+    let press = ctx.animate_bool_with_time(id.with("press"), down, 0.09);
+    let now = ui.input(|i| i.time);
+    if down && ui.input(|i| i.pointer.any_pressed()) {
+        ctx.data_mut(|d| d.insert_temp(id.with("ring"), now));
+    }
+    if let Some(start) = ctx.data(|d| d.get_temp::<f64>(id.with("ring"))) {
+        let p = ((now - start) / 0.45) as f32;
+        if p < 1.0 {
+            let grown = rect.expand(10.0 * (1.0 - (1.0 - p).powi(3)));
+            let stroke = egui::Stroke::new(2.0 * (1.0 - p) + 0.5, ring.gamma_multiply(0.6 * (1.0 - p) * opacity));
+            ui.painter().rect_stroke(grown, grown.height() / 2.0, stroke, egui::StrokeKind::Outside);
+            ctx.request_repaint();
+        }
+    }
+    if press > 0.0 && press < 1.0 {
+        ctx.request_repaint();
+    }
+    Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press))
+}
+
 /// A capsule button: the accent's when `prominent`, else plain translucent white. True when
 /// clicked.
 pub fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity: f32, enabled: bool) -> bool {
     let response = ui.interact(rect, egui::Id::unique(("capsule", title)), if enabled { Sense::click() } else { Sense::hover() });
-    let fill = match (prominent, response.is_pointer_button_down_on()) {
-        (true, false) => ACCENT,
-        (true, true) => ACCENT.gamma_multiply(0.75),
+    let down = response.is_pointer_button_down_on();
+    let base = if prominent { ACCENT } else { Color32::from_white_alpha(36) };
+    let fill = match (prominent, down, enabled && response.hovered()) {
+        (true, true, _) => ACCENT.gamma_multiply(0.75),
         // `CapsuleButtonStyle`: white at 14%, 30% pressed.
-        (false, false) => Color32::from_white_alpha(36),
-        (false, true) => Color32::from_white_alpha(77),
+        (false, true, _) => Color32::from_white_alpha(77),
+        (true, false, true) => ACCENT.lerp_to_gamma(Color32::WHITE, 0.08),
+        (false, false, true) => Color32::from_white_alpha(52),
+        (_, false, false) => base,
     };
+    let shown = pressed(ui, &response, rect, if prominent { ACCENT } else { Color32::WHITE }, opacity);
     let painter = ui.painter();
-    painter.rect_filled(rect, rect.height() / 2.0, fill.gamma_multiply(opacity));
+    painter.rect_filled(shown, shown.height() / 2.0, fill.gamma_multiply(opacity));
     // Semibold on every one, as the SwiftUI screens'.
     let text = galley(ui, title, BODY, SEMIBOLD, Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
-    centred(painter, &text, rect.center().x, rect.center().y - text.size().y / 2.0);
+    centred(painter, &text, shown.center().x, shown.center().y - text.size().y / 2.0);
     response.clicked()
 }
 

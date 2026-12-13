@@ -175,6 +175,12 @@ pub fn search(addresses: &[String]) -> (Vec<Console>, bool) {
     (found, ok)
 }
 
+/// `LANEngine.probe`, blocking up to 2 s: the console at `address`, if one answers there.
+pub fn probe(address: &str) -> Option<Console> {
+    let ip = address.parse().ok()?;
+    rp_proto::discovery::discover(Some(ip), std::time::Duration::from_secs(2)).ok()?.first().map(from_host)
+}
+
 /// `KnownConsoles.same`: the same id, or a manual entry at the same address.
 fn same(a: &Console, b: &Console) -> bool {
     a.id == b.id || (a.address == b.address && (a.is_manual() || b.is_manual()))

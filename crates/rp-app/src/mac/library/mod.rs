@@ -2,11 +2,12 @@
 //! default console, remove), and LibraryView's window. The page itself is drawn in [`view`].
 //!
 //! ponytail: not carried over yet, each where Library.swift has it: setup (`PairingSheet`; a
-//! console without it can't be played from here), Add PlayStation, Edit, Import and Export,
+//! console without it can't be played from here), Edit, Import and Export (greyed in the menu),
 //! PlayStation Network (sign-in, play over the internet), Quick Launch, the first-launch page,
 //! Local Network being refused, the connection row's cable or Wi-Fi line, the last game's line,
 //! and reopening the window from the Dock (closing it with no game open quits).
 
+mod add;
 mod consoles;
 mod view;
 
@@ -38,6 +39,8 @@ struct Library {
     testing: Option<String>,
     /// The sidebar shown or hidden by hand; none until then, when it follows the list's length.
     sidebar: Option<bool>,
+    /// Add PlayStation's sheet, while it is up.
+    adding: Option<add::Add>,
 }
 
 thread_local! {
@@ -73,6 +76,8 @@ pub(super) fn open(mtm: MainThreadMarker) {
         rtt: HashMap::new(),
         testing: None,
         sidebar: None,
+        // `RP_ADD=1` opens the sheet at launch, for screenshots.
+        adding: std::env::var_os("RP_ADD").map(|_| add::Add::default()),
     }));
     scan();
 }
@@ -234,17 +239,41 @@ enum Act {
     ToggleDefault(String),
     Remove(String),
     SearchAgain,
+    /// Add PlayStation's sheet.
+    Add,
+    /// The sheet's address asked.
+    Probe(String),
 }
 
-/// `ConsoleActions`, the ones carried over: Set as Default and Remove from List.
+/// `ConsoleActions`. Those whose sheets aren't carried over show greyed.
 fn menu(id: String, at: (f64, f64)) {
-    let Some((view, default)) = with(|l| (l.window.window.contentView(), l.default.as_ref() == Some(&id))) else { return };
+    let Some((view, default, paired)) = with(|l| {
+        let paired = l.consoles.iter().any(|c| c.id == id && c.paired);
+        (l.window.window.contentView(), l.default.as_ref() == Some(&id), paired)
+    }) else {
+        return;
+    };
     let Some(view) = view else { return };
     MENU_FOR.set(Some(id));
-    let rows = [("default".into(), tr("Set as Default"), default), ("remove".into(), tr("Remove from List"), false)];
+    let greyed = |title: &str| ("-".to_owned(), tr(title), false);
+    let rows = [
+        greyed(if paired { "Set Up Again…" } else { "Set Up…" }),
+        (String::new(), String::new(), false),
+        ("default".into(), tr("Set as Default"), default),
+        greyed("Edit…"),
+        ("remove".into(), tr("Remove from List"), false),
+        (String::new(), String::new(), false),
+        ("add".into(), tr("Add PlayStation…"), false),
+        greyed("Import PlayStations…"),
+        greyed("Export PlayStations…"),
+    ];
     crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
         let Some(id) = MENU_FOR.take() else { return };
-        act(if pick == "default" { Act::ToggleDefault(id) } else { Act::Remove(id) });
+        act(match pick {
+            "default" => Act::ToggleDefault(id),
+            "remove" => Act::Remove(id),
+            _ => Act::Add,
+        });
     });
     MENU_FOR.set(None);
 }
@@ -287,6 +316,24 @@ fn act(a: Act) {
             });
         }
         Act::SearchAgain => scan(),
+        Act::Add => {
+            with(|l| {
+                l.adding.get_or_insert_with(add::Add::default);
+                l.window.redraw();
+            });
+        }
+        Act::Probe(address) => {
+            std::thread::spawn(move || {
+                let found = consoles::probe(&address);
+                run_on_main(move || {
+                    with(|l| {
+                        add::answered(l, &address, found);
+                        l.window.redraw();
+                    });
+                    test_connection();
+                });
+            });
+        }
     });
 }
 
