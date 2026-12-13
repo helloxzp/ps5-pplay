@@ -65,7 +65,13 @@ pub(super) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &m
             .show(ui, |ui| {
                 ui.set_width(width - 2.0 * INSET);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                content(ui, fade);
+                // Taller than the window allows: it scrolls, as a sheet's form does.
+                // The Area's own height is last frame's, so the scroll's is set outright.
+                let tallest = rect.height() - 52.0 - 40.0 - 2.0 * INSET;
+                egui::ScrollArea::vertical().max_height(tallest).min_scrolled_height(tallest).show(ui, |ui| {
+                    ui.set_width(width - 2.0 * INSET);
+                    content(ui, fade);
+                });
             });
     });
     true
@@ -166,6 +172,29 @@ pub(super) fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], chosen: u
         }
     }
     picked
+}
+
+/// A group's heading in the form, as `Section("Stream")`.
+pub(super) fn heading(ui: &mut egui::Ui, s: &str) {
+    let g = ui::text(ui, s, CALLOUT, 600.0, SECONDARY, ui.available_width());
+    put(ui, g);
+    ui.add_space(6.0);
+}
+
+/// A `Picker` row: `title` on the left, `value` and a chevron on the right in a well. When
+/// clicked, where its menu should come up (the well's bottom left).
+pub(super) fn picker(ui: &mut egui::Ui, title: &str, value: &str, enabled: bool) -> Option<(f64, f64)> {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let label = ui::text(ui, title, BODY, 400.0, Color32::WHITE, row.width() / 2.0);
+    ui.painter().galley(pos2(row.left(), row.center().y - label.size().y / 2.0), label, Color32::WHITE);
+    let words = ui::text(ui, value, BODY, 400.0, Color32::WHITE, row.width() / 2.0);
+    let well = Rect::from_min_max(pos2(row.right() - words.size().x - 34.0, row.top()), row.right_bottom());
+    let response = ui.interact(well, egui::Id::unique(("picker", title)), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if response.is_pointer_button_down_on() { 60 } else if response.hovered() { 46 } else { 36 };
+    ui.painter().rect_filled(well, 6.0, Color32::from_white_alpha(fill));
+    ui.painter().galley(pos2(well.left() + 10.0, well.center().y - words.size().y / 2.0), words, Color32::WHITE);
+    ui::paint_symbol(ui, "chevron.up.chevron.down", 10.0, ui::SYMBOL_SEMIBOLD, pos2(well.right() - 12.0, well.center().y), SECONDARY);
+    response.clicked().then(|| (f64::from(well.left()), f64::from(well.bottom() + 4.0)))
 }
 
 /// A link-styled line, centred: true when clicked.

@@ -8,6 +8,7 @@ mod add;
 mod consoles;
 mod edit;
 mod setup;
+mod profile;
 mod sheet;
 mod summary;
 mod transfer;
@@ -24,6 +25,7 @@ use super::host::HostWindow;
 use super::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
 use crate::tr::tr;
 use consoles::{Console, State};
+pub use profile::Profile;
 pub(super) use summary::Summary;
 
 struct Library {
@@ -95,9 +97,13 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
     // Settings › Quick Launch, with a default console set up: the game opens straight away,
     // without waiting for the search, and the library stays out of sight until it closes.
-    let quick = default
-        .clone()
-        .filter(|id| settings::bool(settings::QUICK_LAUNCH, true) && consoles.iter().any(|c| &c.id == id && c.paired));
+    // A sheet asked for at launch (`RP_SHEET`, `RP_ADD`, for screenshots) keeps the library up.
+    let quick = default.clone().filter(|id| {
+        settings::bool(settings::QUICK_LAUNCH, true)
+            && sheet.is_empty()
+            && std::env::var_os("RP_ADD").is_none()
+            && consoles.iter().any(|c| &c.id == id && c.paired)
+    });
     if quick.is_none() {
         window.show();
     }
@@ -308,6 +314,23 @@ enum Act {
     Pair(String, String, String),
     Import,
     Export,
+    /// One of Edit's stream menus (fps, quality, bitrate, hdr), at a point of the window.
+    Choose(&'static str, (f64, f64)),
+}
+
+/// Edit's stream menu: the pick goes into the open form.
+fn choose(what: &str, at: (f64, f64)) {
+    let Some((view, rows)) = with(|l| Some((l.window.window.contentView()?, edit::menu(what, &l.editing.as_ref()?.profile)))).flatten() else {
+        return;
+    };
+    crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
+        with(|l| {
+            if let Some(e) = &mut l.editing {
+                e.pick(pick);
+            }
+            l.window.redraw();
+        });
+    });
 }
 
 /// `ConsoleActions`. Those whose sheets aren't carried over show greyed.
@@ -354,6 +377,7 @@ thread_local! {
 fn act(a: Act) {
     run_on_main(move || match a {
         Act::Menu(id, at) => menu(id, at),
+        Act::Choose(what, at) => choose(what, at),
         Act::Select(id) => {
             with(|l| {
                 l.selection = Some(id);
@@ -571,7 +595,11 @@ fn play(id: &str) {
         return;
     };
     let Ok(host) = console.address.parse() else { return };
-    let target = super::Target { source: super::Source::Console { host, regist }, name: console.name.clone() };
+    let target = super::Target {
+        source: super::Source::Console { host, regist },
+        name: console.name.clone(),
+        profile: Profile::load(&console.id),
+    };
     if let Err(e) = super::play(mtm, target) {
         eprintln!("play: {e}");
         return;

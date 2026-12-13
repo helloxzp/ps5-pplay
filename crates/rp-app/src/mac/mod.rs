@@ -50,7 +50,11 @@ pub enum Source {
 pub struct Target {
     pub source: Source,
     pub name: String,
+    /// The console's own stream settings (Edit), over Settings › Picture.
+    pub profile: Profile,
 }
+
+pub use library::Profile;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -135,16 +139,17 @@ pub(crate) fn playing() -> bool {
 pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> {
     let window = StreamWindow::open(mtm, &target.name, 1280.0, 720.0, on_window);
     let (mut session, mut clip_stop, mut config, mut ps5) = (None, None, None, true);
+    // The console's own settings (Edit) over Settings › Picture, as a stream asks.
+    let own = &target.profile;
     let asked_hdr = matches!(target.source, Source::Console { .. })
-        && settings::bool(settings::HDR, true)
+        && own.hdr.unwrap_or_else(|| settings::bool(settings::HDR, true))
         && window.screen().1;
     match target.source {
         Source::Console { host, regist } => {
             // The picture and bitrate the person chose, as StreamView asks for them.
-            let quality = settings::string(settings::QUALITY, "auto");
+            let quality = own.quality.clone().unwrap_or_else(|| settings::string(settings::QUALITY, "auto"));
             let picture = screen::picture(&quality);
-            let bitrate = settings::bool(settings::BITRATE_MANUAL, false)
-                .then(|| settings::int(settings::BITRATE_MBPS, 15) as u32 * 1000);
+            let bitrate = own.bitrate_kbps(settings::bool(settings::BITRATE_MANUAL, false), settings::int(settings::BITRATE_MBPS, 15));
             // The pairing's target says which console it is (`Ps4_…`, `Ps5_…`).
             ps5 = !regist.target.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("ps4"));
             let cfg = SessionConfig {
@@ -153,7 +158,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
                 rp_key: regist.rp_key,
                 height: picture.height,
                 // Settings › Frame rate: 60 or 30.
-                fps: if settings::int(settings::FRAME_RATE, 60) == 30 { 30 } else { 60 },
+                fps: if own.fps.unwrap_or_else(|| settings::int(settings::FRAME_RATE, 60)) == 30 { 30 } else { 60 },
                 // `askedHDR`: the HDR setting, on a screen that shows it.
                 // ponytail: StreamView also needs a PS5 from the library; there is none yet.
                 hdr: asked_hdr,
