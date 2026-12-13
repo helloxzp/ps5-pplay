@@ -56,6 +56,12 @@ struct App {
     /// On the way into or out of full screen: AppKit scales a snapshot of the window then, so
     /// the overlay draws nothing.
     moving: bool,
+    /// The quick menu is open.
+    quick: bool,
+    /// Performance Monitor's one line at the top right.
+    monitor: bool,
+    /// The session's last figures, a second apart.
+    stats: Option<rp_core::SessionStats>,
 }
 
 thread_local! {
@@ -118,6 +124,9 @@ pub fn run(target: Target) -> Result<(), String> {
         bar_shown: true,
         muted: false,
         moving: false,
+        quick: false,
+        monitor: false,
+        stats: None,
     }));
     with_app(App::publish);
     #[allow(deprecated)] // no non-deprecated call forces activation
@@ -153,6 +162,14 @@ fn drive(cfg: SessionConfig, sink: VtMetalSink, inbox: Receiver<Command>) {
                     })
                 });
             }
+            Ok(SessionEvent::Stats(stats)) => run_on_main(move || {
+                with_app(|app| {
+                    app.stats = Some(stats);
+                    if app.quick || app.monitor {
+                        app.publish();
+                    }
+                })
+            }),
             Ok(_) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -214,10 +231,8 @@ fn on_window(event: Event) {
             app.bar_shown = !app.bar_shown;
             app.publish();
         }
-        // ponytail: the quick menu comes over from StreamView next (phase 3); until then a
-        // right click shows the bar.
         Event::RightClick => {
-            app.bar_shown = true;
+            app.quick = !app.quick;
             app.publish();
         }
         Event::FullScreenMoving(moving) => {
@@ -239,6 +254,14 @@ impl App {
                 let _ = self.commands.send(Command::Muted(self.muted));
                 self.publish();
             }
+            "quick" | "resume" => {
+                self.quick = id == "quick";
+                self.publish();
+            }
+            "monitor" => {
+                self.monitor = !self.monitor;
+                self.publish();
+            }
             _ => eprintln!("overlay action not handled yet: {id}"),
         }
     }
@@ -257,9 +280,39 @@ impl App {
         let full = self.window.is_full_screen();
         let sound = if self.muted { "speaker.slash.fill" } else { "speaker.wave.2.fill" };
         let screen = if full { "arrow.down.right.and.arrow.up.left" } else { "arrow.up.left.and.arrow.down.right" };
-        let status = self.streaming.clone().unwrap_or_else(|| "Connecting…".into());
-        symbols::ensure(["wifi", sound, screen, "xmark"]);
+        let status = self.streaming.clone().unwrap_or_else(|| "正在连接…".into());
+        let gauge = "gauge.with.dots.needle.33percent";
+        symbols::ensure(["wifi", sound, screen, "xmark", "play.fill", gauge]);
+        let s = self.stats.unwrap_or_default();
+        let fps = s.fps_presented.round() as u32;
+        // The engine reports an unknown round trip as 0.
+        let delay = if s.rtt_ms > 0.0 { format!("{:.0}", s.rtt_ms) } else { "–".into() };
+        let quick = self.quick.then(|| {
+            let stage = |name: &str, ms: f32| json!({ "name": name, "ms": ms, "text": format!("{ms:.1} ms") });
+            json!({
+                "readout": {
+                    "title": self.name,
+                    "status": status,
+                    "headlines": [["帧率", fps.to_string(), "fps"], ["延迟", delay, "ms"], ["数据", format!("{:.1}", s.mbps), "Mbps"]],
+                    "timing": "每帧各环节耗时",
+                    "stages": [stage("接收", s.assembly_ms), stage("解码", s.decode_ms), stage("显示", s.glass_ms)],
+                },
+                "controls": [
+                    { "id": "resume", "title": "继续游戏", "icon": "play.fill", "primary": true },
+                    { "id": "mute", "title": if self.muted { "取消静音" } else { "静音" }, "icon": sound, "widest": "取消静音" },
+                    { "id": "fullscreen", "title": if full { "退出全屏" } else { "全屏" }, "icon": screen, "widest": "退出全屏" },
+                    { "id": "monitor", "title": if self.monitor { "隐藏监视器" } else { "性能监视器" }, "icon": gauge, "widest": "性能监视器" },
+                    { "id": "quit", "title": "断开连接", "icon": "xmark", "lead": 16 },
+                ],
+            })
+        });
+        // Out of the quick menu's way; its middle level with the bar's (bar.rs: 2 + 52 / 2).
+        let monitor = (self.monitor && !self.quick).then(|| {
+            json!({ "minimal": { "mid": 28, "text": format!("{fps} fps · {delay} ms · {:.1} Mbps", s.mbps) } })
+        });
         let state = json!({
+            "quick": quick,
+            "monitor": monitor,
             "bar": {
                 "shown": self.bar_shown,
                 "status": { "icon": "wifi", "text": self.name, "detail": status, "help": "" },
