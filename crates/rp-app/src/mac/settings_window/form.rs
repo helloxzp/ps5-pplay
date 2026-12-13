@@ -63,13 +63,13 @@ impl Rows<'_> {
     /// A row of `title` and `note` with a control `control` in size on its right: the row's rect
     /// and the control's.
     fn row(&mut self, title: &str, note: Option<&str>, control: egui::Vec2, enabled: bool) -> (Rect, Rect) {
-        self.row_in(title, note, control, enabled, usize::MAX)
+        self.row_in(title, note, control, enabled, usize::MAX, 0.0)
     }
 
-    /// [`Self::row`], its title cut to `lines` lines.
-    fn row_in(&mut self, title: &str, note: Option<&str>, control: egui::Vec2, enabled: bool, lines: usize) -> (Rect, Rect) {
+    /// [`Self::row`], its title cut to `lines` lines, its words `lead` further in.
+    fn row_in(&mut self, title: &str, note: Option<&str>, control: egui::Vec2, enabled: bool, lines: usize, lead: f32) -> (Rect, Rect) {
         let width = self.ui.available_width();
-        let text_width = (width - 2.0 * PAD_X - control.x - 16.0).max(80.0);
+        let text_width = (width - 2.0 * PAD_X - lead - control.x - 16.0).max(80.0);
         let tint = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = text_width;
@@ -86,10 +86,10 @@ impl Rows<'_> {
         }
         self.count += 1;
         let mut y = rect.top() + (height - words) / 2.0;
-        painter.galley(pos2(rect.left() + PAD_X, y), title.clone(), Color32::WHITE);
+        painter.galley(pos2(rect.left() + PAD_X + lead, y), title.clone(), Color32::WHITE);
         y += title.size().y + 2.0;
         if let Some(note) = note {
-            painter.galley(pos2(rect.left() + PAD_X, y), note, Color32::WHITE);
+            painter.galley(pos2(rect.left() + PAD_X + lead, y), note, Color32::WHITE);
         }
         let control = Rect::from_min_size(pos2(rect.right() - PAD_X - control.x, rect.center().y - control.y / 2.0), control);
         (rect, control)
@@ -200,6 +200,61 @@ impl Rows<'_> {
         response.clicked()
     }
 
+    /// `title` and `note` with push buttons on the right (`(title, enabled)`): the one clicked.
+    pub fn actions(&mut self, title: &str, note: Option<&str>, buttons: &[(&str, bool)]) -> Option<usize> {
+        let words: Vec<_> = buttons.iter().map(|(t, _)| ui::text(self.ui, t, BODY, 400.0, LABEL, f32::INFINITY)).collect();
+        let width = words.iter().map(|w| w.size().x + 20.0).sum::<f32>() + 8.0 * (buttons.len().saturating_sub(1)) as f32;
+        let (_, at) = self.row(title, note, vec2(width, 22.0), true);
+        self.push_buttons(at, buttons, words)
+    }
+
+    fn push_buttons(&mut self, at: Rect, buttons: &[(&str, bool)], words: Vec<std::sync::Arc<egui::Galley>>) -> Option<usize> {
+        let mut x = at.left();
+        let mut clicked = None;
+        for (i, ((title, enabled), words)) in buttons.iter().zip(words).enumerate() {
+            let button = Rect::from_min_size(pos2(x, at.top()), vec2(words.size().x + 20.0, 22.0));
+            x = button.right() + 8.0;
+            let sense = if *enabled { Sense::click() } else { Sense::hover() };
+            let response = self.ui.interact(button, egui::Id::unique(("push", *title)), sense);
+            let fill = if response.is_pointer_button_down_on() { 60 } else { 36 };
+            let opacity = if *enabled { 1.0 } else { 0.4 };
+            self.ui.painter().rect_filled(button, 5.0, Color32::from_white_alpha(fill).gamma_multiply(opacity));
+            self.ui.painter().galley(
+                pos2(button.left() + 10.0, button.center().y - words.size().y / 2.0),
+                words,
+                Color32::WHITE.gamma_multiply(opacity),
+            );
+            if response.clicked() {
+                clicked = Some(i);
+            }
+        }
+        clicked
+    }
+
+    /// `ControllerStatus`: a symbol before the pad's name and a line about it, and on the right
+    /// either a push button (true when clicked) or the charge, a battery symbol in its tint.
+    pub fn status(&mut self, symbol: &str, dim: bool, title: &str, note: &str, button: Option<&str>, charge: Option<(String, &str, Color32)>) -> bool {
+        let lead = 44.0;
+        let words = button.map(|b| ui::text(self.ui, b, BODY, 400.0, LABEL, f32::INFINITY));
+        let charge_words = charge.as_ref().map(|(p, _, _)| ui::text(self.ui, p, BODY, 400.0, SECONDARY, f32::INFINITY));
+        let control = match (&words, &charge_words) {
+            (Some(w), _) => vec2(w.size().x + 20.0, 22.0),
+            (None, Some(c)) => vec2(c.size().x + 5.0 + 28.0, 22.0),
+            _ => vec2(0.0, 22.0),
+        };
+        let (row, at) = self.row_in(title, Some(note), control, true, usize::MAX, lead);
+        let tint = if dim { SECONDARY } else { LABEL };
+        paint_symbol(self.ui, symbol, 22.0, crate::mac::ui::SYMBOL_REGULAR, pos2(row.left() + PAD_X + 16.0, row.center().y), tint);
+        if let Some(words) = words {
+            return self.push_buttons(at, &[(button.unwrap_or_default(), true)], vec![words]).is_some();
+        }
+        if let (Some((_, battery, color)), Some(words)) = (charge, charge_words) {
+            self.ui.painter().galley(pos2(at.left(), at.center().y - words.size().y / 2.0), words.clone(), Color32::WHITE);
+            paint_symbol(self.ui, battery, BODY, crate::mac::ui::SYMBOL_REGULAR, pos2(at.right() - 14.0, at.center().y), color);
+        }
+        false
+    }
+
     /// A push button at the row's start. True when clicked.
     pub fn button(&mut self, title: &str) -> bool {
         let words = ui::text(self.ui, title, BODY, 400.0, LABEL, f32::INFINITY);
@@ -232,7 +287,7 @@ impl Rows<'_> {
     /// `DisclosureGroup`: `title` (three lines at most) with a chevron that opens `body` under
     /// it, set in small monospaced type. True when its title was clicked.
     pub fn disclosure(&mut self, id: usize, title: &str, open: bool, body: &str) -> bool {
-        let (row, at) = self.row_in(title, None, vec2(12.0, 12.0), true, 3);
+        let (row, at) = self.row_in(title, None, vec2(12.0, 12.0), true, 3, 0.0);
         let response = self.ui.interact(row, egui::Id::unique(("disclosure", id)), Sense::click());
         let chevron = if open { "chevron.down" } else { "chevron.right" };
         paint_symbol(self.ui, chevron, SUBHEADLINE, SYMBOL_SEMIBOLD, at.center(), SECONDARY);

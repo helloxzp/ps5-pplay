@@ -43,7 +43,8 @@ fn send() {
         last.unwrap_or(Reading { state: ControllerState::default(), fingers: [None; 2], motion: false });
     state.buttons |= held;
     let options = OPTIONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let options = options.unwrap_or(Options { gyro: "controller".into(), bias: Vec::new(), press_only: false, zeroing: false });
+    let options =
+        options.unwrap_or(Options { gyro: "controller".into(), bias: Vec::new(), press_only: false, zeroing: false, drift: None });
     // `GyroFeedback.apply`.
     match options.gyro.as_str() {
         "off" => motion = false,
@@ -61,9 +62,11 @@ fn send() {
     // `TouchpadFeedback.apply`: press only, the touchpad's button reaches the game, its fingers
     // don't.
     let fingers: Vec<Finger> = if options.press_only { Vec::new() } else { fingers.iter().flatten().copied().collect() };
-    // ponytail: the drift check's own deadzone (`deadzonePad`) comes with Settings' Controllers
-    // page; Zeroing alone here.
-    if options.zeroing {
+    // The drift check's own deadzone wins on the model it measured; else Zeroing's.
+    if let Some((left, right)) = options.drift {
+        deadzone(left, &mut state.left_x, &mut state.left_y);
+        deadzone(right, &mut state.right_x, &mut state.right_y);
+    } else if options.zeroing {
         deadzone(ZEROING_DEADZONE, &mut state.left_x, &mut state.left_y);
         deadzone(ZEROING_DEADZONE, &mut state.right_x, &mut state.right_y);
     }
@@ -389,6 +392,9 @@ struct Options {
     bias: Vec<f32>,
     press_only: bool,
     zeroing: bool,
+    /// The drift check's deadzones, left and right, when the pad is of the model they were
+    /// measured on.
+    drift: Option<(f32, f32)>,
 }
 
 static OPTIONS: Mutex<Option<Options>> = Mutex::new(None);
@@ -401,12 +407,147 @@ pub const STICK: &str = "controls.stick.correction";
 /// Reads the settings `send` follows again. Main thread.
 pub(in crate::mac) fn reload_options() {
     use crate::mac::settings::{floats, string};
+    let (left, right, model) = saved_deadzone();
+    let drift = model.filter(|m| primary().map(|c| vendor(&c)).as_ref() == Some(m)).map(|_| (left, right));
     *OPTIONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Options {
         gyro: string(GYRO, "controller"),
         bias: floats(GYRO_BIAS),
         press_only: string(TOUCHPAD, "full") == "pressOnly",
         zeroing: string(STICK, "none") == "zeroing",
+        drift,
     });
+}
+
+// MARK: Drift check
+
+const DEADZONE_LEFT: &str = "controls.deadzone.left";
+const DEADZONE_RIGHT: &str = "controls.deadzone.right";
+/// The model the deadzones were measured on; other models get none.
+const DEADZONE_PAD: &str = "controls.deadzone.pad";
+/// `Controllers.maxDeadzone`: past this, the stick loses too much travel.
+pub const MAX_DEADZONE: f32 = 0.3;
+
+/// Settings' drift check (`DriftCheck`): sampling now, and the last check's resting offsets.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DriftCheck {
+    pub checking: bool,
+    pub drift: Option<(f32, f32)>,
+}
+
+impl DriftCheck {
+    /// `wasTouched`: a worn stick rarely rests this far out; someone was holding it.
+    pub fn was_touched(&self) -> bool {
+        self.drift.is_some_and(|(l, r)| l.max(r) > 0.5)
+    }
+}
+
+thread_local! {
+    static DRIFT: std::cell::Cell<DriftCheck> = const { std::cell::Cell::new(DriftCheck { checking: false, drift: None }) };
+    /// The furthest each stick sat from its centre while the check sampled.
+    static WORST: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+}
+
+pub fn drift_check() -> DriftCheck {
+    DRIFT.get()
+}
+
+/// `GameController` has no per-unit id, so a fix follows the model.
+fn vendor(c: &GCController) -> String {
+    // SAFETY: GameController on the main thread.
+    unsafe { objc2_game_controller::GCDevice::vendorName(c) }.map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string())
+}
+
+/// The deadzones kept (left, right, 0...0.3) and the model they are for.
+pub fn saved_deadzone() -> (f32, f32, Option<String>) {
+    use crate::mac::settings::{f64 as float, string};
+    let dz = |key| (float(key, 0.0) as f32).clamp(0.0, MAX_DEADZONE);
+    let model = Some(string(DEADZONE_PAD, "")).filter(|m| !m.is_empty());
+    (dz(DEADZONE_LEFT), dz(DEADZONE_RIGHT), model)
+}
+
+/// `resetDeadzone`: the fix off for both sticks, the last check forgotten.
+pub fn reset_deadzone() {
+    use crate::mac::settings::{remove, set_f64};
+    set_f64(DEADZONE_LEFT, 0.0);
+    set_f64(DEADZONE_RIGHT, 0.0);
+    remove(DEADZONE_PAD);
+    DRIFT.set(DriftCheck::default());
+    reload_options();
+}
+
+/// The primary pad's two sticks, how far each is from its centre (0...1).
+fn stick_offsets() -> Option<(f32, f32)> {
+    // SAFETY: GameController on the main thread.
+    unsafe {
+        let pad = primary()?.extendedGamepad()?;
+        let offset = |s: Retained<objc2_game_controller::GCControllerDirectionPad>| {
+            let (x, y) = (s.xAxis().value(), s.yAxis().value());
+            x.hypot(y).min(1.0)
+        };
+        Some((offset(pad.leftThumbstick()), offset(pad.rightThumbstick())))
+    }
+}
+
+/// `checkDrift`: a second to let go, two seconds of the sticks at rest; a stick that rests off
+/// its centre gets a deadzone a little past where it rests. Main thread.
+pub fn check_drift() {
+    if DRIFT.get().checking || stick_offsets().is_none() {
+        return;
+    }
+    DRIFT.set(DriftCheck { checking: true, drift: None });
+    WORST.set((0.0, 0.0));
+    let model = primary().map(|c| vendor(&c));
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            rp_media::apple::window::run_on_main(|| {
+                if let Some((l, r)) = stick_offsets() {
+                    let (wl, wr) = WORST.get();
+                    WORST.set((wl.max(l), wr.max(r)));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        rp_media::apple::window::run_on_main(move || finish_drift(model));
+    });
+}
+
+fn finish_drift(model: Option<String>) {
+    let worst = WORST.get();
+    // A pad that went away mid-check reads nothing; that isn't "no drift".
+    let measured = primary().map(|c| vendor(&c));
+    if measured.is_none() || measured != model {
+        return DRIFT.set(DriftCheck::default());
+    }
+    let check = DriftCheck { checking: false, drift: Some(worst) };
+    DRIFT.set(check);
+    if check.was_touched() {
+        return;
+    }
+    // The resting offset plus 15%, or none when it is normal wear.
+    let dz = |offset: f32| if offset < 0.1 { 0.0 } else { (offset * 1.15).min(MAX_DEADZONE) };
+    let next = (dz(worst.0), dz(worst.1));
+    let clean = next == (0.0, 0.0);
+    // A clean pad of another model leaves the saved fix for the drifting model alone.
+    let (_, _, saved) = saved_deadzone();
+    if clean && saved.is_some() && saved != measured {
+        return;
+    }
+    use crate::mac::settings::{remove, set_f64, set_string};
+    set_f64(DEADZONE_LEFT, next.0.into());
+    set_f64(DEADZONE_RIGHT, next.1.into());
+    match (clean, measured) {
+        (false, Some(m)) => set_string(DEADZONE_PAD, &m),
+        _ => remove(DEADZONE_PAD),
+    }
+    reload_options();
+}
+
+/// The primary pad's name as Settings shows it (`Pad.name`) and whether it is a DualSense; none
+/// with no pad.
+pub fn status() -> Option<(String, bool)> {
+    primary().map(|c| (vendor(&c), is_kind(&c, true)))
 }
 
 /// `StickCorrection.zeroingDeadzone`: the centre left out on a pad the drift check hasn't

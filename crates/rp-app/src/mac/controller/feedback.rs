@@ -127,6 +127,82 @@ pub fn reset() {
     }
 }
 
+/// `FeedbackLevel.stored`: `off`, or the strength (`light`, `medium`, `strong`) of a switch that
+/// is on.
+pub fn level_raw(switch: &str, strength: &str) -> String {
+    if setting(switch, true) { string(strength, "strong") } else { "off".into() }
+}
+
+/// Stores a `FeedbackLevel` as its switch and the strength it keeps.
+pub fn set_level(switch: &str, strength: &str, raw: &str) {
+    crate::mac::settings::set_bool(switch, raw != "off");
+    if raw != "off" {
+        crate::mac::settings::set_string(strength, raw);
+    }
+}
+
+/// Settings' trigger check (`TriggerCheck`): running, and whether this Mac passed it on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TriggerCheck {
+    pub checking: bool,
+    pub responded: Option<bool>,
+}
+
+thread_local! {
+    static CHECK: std::cell::Cell<TriggerCheck> = const { std::cell::Cell::new(TriggerCheck { checking: false, responded: None }) };
+}
+
+pub fn trigger_check() -> TriggerCheck {
+    CHECK.get()
+}
+
+/// `checkTriggers`: pulls the triggers tight for a few seconds (and buzzes, with Vibration on),
+/// then says whether the pad took it. Not while a game is played. Main thread.
+pub fn check_triggers(streaming: bool) {
+    if streaming || CHECK.get().checking {
+        return;
+    }
+    let Some(pad) = dual_sense() else { return };
+    CHECK.set(TriggerCheck { checking: true, responded: None });
+    // SAFETY: GameController on the main thread.
+    unsafe {
+        set(&pad.rightTrigger(), TriggerEffect::Weapon { start: 0.3, end: 0.6, strength: 1.0 });
+        set(&pad.leftTrigger(), TriggerEffect::Feedback { start: 0.1, strength: 0.8 });
+    }
+    if setting(HAPTICS, true) {
+        RUMBLER.with_borrow_mut(|s| s.set(0.5, 0.5));
+    }
+    std::thread::spawn(|| {
+        // The mode doesn't update immediately after a set (GCDualSenseAdaptiveTrigger.h).
+        std::thread::sleep(Duration::from_millis(400));
+        rp_media::apple::window::run_on_main(|| {
+            // SAFETY: GameController on the main thread.
+            let on = dual_sense().is_some_and(|p| unsafe {
+                p.rightTrigger().mode() != objc2_game_controller::GCDualSenseAdaptiveTriggerMode::Off
+                    || p.leftTrigger().mode() != objc2_game_controller::GCDualSenseAdaptiveTriggerMode::Off
+            });
+            CHECK.set(TriggerCheck { checking: true, responded: Some(on) });
+            // A stream may start mid-check; from then on the game owns the feedback.
+            if RUMBLER.with_borrow(|s| s.triggers.is_none()) {
+                RUMBLER.with_borrow_mut(|s| s.stop(false));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(4600));
+        rp_media::apple::window::run_on_main(|| {
+            if RUMBLER.with_borrow(|s| s.triggers.is_some()) {
+                reapply();
+            } else if let Some(pad) = dual_sense() {
+                // SAFETY: GameController on the main thread.
+                unsafe {
+                    pad.leftTrigger().setModeOff();
+                    pad.rightTrigger().setModeOff();
+                }
+            }
+            CHECK.set(TriggerCheck { checking: false, ..CHECK.get() });
+        });
+    });
+}
+
 /// The primary pad, if it is a DualSense.
 fn dual_sense() -> Option<Retained<GCDualSenseGamepad>> {
     // SAFETY: GameController on the main thread.

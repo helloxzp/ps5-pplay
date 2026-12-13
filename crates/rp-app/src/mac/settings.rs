@@ -76,6 +76,13 @@ pub fn string(key: &str, default: &str) -> String {
         .map_or_else(|| default.to_owned(), |s| s.to_string())
 }
 
+/// No value at `key`: its default again.
+pub fn remove(key: &str) {
+    if let Some(d) = defaults() {
+        d.removeObjectForKey(&NSString::from_str(key));
+    }
+}
+
 /// `AppLanguage.chosen`: the language picked for this app alone (the first of `AppleLanguages`
 /// in its own domain, not the system's list); empty for the system's.
 pub fn language() -> String {
@@ -102,6 +109,16 @@ pub fn set_language(code: &str) {
 pub fn floats(key: &str) -> Vec<f32> {
     let Some(array) = defaults().and_then(|d| d.arrayForKey(&NSString::from_str(key))) else { return Vec::new() };
     array.iter().filter_map(|o| o.downcast::<NSNumber>().ok()).map(|n| n.floatValue()).collect()
+}
+
+/// Keeps `values` as an array of numbers (`[Float]` in the SwiftUI app).
+pub fn set_floats(key: &str, values: &[f32]) {
+    if let Some(d) = defaults() {
+        let numbers: Vec<Retained<NSNumber>> = values.iter().map(|v| NSNumber::new_f32(*v)).collect();
+        let array = objc2_foundation::NSArray::from_retained_slice(&numbers);
+        // SAFETY: an array of numbers, which property lists take.
+        unsafe { d.setObject_forKey(Some(&array), &NSString::from_str(key)) };
+    }
 }
 
 pub fn set_bool(key: &str, value: bool) {

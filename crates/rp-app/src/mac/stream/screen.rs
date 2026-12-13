@@ -85,12 +85,12 @@ pub(in crate::mac) const FITS: Options = &[
 ];
 pub(in crate::mac) const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
 
-const GYRO: Options = &[(
+pub(in crate::mac) const GYRO: Options = &[(
     None,
     &[("off", "Disabled"), ("controller", "Controller Gyroscope"), ("corrected", "Controller Gyroscope, Corrected")],
 )];
-const TOUCHPAD: Options = &[(None, &[("full", "Full Touch"), ("pressOnly", "Touchpad Press Only")])];
-const STICK: Options = &[(None, &[("none", "No Correction"), ("zeroing", "Zeroing Correction")])];
+pub(in crate::mac) const TOUCHPAD: Options = &[(None, &[("full", "Full Touch"), ("pressOnly", "Touchpad Press Only")])];
+pub(in crate::mac) const STICK: Options = &[(None, &[("none", "No Correction"), ("zeroing", "Zeroing Correction")])];
 /// The settings stored as strings, not numbers.
 const STRING_KEYS: &[&str] = &[settings::PICTURE_FIT, pad::GYRO, pad::TOUCHPAD, pad::STICK];
 
@@ -98,7 +98,7 @@ const STRING_KEYS: &[&str] = &[settings::PICTURE_FIT, pad::GYRO, pad::TOUCHPAD, 
 fn controller_feedback() -> Value {
     // `FeedbackLevel`: off, or on at a strength, stored as the switch and the strength apart.
     let level = |id: &str, title: &str, switch: &str, strength: &str| {
-        let stored = if settings::bool(switch, true) { settings::string(strength, "strong") } else { "off".into() };
+        let stored = feedback::level_raw(switch, strength);
         let items: Vec<Value> = [("off", "Disabled"), ("light", "Weak"), ("medium", "Medium"), ("strong", "Strong")]
             .iter()
             .map(|(raw, name)| json!({ "id": format!("feedback.{id}.{raw}"), "title": tr(name), "checked": *raw == stored }))
@@ -107,9 +107,7 @@ fn controller_feedback() -> Value {
     };
     let submenu = |id: &str, title: &str, sections: Vec<Value>| json!({ "id": id, "title": tr(title), "submenu": sections });
     let mut gyro = choices(pad::GYRO, GYRO, None);
-    // ponytail: Gyroscope Calibration's window isn't carried over yet; a bias measured in the
-    // SwiftUI app is used.
-    gyro.push(json!({ "items": [{ "id": "feedback.calibrate", "title": tr("Gyroscope Calibration…"), "enabled": false }] }));
+    gyro.push(json!({ "items": [{ "id": "feedback.calibrate", "title": tr("Gyroscope Calibration…") }] }));
     json!([{ "items": [
         level("rumble", "Vibration Feedback", feedback::HAPTICS, feedback::VIBRATION_STRENGTH),
         level("triggers", "Trigger Feedback", feedback::TRIGGERS, feedback::TRIGGER_STRENGTH),
@@ -518,9 +516,20 @@ impl App {
             "menu" => self.toggle_quick_menu(),
             "pin" => self.toggle_pin(),
             "end.rest" => self.end_and_rest(),
+            "feedback.calibrate" => {
+                if let Some(mtm) = objc2::MainThreadMarker::new() {
+                    crate::mac::calibration::open(mtm);
+                }
+            }
             _ => {
                 if let Some((key, raw)) = id.strip_prefix("set:").and_then(|s| s.split_once(':')) {
                     self.set_setting(key, raw);
+                } else if let Some(raw) = id.strip_prefix("feedback.rumble.") {
+                    feedback::set_level(feedback::HAPTICS, feedback::VIBRATION_STRENGTH, raw);
+                    self.setting_changed(feedback::HAPTICS);
+                } else if let Some(raw) = id.strip_prefix("feedback.triggers.") {
+                    feedback::set_level(feedback::TRIGGERS, feedback::TRIGGER_STRENGTH, raw);
+                    self.setting_changed(feedback::TRIGGERS);
                 } else if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<usize>().ok())
                     && let Some(&volume) = volume_steps().get(step)
                 {
@@ -1110,8 +1119,15 @@ impl App {
 
     /// `key` was just stored, here or in Settings: the game follows it now.
     pub fn setting_changed(&mut self, key: &str) {
-        if STRING_KEYS.contains(&key) {
+        if STRING_KEYS.contains(&key) || key.starts_with("controls.") {
             pad::reload_options();
+        }
+        // Vibration and the triggers at their new level, now.
+        if key == feedback::HAPTICS || key == feedback::TRIGGERS {
+            if let Some(session) = &self.session {
+                feedback::apply_session(session);
+            }
+            feedback::reapply();
         }
         if key == settings::HDR {
             self.follow_hdr_setting(settings::bool(key, true));

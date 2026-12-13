@@ -89,7 +89,7 @@ impl Page {
 
     /// Carried over to this app yet.
     fn ready(self) -> bool {
-        matches!(self, Page::Picture | Page::Sound | Page::Language | Page::Licenses)
+        matches!(self, Page::Picture | Page::Controller | Page::Sound | Page::Language | Page::Licenses)
     }
 }
 
@@ -144,7 +144,14 @@ fn picked(id: &str) {
         settings::set_bool(settings::HDR, codec == "hevcHDR");
         changed(settings::HDR);
     } else if let Some((key, raw)) = id.strip_prefix("set:").and_then(|s| s.split_once(':')) {
-        if key == settings::QUALITY {
+        use crate::mac::controller::feedback;
+        if key == "feedback.rumble" {
+            feedback::set_level(feedback::HAPTICS, feedback::VIBRATION_STRENGTH, raw);
+            return changed(feedback::HAPTICS);
+        } else if key == "feedback.triggers" {
+            feedback::set_level(feedback::TRIGGERS, feedback::TRIGGER_STRENGTH, raw);
+            return changed(feedback::TRIGGERS);
+        } else if key == settings::QUALITY {
             settings::set_string(key, raw);
         } else {
             super::screen::store(key, raw);

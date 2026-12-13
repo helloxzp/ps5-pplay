@@ -12,6 +12,7 @@ use crate::tr::{tr, trf};
 pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Option<Popup>) {
     match settings.page {
         Page::Picture => picture(ui, popup),
+        Page::Controller => controller(ui, popup),
         Page::Sound => sound(ui, popup),
         Page::Language => language(ui, settings, popup),
         Page::Licenses => licenses(ui, settings, popup),
@@ -226,6 +227,174 @@ fn screens() -> Vec<(bool, String, isize)> {
 fn macos_26() -> bool {
     let version = objc2_foundation::NSOperatingSystemVersion { majorVersion: 26, minorVersion: 0, patchVersion: 0 };
     objc2_foundation::NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(version)
+}
+
+// MARK: Controller
+
+/// `FeedbackLevel`'s choices.
+fn levels() -> Choices {
+    plain(&[("off", tr("Disabled")), ("light", tr("Weak")), ("medium", tr("Medium")), ("strong", tr("Strong"))])
+}
+
+fn controller(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
+    use crate::mac::controller::{feedback, pad};
+    // The pad's coming and going, its charge and the checks' progress are read each frame.
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    let status = pad::status();
+    section(ui, None, None, popup, |rows| {
+        let Some((name, dual_sense)) = &status else {
+            let note = tr("Turn it on. For a new controller, hold PS + Create (PS + Share on a DualShock 4) until the light flashes, then choose it in Bluetooth settings.");
+            if rows.status("gamecontroller", true, &tr("No controller connected"), &note, Some(&tr("Bluetooth Settings…")), None) {
+                open_url("x-apple.systempreferences:com.apple.BluetoothSettings");
+            }
+            return;
+        };
+        let battery = pad::battery();
+        let note = if battery.as_ref().is_some_and(|b| b.charging) {
+            tr("Charging")
+        } else if *dual_sense {
+            tr("Ready")
+        } else {
+            tr("Ready · Some features need a DualSense")
+        };
+        // `BatteryGauge`: the figure, and the glyph red only when it runs low.
+        let charge = battery.map(|b| {
+            let symbol = match b.level {
+                _ if b.charging => "battery.100percent.bolt",
+                l if l < 0.15 => "battery.0percent",
+                l if l < 0.4 => "battery.25percent",
+                l if l < 0.65 => "battery.50percent",
+                l if l < 0.9 => "battery.75percent",
+                _ => "battery.100percent",
+            };
+            let tint = if b.level < 0.15 && !b.charging { egui::Color32::from_rgb(255, 69, 58) } else { crate::mac::ui::SECONDARY };
+            (format!("{}%", (b.level * 100.0).round()), symbol, tint)
+        });
+        rows.status("gamecontroller.fill", false, name, &note, None, charge);
+    });
+    let Some((_, dual_sense)) = status else { return };
+    section(ui, None, None, popup, |rows| {
+        // The same choices as the Game menu (`ControllerOptionPickers`).
+        let rumble = feedback::level_raw(feedback::HAPTICS, feedback::VIBRATION_STRENGTH);
+        rows.picker(&tr("Vibration Feedback"), None, "feedback.rumble", &rumble, &levels());
+        if dual_sense {
+            let triggers = feedback::level_raw(feedback::TRIGGERS, feedback::TRIGGER_STRENGTH);
+            rows.picker(&tr("Trigger Feedback"), None, "feedback.triggers", &triggers, &levels());
+        }
+        let gyro = screen::stored(pad::GYRO, screen::GYRO);
+        let gyro_note = tr(match gyro.as_str() {
+            "off" => "The console gets no motion, as if the controller had no sensors.",
+            "corrected" => "The same, less the drift measured by Gyroscope Calibration, so a still controller reads still.",
+            _ => "Games that aim or steer by tilting the controller get its motion as it is.",
+        });
+        option(rows, &tr("Gyroscope Feedback"), pad::GYRO, screen::GYRO, Some(&gyro_note));
+        if rows.button(&tr("Gyroscope Calibration…"))
+            && let Some(mtm) = objc2::MainThreadMarker::new()
+        {
+            crate::mac::calibration::open(mtm);
+        }
+        let touchpad = screen::stored(pad::TOUCHPAD, screen::TOUCHPAD);
+        let touchpad_note = tr(if touchpad == "pressOnly" {
+            "Only a press of the touchpad reaches the game, so a resting thumb moves nothing."
+        } else {
+            "Swipes and presses reach the game."
+        });
+        option(rows, &tr("Touchpad Feedback"), pad::TOUCHPAD, screen::TOUCHPAD, Some(&touchpad_note));
+        let stick = screen::stored(pad::STICK, screen::STICK);
+        let stick_note = tr(if stick == "zeroing" {
+            "A stick near its centre reads as centred, so a worn stick doesn't creep. The drift check's own measure wins where it has one."
+        } else {
+            "Every movement of the sticks reaches the game."
+        });
+        option(rows, &tr("Stick Correction"), pad::STICK, screen::STICK, Some(&stick_note));
+        if dual_sense {
+            if crate::mac::settings::bool(feedback::TRIGGERS, true) {
+                trigger_check(rows);
+            }
+        } else {
+            // Said rather than hidden, so nobody looks for a switch that isn't there.
+            rows.actions(
+                &tr("Triggers that push back"),
+                Some(&tr("This controller can’t do it: L2 and R2 won’t get stiffer or click in games. It needs a PS5 controller.")),
+                &[],
+            );
+        }
+    });
+    section(ui, None, None, popup, drift_check);
+}
+
+/// `TriggerCheck`: "Feel the triggers".
+fn trigger_check(rows: &mut Rows) {
+    use crate::mac::controller::feedback;
+    let check = feedback::trigger_check();
+    let title = tr(if check.checking { "Press both triggers now" } else { "Feel the triggers" });
+    let note = match check.responded {
+        Some(false) => tr("The triggers didn’t respond. Connect the controller with a USB‑C cable, then try again."),
+        Some(true) if check.checking => tr("The right trigger clicks, the left one pushes back."),
+        _ => tr("Tightens both triggers for a few seconds, so you know they work."),
+    };
+    let playing = crate::mac::playing();
+    if rows.actions(&title, Some(&note), &[(&tr("Try"), !check.checking && !playing)]).is_some() {
+        feedback::check_triggers(playing);
+    }
+}
+
+/// `DriftCheck`: "Check if a stick moves by itself", and what the last check found.
+fn drift_check(rows: &mut Rows) {
+    use crate::mac::controller::pad;
+    let check = pad::drift_check();
+    let (left, right, model) = pad::saved_deadzone();
+    let fixed: Vec<(String, f32)> = [(tr("left"), left), (tr("right"), right)].into_iter().filter(|f| f.1 > 0.0).collect();
+    let note = if check.checking {
+        None
+    } else if check.was_touched() {
+        let kept = if fixed.is_empty() { String::new() } else { tr(" Your earlier fix stays on.") };
+        Some(trf("A stick was far off center. Let go of both sticks and check again. If it keeps happening, the stick needs cleaning or a repair.%@", &[&kept]))
+    } else if fixed.is_empty() {
+        Some(if check.drift.is_some() {
+            tr("Both sticks rest at center. Nothing to fix.")
+        } else {
+            tr("Finds a stick that drifts and makes games ignore it.")
+        })
+    } else {
+        let on = model.map_or(String::new(), |m| trf(" on every %@", &[&m]));
+        let capped = fixed.iter().any(|f| f.1 >= pad::MAX_DEADZONE);
+        let mut lines: Vec<String> = fixed
+            .iter()
+            .map(|(stick, dz)| {
+                if *dz >= pad::MAX_DEADZONE {
+                    trf(
+                        "PPlayer ignores the first 30%% of the %@ stick’s travel%@, which may not stop all of the movement. Cleaning around the stick or a repair usually fixes it.",
+                        &[stick, &on],
+                    )
+                } else {
+                    trf("PPlayer ignores tiny movements of the %@ stick%@ (up to %@ of a push).", &[stick, &on, &format!("{}%", (dz * 100.0).round())])
+                }
+            })
+            .collect();
+        if !capped {
+            lines.push(tr("If games still move on their own, check again."));
+        }
+        Some(lines.join(" "))
+    };
+    let title = tr(if check.checking { "Let go of both sticks…" } else { "Check if a stick moves by itself" });
+    let (fix_off, check_title) = (tr("Turn Off Fix"), tr("Check"));
+    let mut buttons = Vec::new();
+    if !fixed.is_empty() && !check.checking {
+        buttons.push((fix_off.as_str(), true));
+    }
+    buttons.push((check_title.as_str(), !check.checking));
+    match rows.actions(&title, note.as_deref(), &buttons) {
+        Some(i) if buttons[i].0 == fix_off => pad::reset_deadzone(),
+        Some(_) => pad::check_drift(),
+        None => {}
+    }
+}
+
+fn open_url(url: &str) {
+    if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(url)) {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
+    }
 }
 
 // MARK: Sound
