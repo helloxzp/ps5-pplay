@@ -741,6 +741,42 @@ impl App {
         json!({ "readout": self.readout(status, notice.is_some(), true), "controls": controls })
     }
 
+    /// The menu bar's Game menu (`StreamMenu` in CouchjetApp.swift), as `menubar` takes it.
+    ///
+    /// ponytail: Controller Feedback and Mute When in the Background aren't carried over yet
+    /// (nothing here applies them); the microphone and Picture in Picture are shown off.
+    pub fn game_menu(&self) -> Value {
+        let picture = self.picture_menu(&self.quality(), self.bitrate());
+        let part = |id: &str| {
+            picture[0]["items"].as_array().and_then(|items| items.iter().find(|i| i["id"] == id)).cloned().unwrap_or(Value::Null)
+        };
+        let live = self.session.is_some() && !self.turning_off;
+        let v = self.volume();
+        let chosen = volume_steps().into_iter().enumerate().min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|(i, _)| i);
+        json!([
+            { "items": [
+                { "id": "end", "title": tr("Stop Playing"), "key": ".", "enabled": !self.turning_off },
+                { "id": "end.rest", "title": trf("Stop and Turn Off %@", &[&self.name]), "key": ".", "mods": ["cmd", "shift"],
+                  "enabled": live },
+            ] },
+            { "items": [
+                { "id": "mic", "title": tr("Turn On Microphone"), "key": "m", "mods": ["cmd", "shift"], "enabled": false },
+            ] },
+            { "items": [part("picture.color"), part("picture.fit"), part("picture.enhancement"), part("picture.monitor")] },
+            { "items": [
+                { "id": "volume", "title": tr("Volume Settings"), "submenu": [{ "items":
+                    volume_steps().iter().enumerate().map(|(i, step)| json!({
+                        "id": format!("volume.{i}"), "title": format!("{step:.1}x"), "checked": Some(i) == chosen,
+                    })).collect::<Vec<_>>() }] },
+                { "id": "mute", "title": tr("Mute Game Sound"), "checked": self.muted(), "key": "m", "mods": ["cmd", "ctrl"] },
+            ] },
+            { "items": [
+                { "id": "menu", "title": tr("Quick Menu"), "key": "k", "enabled": self.playing_since.is_some() && self.switching_to.is_none() },
+                { "id": "pip", "title": tr("Enter Picture in Picture"), "key": "p", "mods": ["cmd", "opt"], "enabled": false },
+            ] },
+        ])
+    }
+
     /// QuickMenu.swift `pictureMenu`: one submenu per kind, from the settings as it opens.
     fn picture_menu(&self, quality: &str, bitrate: Option<i64>) -> Value {
         let (built_in, screen_hdr) = self.window.screen();

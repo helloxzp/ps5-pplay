@@ -5,6 +5,7 @@
 //! thread forwards the session's events here (`run_on_main`), and the overlay's buttons report
 //! from the thread that draws.
 
+mod menubar;
 mod pad;
 mod screen;
 mod settings;
@@ -17,10 +18,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, sel};
-use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSMenuItem};
-use objc2_foundation::NSString;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 use rp_core::{Codec, RegistFile, Session, SessionConfig, SessionEvent};
 use rp_media::apple::VtMetalSink;
 use rp_media::apple::window::run_on_main;
@@ -60,7 +59,6 @@ pub fn run(target: Target) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("the app must start on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-    app.setMainMenu(Some(&menu(mtm)));
     // 16:9.5 gave way to 16:9 (2026-12-13): a picture kept as it was chosen.
     if settings::string(settings::PICTURE_FIT, "fit") == "16:9.5" {
         settings::set_string(settings::PICTURE_FIT, "16:9");
@@ -139,6 +137,14 @@ pub fn run(target: Target) -> Result<(), String> {
     with_app(|app| {
         app.apply_sound();
         app.publish();
+    });
+    menubar::install(mtm, menubar::Hooks {
+        pick: |id| with_app(|app| app.action(id)),
+        game: || {
+            let mut sections = serde_json::Value::Null;
+            with_app(|app| sections = app.game_menu());
+            sections
+        },
     });
     #[allow(deprecated)] // no non-deprecated call forces activation
     app.activateIgnoringOtherApps(true);
@@ -233,35 +239,4 @@ fn on_window(event: Event) {
         }
         Event::Closed => app.stop(),
     });
-}
-
-/// The menu bar: Quit (⌘Q, which ends the session first) and Enter Full Screen (⌃⌘F).
-fn menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
-    let item = |title: &str, action, key: &str| {
-        // SAFETY: plain initialiser; the actions go up the responder chain.
-        unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                NSMenuItem::alloc(mtm),
-                &NSString::from_str(title),
-                Some(action),
-                &NSString::from_str(key),
-            )
-        }
-    };
-    let bar = NSMenu::new(mtm);
-    let app_item = NSMenuItem::new(mtm);
-    let app_menu = NSMenu::new(mtm);
-    app_menu.addItem(&item("Quit Couchjet", sel!(performClose:), "q"));
-    app_item.setSubmenu(Some(&app_menu));
-    bar.addItem(&app_item);
-    let view_item = NSMenuItem::new(mtm);
-    let view_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("View"));
-    let full = item("Enter Full Screen", sel!(toggleFullScreen:), "f");
-    full.setKeyEquivalentModifierMask(
-        objc2_app_kit::NSEventModifierFlags::Command | objc2_app_kit::NSEventModifierFlags::Control,
-    );
-    view_menu.addItem(&full);
-    view_item.setSubmenu(Some(&view_menu));
-    bar.addItem(&view_item);
-    bar
 }

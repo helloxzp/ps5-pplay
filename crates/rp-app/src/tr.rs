@@ -21,6 +21,12 @@ pub fn trf(key: &str, args: &[&dyn Display]) -> String {
     fill(&tr(key), args)
 }
 
+/// AppKit's own menu words, which SwiftUI took from the system and the catalog doesn't hold:
+/// `zh` where the catalog speaks the person's language (Simplified Chinese, its one), else `en`.
+pub fn system(en: &str, zh: &str) -> String {
+    if TABLE.is_empty() { en } else { zh }.to_owned()
+}
+
 /// The catalog's strings for the first of `languages` it has ("zh-Hans-CN" takes "zh-Hans").
 fn table(catalog: &str, languages: &[String]) -> HashMap<String, String> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(catalog) else { return HashMap::new() };
