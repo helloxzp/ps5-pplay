@@ -25,7 +25,7 @@ use objc2_game_controller::{
     GCHapticsLocalityHandles, GCHapticsLocalityLeftHandle, GCHapticsLocalityRightHandle,
 };
 use objc2::AnyThread;
-use rp_core::Session;
+use crate::mac::stream::source::Stream;
 use rp_proto::feedback::{Rumble, TriggerEffect, TriggerEffects};
 
 use crate::mac::settings::{bool as setting, string};
@@ -51,9 +51,8 @@ fn level(switch: &str, strength: &str) -> f32 {
 
 /// What the session does with a DualSense on USB: its own haptics at the vibration's strength,
 /// or none (then the game's vibration comes as rumble). On a new session and as it changes.
-pub fn apply_session(session: &Session) {
-    session.set_haptics_enabled(setting(HAPTICS, true));
-    session.set_haptics_gain(scale(VIBRATION_STRENGTH));
+pub fn apply_session(session: &dyn Stream) {
+    session.set_haptics(setting(HAPTICS, true), scale(VIBRATION_STRENGTH));
 }
 
 /// One haptic engine per handle (or one for both), kept for the pad's lifetime as Apple

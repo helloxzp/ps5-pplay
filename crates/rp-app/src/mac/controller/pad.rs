@@ -17,21 +17,21 @@ use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCControllerElement, GCDualSenseGamepad, GCDualShockGamepad,
     GCExtendedGamepad, GCMotion, GCSystemGestureState, GCXboxGamepad,
 };
-use rp_core::Session;
+use crate::mac::stream::source::Stream;
 
 use super::buttons;
 use rp_core::pad::{Finger, PadTrack};
 use rp_media::apple::window::run_on_main;
 use rp_proto::controller::*;
 
-/// The session the controllers drive, while there is one.
-static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+/// The stream the controllers drive, while there is one.
+static SESSION: Mutex<Option<Arc<dyn Stream>>> = Mutex::new(None);
 /// The pad's last reading, and the buttons the screen holds down on top of it (`tap`).
 static PAD: Mutex<(Option<Reading>, u32)> = Mutex::new((None, 0));
 /// The stream's touch ids and fused pose.
 static TRACK: Mutex<Option<PadTrack>> = Mutex::new(None);
 
-pub fn set_session(session: Option<Arc<Session>>) {
+pub fn set_session(session: Option<Arc<dyn Stream>>) {
     *TRACK.lock().unwrap_or_else(|e| e.into_inner()) = session.as_ref().map(|_| PadTrack::default());
     *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = session;
 }
@@ -86,7 +86,8 @@ fn send() {
         (state.left_x, state.left_y) = ((x * 32767.0).round() as i16, (-y * 32767.0).round() as i16);
     }
     if let Some(track) = &mut *TRACK.lock().unwrap_or_else(|e| e.into_inner()) {
-        track.apply(&fingers, session.console(), motion, &mut state);
+        // A PlayStation maps the touchpad as its own; anything else as a PS5 does.
+        track.apply(&fingers, session.console().unwrap_or(rp_proto::discovery::Console::Ps5), motion, &mut state);
     }
     session.set_controller(&state);
 }

@@ -35,6 +35,7 @@ use rp_media::apple::window::run_on_main;
 use crate::tr;
 use controller::{feedback, pad};
 use screen::App;
+use stream::source::{self, Connect, Stream};
 use stream::{cover, screen, window};
 use window::{Event, StreamWindow};
 
@@ -138,7 +139,8 @@ pub(crate) fn playing() -> bool {
 /// Opens the stream window and starts the session into it. Main thread.
 pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> {
     let window = StreamWindow::open(mtm, &target.name, 1280.0, 720.0, on_window);
-    let (mut session, mut clip_stop, mut config, mut ps5) = (None, None, None, true);
+    let (stream, connect): (Arc<dyn Stream>, Option<Connect>);
+    let mut ps5 = true;
     // The console's own settings (Edit) over Settings › Picture, as a stream asks.
     let own = &target.profile;
     let asked_hdr = matches!(target.source, Source::Console { .. })
@@ -184,31 +186,32 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
             report::begin(model, &firmware, asked, vec![target.name.clone(), host.to_string()]);
             // A new game: its summary starts here and runs through restarts (Picture changes).
             *GAME.lock().unwrap_or_else(|e| e.into_inner()) = (host.to_string(), library::Summary::default());
-            session = Some(start_session(&window, cfg.clone())?);
-            config = Some(cfg);
+            let start: Connect = Box::new(move |window| start_session(window, cfg.clone()));
+            stream = start(&window)?;
+            connect = Some(start);
         }
         Source::Clip(path) => {
             let data = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
             // SAFETY: the window's own live CAMetalLayer; the sink retains it.
             let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
             let (stop, inbox) = mpsc::channel();
-            clip_stop = Some(stop);
             std::thread::Builder::new()
                 .name("rp-app-clip".into())
                 .spawn(move || play_clip(sink, &data, inbox))
                 .map_err(|e| format!("spawn: {e}"))?;
+            stream = Arc::new(source::Clip(Mutex::new(stop)));
+            connect = None;
         }
     }
     // The connecting screen until the first picture is in.
-    let cover = config
+    let cover = connect
         .as_ref()
         .and_then(|_| cover::CoverView::new(mtm, cover::Cover::Connecting { name: target.name.clone(), step: tr::tr("Connecting…"), waking: false }));
     window.cover(cover.as_ref().map(|c| c.view()));
 
     APP.set(Some(App {
         window,
-        session,
-        clip_stop,
+        stream: Some(stream),
         name: target.name,
         format: None,
         playing_since: None,
@@ -231,7 +234,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
         was_quick: false,
         in_front: true,
         cover,
-        config,
+        connect,
         ps5,
         stopping: false,
     }));
@@ -268,7 +271,7 @@ fn watch_activity() {
 }
 
 /// A session for `cfg` playing into `window`, its events driven to the main thread.
-pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result<Arc<Session>, String> {
+pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result<Arc<dyn Stream>, String> {
     // SAFETY: the window's own live CAMetalLayer; the sink retains it.
     let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
     let (tx, events) = mpsc::channel();
@@ -279,9 +282,9 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
         record: std::env::var_os("RP_RECORD").map(Into::into),
         ..Default::default()
     };
-    let started = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
+    let started: Arc<dyn Stream> = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
     pad::set_session(Some(Arc::clone(&started)));
-    feedback::apply_session(&started);
+    feedback::apply_session(started.as_ref());
     std::thread::Builder::new()
         .name("rp-app-session".into())
         .spawn(move || drive(events))

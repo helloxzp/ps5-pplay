@@ -9,14 +9,14 @@
 //! restarting the stream (it applies from the next stream).
 
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use rp_core::{Fix, Grade, NetCheck, Picture, Session, SessionStats};
+use rp_core::{Fix, Grade, NetCheck, Picture, SessionStats};
 use rp_media::apple::window::run_on_main;
 use rp_proto::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
 use serde_json::{Value, json};
 
+use super::source::{Connect, Stream};
 use super::window::StreamWindow;
 use crate::mac::controller::{feedback, pad};
 use crate::mac::{settings, symbols, with_app};
@@ -169,10 +169,8 @@ pub(in crate::mac) fn picture(quality: &str) -> Picture {
 /// The stream screen's state, on the main thread.
 pub(in crate::mac) struct App {
     pub window: StreamWindow,
-    /// None for a clip.
-    pub session: Option<Arc<Session>>,
-    /// A clip's stop.
-    pub clip_stop: Option<Sender<()>>,
+    /// What plays in the window, while it runs.
+    pub stream: Option<Arc<dyn Stream>>,
     pub name: String,
     /// `session.format?.summary`, once the stream runs.
     pub format: Option<String>,
@@ -209,8 +207,8 @@ pub(in crate::mac) struct App {
     pub in_front: bool,
     /// Over the picture while there's no game to see: connecting, reconnecting, failed.
     pub cover: Option<super::cover::CoverView>,
-    /// What the session was started with, to try again; none for a clip.
-    pub config: Option<rp_core::SessionConfig>,
+    /// Starts the stream again (Try Again); none for a clip, which closes when it ends.
+    pub connect: Option<Connect>,
     /// For the failure's wording (`ConsoleModel`).
     pub ps5: bool,
     /// The person ended it (Stop, Turn Off, the window closed): the end closes the app, not a
@@ -364,10 +362,9 @@ impl App {
     /// `setGameSound`: Mute Game Sound, or Mute When in the Background while another app is in
     /// front.
     pub fn apply_sound(&self) {
-        if let Some(session) = &self.session {
+        if let Some(stream) = &self.stream {
             let away = !self.in_front && settings::bool(settings::MUTE_IN_BACKGROUND, false);
-            session.set_audio_muted(self.muted() || away);
-            session.set_audio_volume(self.volume() as f32);
+            stream.set_sound(self.muted() || away, self.volume() as f32);
         }
     }
 
@@ -598,12 +595,12 @@ impl App {
     /// `restart(switchingTo:)`: the stream restarts into `asked`, "Switching to `name`…" over it
     /// until the new picture arrives (`on_streaming`). False, and a notice, when refused.
     fn restart(&mut self, asked: rp_core::Picture, name: String) -> bool {
-        let Some(session) = &self.session else { return false };
+        let Some(stream) = &self.stream else { return false };
         if self.switching_to.is_some() {
             return false;
         }
         self.details_open = false;
-        match session.change_picture(asked) {
+        match stream.change_picture(asked) {
             Ok(()) => {
                 self.switching_to = Some(name);
                 true
@@ -620,15 +617,13 @@ impl App {
     /// with none running (on the failure screen).
     pub fn stop(&mut self) {
         self.stopping = true;
-        if let Some(session) = &self.session {
-            session.stop();
+        if let Some(stream) = &self.stream {
+            stream.stop();
             // Cancelled while connecting: the library comes back at once. The session can take a
             // few seconds to let go (a connect under way runs out first); its window closes then.
             if self.playing_since.is_none() && crate::mac::library::show() {
                 self.window.window.orderOut(None);
             }
-        } else if let Some(stop) = &self.clip_stop {
-            let _ = stop.send(());
         } else {
             run_on_main(crate::mac::stream_closed);
         }
@@ -673,8 +668,8 @@ impl App {
     /// The session ended: closed if the person ended it, else why it ended, with Try Again.
     pub fn on_ended(&mut self, error: Option<rp_core::SessionError>) {
         use rp_core::SessionError as E;
-        self.session = None;
-        if self.stopping || self.config.is_none() {
+        self.stream = None;
+        if self.stopping || self.connect.is_none() {
             return run_on_main(crate::mac::stream_closed);
         }
         let name = &self.name;
@@ -720,10 +715,10 @@ impl App {
             "arrived" => self.hide_cover(),
             "cancel" | "close" => self.stop(),
             "retry" => {
-                let Some(cfg) = self.config.clone() else { return };
-                match crate::mac::start_session(&self.window, cfg) {
-                    Ok(session) => {
-                        self.session = Some(session);
+                let Some(connect) = &self.connect else { return };
+                match connect(&self.window) {
+                    Ok(stream) => {
+                        self.stream = Some(stream);
                         self.playing_since = None;
                         self.format = None;
                         self.on_connecting(false);
@@ -738,14 +733,13 @@ impl App {
 
     /// `endAndRest`: the console to rest mode, then the session ends.
     fn end_and_rest(&mut self) {
-        let Some(session) = self.session.clone() else { return self.stop() };
+        let Some(stream) = self.stream.clone() else { return self.stop() };
         self.stopping = true;
         self.turning_off = true;
         self.turn_off_error = None;
         self.publish();
         std::thread::spawn(move || {
-            if let Err(e) = session.rest() {
-                let text = e.to_string();
+            if let Err(text) = stream.rest() {
                 run_on_main(move || {
                     with_app(|app| {
                         app.turning_off = false;
@@ -1067,7 +1061,7 @@ impl App {
         let part = |id: &str| {
             picture[0]["items"].as_array().and_then(|items| items.iter().find(|i| i["id"] == id)).cloned().unwrap_or(Value::Null)
         };
-        let live = self.session.is_some() && !self.turning_off;
+        let live = self.stream.is_some() && !self.turning_off;
         let v = self.volume();
         let chosen = volume_steps().into_iter().enumerate().min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|(i, _)| i);
         json!([
@@ -1099,7 +1093,7 @@ impl App {
     /// QuickMenu.swift `pictureMenu`: one submenu per kind, from the settings as it opens.
     fn picture_menu(&self, quality: &str, bitrate: Option<i64>) -> Value {
         let (built_in, screen_hdr) = self.window.screen();
-        let ps5 = self.session.as_ref().is_some_and(|s| s.console() == rp_proto::discovery::Console::Ps5);
+        let ps5 = self.stream.as_ref().is_some_and(|s| s.console() == Some(rp_proto::discovery::Console::Ps5));
         let stream_hdr = self.format.as_deref().is_some_and(|f| f.ends_with("HDR"));
         let submenu = |id: &str, title: String, icon: Option<&str>, sections: Value| {
             json!({ "id": id, "title": title, "icon": icon, "submenu": sections })
@@ -1159,8 +1153,8 @@ impl App {
         }
         // Vibration and the triggers at their new level, now.
         if key == feedback::HAPTICS || key == feedback::TRIGGERS {
-            if let Some(session) = &self.session {
-                feedback::apply_session(session);
+            if let Some(stream) = &self.stream {
+                feedback::apply_session(stream.as_ref());
             }
             feedback::reapply();
         }
@@ -1177,7 +1171,7 @@ impl App {
     /// `followHDRSetting`: a live stream restarts into HDR, or out of it, when that changes what
     /// it shows.
     fn follow_hdr_setting(&mut self, on: bool) {
-        let ps5 = self.session.as_ref().is_some_and(|s| s.console() == rp_proto::discovery::Console::Ps5);
+        let ps5 = self.stream.as_ref().is_some_and(|s| s.console() == Some(rp_proto::discovery::Console::Ps5));
         let shows = on && ps5 && self.window.screen().1;
         if shows == self.asked_hdr {
             return;
