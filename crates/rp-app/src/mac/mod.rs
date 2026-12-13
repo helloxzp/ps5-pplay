@@ -6,6 +6,7 @@
 //! from the thread that draws.
 
 mod bluetooth;
+mod dualsense;
 mod menubar;
 mod pad;
 mod screen;

@@ -73,11 +73,17 @@ pub fn battery() -> Option<Battery> {
         let name = controller.vendorName().map_or_else(|| crate::tr::tr("Controller"), |n| n.to_string());
         let battery = controller.battery();
         let state = battery.as_ref().map_or(GCDeviceBatteryState::Unknown, |b| b.batteryState());
-        let level = match &battery {
-            Some(b) if state != GCDeviceBatteryState::Unknown => b.batteryLevel(),
-            _ => super::bluetooth::level(&name)?,
-        };
-        Some(Battery { name, level, charging: state == GCDeviceBatteryState::Charging })
+        match &battery {
+            Some(b) if state != GCDeviceBatteryState::Unknown => {
+                Some(Battery { name, level: b.batteryLevel(), charging: state == GCDeviceBatteryState::Charging })
+            }
+            // A DualSense says so in its own reports (`dualsense`).
+            _ if kind(controller, true) => {
+                let (level, charging) = super::dualsense::battery()?;
+                Some(Battery { name, level, charging })
+            }
+            _ => Some(Battery { name: name.clone(), level: super::bluetooth::level(&name)?, charging: false }),
+        }
     }
 }
 
@@ -101,10 +107,11 @@ fn log_batteries() {
             let name = c.vendorName().map(|n| n.to_string()).unwrap_or_default();
             let b = c.battery();
             eprintln!(
-                "rp-app: pad {name:?}: level {:?}, state {:?}, bluetooth {:?}",
+                "rp-app: pad {name:?}: level {:?}, state {:?}, bluetooth {:?}, dualsense {:?}",
                 b.as_ref().map(|b| b.batteryLevel()),
                 b.as_ref().map(|b| b.batteryState().0),
                 super::bluetooth::level(&name),
+                super::dualsense::battery(),
             );
         }
     }
@@ -114,6 +121,7 @@ fn log_batteries() {
 pub fn watch() {
     // SAFETY: a class property, set before any controller is used.
     unsafe { GCController::setShouldMonitorBackgroundEvents(true) };
+    super::dualsense::watch();
     std::thread::spawn(|| {
         let mut second = 0u64;
         loop {
