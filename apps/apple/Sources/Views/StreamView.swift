@@ -164,12 +164,12 @@ struct StreamView: View {
         // and hidden again at once; `TitleBarMoments` covers a container AppKit makes anew.
         guard let container = close?.superview?.superview else { return }
         container.isHidden = own
+        // At once, in the same transaction: a turn of the run loop later the strip had been on
+        // screen for a frame (a flash as the window came back from the Dock).
         titleBarWatch.watch = own ? container.observe(\.isHidden) { view, _ in
             guard !view.isHidden else { return }
-            DispatchQueue.main.async {
-                FileHandle.standardError.write(Data("title bar shown again over the picture: hidden\n".utf8))
-                view.isHidden = true
-            }
+            view.isHidden = true
+            FileHandle.standardError.write(Data("title bar shown again over the picture: hidden\n".utf8))
         } : nil
     }
 
