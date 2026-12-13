@@ -2,7 +2,7 @@
 //! default console, remove), and LibraryView's window. The page itself is drawn in [`view`].
 //!
 //! ponytail: not carried over yet, each where Library.swift has it: setup through the account
-//! and play over the internet, Quick Launch, and the first-launch page.
+//! and play over the internet.
 
 mod add;
 mod consoles;
@@ -55,6 +55,8 @@ struct Library {
     welcome: bool,
     /// A console just added, whose setup opens once Add's sheet has gone (`pairingAfterAdd`).
     set_up_after_add: Option<String>,
+    /// The default console was played this launch, or Quick Launch did it (`playedDefault`).
+    played_default: bool,
 }
 
 impl Library {
@@ -91,7 +93,14 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
     // The first launch says what the console needs before anything touches the network.
     let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
-    window.show();
+    // Settings › Quick Launch, with a default console set up: the game opens straight away,
+    // without waiting for the search, and the library stays out of sight until it closes.
+    let quick = default
+        .clone()
+        .filter(|id| settings::bool(settings::QUICK_LAUNCH, true) && consoles.iter().any(|c| &c.id == id && c.paired));
+    if quick.is_none() {
+        window.show();
+    }
     LIBRARY.set(Some(Library {
         window,
         consoles,
@@ -111,9 +120,29 @@ pub(super) fn open(mtm: MainThreadMarker) {
         denied: false,
         welcome,
         set_up_after_add: None,
+        played_default: quick.is_some(),
     }));
+    if let Some(id) = quick {
+        play(&id);
+    }
     if !welcome {
         scan();
+    }
+}
+
+/// `playDefaultOnce`: once per launch, after the first search, plays the default console if it
+/// is set up and answered on this network (asleep is fine: playing wakes it).
+fn play_default_once() {
+    let id = with(|l| {
+        if std::mem::replace(&mut l.played_default, true) {
+            return None;
+        }
+        let id = l.default.as_ref()?;
+        l.consoles.iter().find(|c| &c.id == id && c.paired && c.state != State::Unreachable).map(|c| c.id.clone())
+    })
+    .flatten();
+    if let Some(id) = id {
+        play(&id);
     }
 }
 
@@ -132,9 +161,6 @@ pub(super) fn show() -> bool {
     shown
 }
 
-/// Closing the library with no game open quits.
-// ponytail: the SwiftUI app stays open and the Dock brings the window back; that needs an app
-// delegate.
 impl Library {
     fn selected(&self) -> Option<&Console> {
         self.selection.as_ref().and_then(|id| self.consoles.iter().find(|c| &c.id == id))
@@ -205,6 +231,7 @@ fn settle(found: Vec<consoles::Console>, ok: bool, asked: Vec<Console>) {
             run_on_main(scan);
         });
     }
+    play_default_once();
     test_connection();
 }
 
@@ -538,8 +565,12 @@ fn play(id: &str) {
     .flatten() else {
         return;
     };
-    // ponytail: no setup sheet yet; a console without its pairing isn't offered Play.
-    let (Some(regist), Ok(host)) = (consoles::regist(&console), console.address.parse()) else { return };
+    // A console without its pairing goes to setup instead (`requestPlay`).
+    let Some(regist) = consoles::regist(&console) else {
+        act(Act::SetUp(console.id));
+        return;
+    };
+    let Ok(host) = console.address.parse() else { return };
     let target = super::Target { source: super::Source::Console { host, regist }, name: console.name.clone() };
     if let Err(e) = super::play(mtm, target) {
         eprintln!("play: {e}");
