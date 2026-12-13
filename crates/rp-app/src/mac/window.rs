@@ -171,6 +171,21 @@ impl PictureView {
         };
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
+        // Until the presenter draws at the new size (the next frame), the layer shows the last
+        // drawable. Fit's drawable has the view's shape: stretched over a step of a resize it is
+        // a frame barely off, where fitted it left black edges as the window widened (a 24-point
+        // snap). A fixed shape is narrower than the view and must stay fitted.
+        // SAFETY: Core Animation's constants.
+        let gravity = unsafe {
+            if fit == crate::picture::Fit::Fit {
+                objc2_quartz_core::kCAGravityResize
+            } else {
+                objc2_quartz_core::kCAGravityResizeAspect
+            }
+        };
+        if *layer.contentsGravity() != *gravity {
+            layer.setContentsGravity(gravity);
+        }
         // Only on a real change: layout runs far more often than the size changes.
         if layer.drawableSize() != CGSize::new(w, h) {
             layer.setDrawableSize(CGSize::new(w, h));
@@ -242,7 +257,7 @@ struct DelegateIvars {
 }
 
 /// The smallest the window goes: the bar and the window's buttons still fit, at 16:9.
-const MIN_SIZE: CGSize = CGSize { width: 640.0, height: 360.0 };
+const MIN_SIZE: CGSize = CGSize { width: 960.0, height: 540.0 };
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements; no Drop.
