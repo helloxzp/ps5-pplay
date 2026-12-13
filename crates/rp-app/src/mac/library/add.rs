@@ -1,7 +1,6 @@
 //! Add PlayStation (`AddConsoleSheet`): a sheet over the library that takes an IP address and
 //! asks that address whether a console is there.
-//!
-//! ponytail: once added, setup (`PairingSheet`) doesn't open after it; Set Up… in its menu does.
+//! A console added that isn't set up yet goes on to setup (`PairingSheet`).
 
 use egui::Rect;
 
@@ -79,6 +78,10 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
     });
     if !shown {
         l.adding = None;
+        // The console just added and not set up yet: its setup comes next.
+        if let Some(id) = l.set_up_after_add.take() {
+            l.setting_up = Some(super::setup::Setup::new(id));
+        }
     }
     if let Some(address) = probe {
         super::act(super::Act::Probe(address));
@@ -99,8 +102,14 @@ pub(super) fn answered(l: &mut Library, address: &str, found: Option<super::Cons
     };
     add.fade.close();
     l.consoles = super::consoles::merge(std::slice::from_ref(&found), &l.consoles, &[], &[]);
-    let added = l.consoles.iter().find(|c| c.id == found.id || c.address == found.address).map(|c| c.id.clone());
-    l.selection = added.or(l.selection.take());
+    let added = l.consoles.iter().find(|c| c.id == found.id || c.address == found.address);
+    l.set_up_after_add = added.filter(|c| !c.paired).map(|c| c.id.clone());
+    l.selection = added.map(|c| c.id.clone()).or(l.selection.take());
+    // Added from the first-launch page: the library has a console now, so searching starts.
+    if l.welcome {
+        l.welcome = false;
+        crate::mac::settings::set_bool(crate::mac::settings::LIBRARY_WELCOMED, true);
+    }
     l.save();
 }
 

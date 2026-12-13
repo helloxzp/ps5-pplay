@@ -35,6 +35,8 @@ pub const LIBRARY_CONSOLES: &str = "library.consoles";
 pub const LIBRARY_SELECTION: &str = "library.selection";
 pub const LIBRARY_LAST_PLAYED: &str = "library.lastPlayed";
 pub const LIBRARY_DEFAULT: &str = "library.defaultConsole";
+/// The first-launch page was passed (`Library.welcomedKey`).
+pub const LIBRARY_WELCOMED: &str = "library.welcomed";
 /// Settings › Hide Library While Playing.
 pub const HIDE_LIBRARY: &str = "stream.hideLibrary";
 pub const FRAME_RATE: &str = "picture.frameRate";

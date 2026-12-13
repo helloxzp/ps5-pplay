@@ -51,6 +51,10 @@ struct Library {
     last_games: HashMap<String, Summary>,
     /// Local Network is off for this app, as the last search found.
     denied: bool,
+    /// The first-launch page is up (`needsWelcome`): no search until it is passed.
+    welcome: bool,
+    /// A console just added, whose setup opens once Add's sheet has gone (`pairingAfterAdd`).
+    set_up_after_add: Option<String>,
 }
 
 impl Library {
@@ -85,6 +89,8 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let selected = consoles.iter().find(|c| Some(&c.id) == selection.as_ref());
     let setting_up = selected.filter(|_| sheet == "setup").map(|c| setup::Setup::new(c.id.clone()));
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
+    // The first launch says what the console needs before anything touches the network.
+    let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
     window.show();
     LIBRARY.set(Some(Library {
         window,
@@ -103,8 +109,18 @@ pub(super) fn open(mtm: MainThreadMarker) {
         editing,
         last_games: HashMap::new(),
         denied: false,
+        welcome,
+        set_up_after_add: None,
     }));
-    scan();
+    if !welcome {
+        scan();
+    }
+}
+
+/// `finishWelcome`: from here on the library searches as it opens.
+fn finish_welcome() {
+    settings::set_bool(settings::LIBRARY_WELCOMED, true);
+    with(|l| l.welcome = false);
 }
 
 /// A game ended: the library comes back if it is there (`showLibraryWindow`), and looks again.
@@ -143,7 +159,8 @@ impl Library {
 /// `scan`: this network asked in the background; the answers folded in on the main thread.
 fn scan() {
     let Some(asked) = with(|l| {
-        if l.scanning {
+        // Nothing touches the network before the first-launch page is passed.
+        if l.scanning || l.welcome {
             return None;
         }
         l.scanning = true;
@@ -249,6 +266,8 @@ enum Act {
     ToggleDefault(String),
     Remove(String),
     SearchAgain,
+    /// The first-launch page's Search This Network.
+    Welcome,
     /// Add PlayStation's sheet.
     Add,
     /// The sheet's address asked.
@@ -338,6 +357,10 @@ fn act(a: Act) {
             });
         }
         Act::SearchAgain => scan(),
+        Act::Welcome => {
+            finish_welcome();
+            scan();
+        }
         Act::Add => {
             with(|l| {
                 if !l.sheet_open() {

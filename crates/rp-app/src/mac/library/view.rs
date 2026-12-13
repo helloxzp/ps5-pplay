@@ -433,7 +433,17 @@ fn finding(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     } else {
         vec![("again", &again), ("add", &add)]
     };
-    let screen = if l.denied {
+    // The first launch: what the console needs, and that the system's question comes next.
+    let (find, search) = (tr("Find your PlayStation"), tr("Search This Network"));
+    let welcome_steps = [
+        steps[0].clone(),
+        steps[1].clone(),
+        steps[2].clone(),
+        ("hand.raised", tr("If you’re asked to let PPlayer find devices on your network, choose Allow.")),
+    ];
+    let screen = if l.welcome {
+        Message { title: &find, progress: None, message: None, steps: &welcome_steps, buttons: &[("welcome", &search)] }
+    } else if l.denied {
         // A way on if the system's answer was wrong, or was just changed.
         Message { title: &cant_see, progress: None, message: Some(&off), steps: &[], buttons: &[("settings", &open), ("again", &again)] }
     } else if l.scanned {
@@ -445,6 +455,7 @@ fn finding(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         Some("again") => act(Act::SearchAgain),
         Some("add") => act(Act::Add),
         Some("signin") => act(Act::SignIn),
+        Some("welcome") => act(Act::Welcome),
         Some("settings") => super::open_local_network_settings(),
         _ => {}
     }
