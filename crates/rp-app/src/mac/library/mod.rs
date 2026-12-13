@@ -23,7 +23,6 @@ use rp_media::apple::window::run_on_main;
 
 use super::host::HostWindow;
 use super::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
-use crate::tr::tr;
 use consoles::{Console, State};
 pub use profile::Profile;
 pub(super) use summary::Summary;
@@ -59,6 +58,8 @@ struct Library {
     set_up_after_add: Option<String>,
     /// The default console was played this launch, or Quick Launch did it (`playedDefault`).
     played_default: bool,
+    /// The console whose menu is open, and what its arrow points at.
+    menu: Option<(String, egui::Rect)>,
 }
 
 impl Library {
@@ -93,6 +94,9 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let selected = consoles.iter().find(|c| Some(&c.id) == selection.as_ref());
     let setting_up = selected.filter(|_| sheet == "setup").map(|c| setup::Setup::new(c.id.clone()));
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
+    let menu = selected
+        .filter(|_| sheet == "menu")
+        .map(|c| (c.id.clone(), egui::Rect::from_center_size(egui::pos2(300.0, 540.0), egui::vec2(1.0, 1.0))));
     // The first launch says what the console needs before anything touches the network.
     let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
     // Settings › Quick Launch, with a default console set up: the game opens straight away,
@@ -127,6 +131,8 @@ pub(super) fn open(mtm: MainThreadMarker) {
         welcome,
         set_up_after_add: None,
         played_default: quick.is_some(),
+        // `RP_SHEET=menu`: the console's menu, for screenshots.
+        menu,
     }));
     if let Some(id) = quick {
         play(&id);
@@ -294,8 +300,8 @@ fn wired() -> bool {
 enum Act {
     Select(String),
     Play(String),
-    /// The console's actions (`ConsoleActions`) at a point of the window.
-    Menu(String, (f64, f64)),
+    /// The console's menu, its arrow at this part of the window (`ConsoleActions`).
+    Menu(String, egui::Rect),
     ToggleDefault(String),
     Remove(String),
     SearchAgain,
@@ -333,45 +339,46 @@ fn choose(what: &str, at: (f64, f64)) {
     });
 }
 
-/// `ConsoleActions`. Those whose sheets aren't carried over show greyed.
-fn menu(id: String, at: (f64, f64)) {
-    let Some((view, default, paired)) = with(|l| {
-        let paired = l.consoles.iter().any(|c| c.id == id && c.paired);
-        (l.window.window.contentView(), l.default.as_ref() == Some(&id), paired)
-    }) else {
-        return;
-    };
-    let Some(view) = view else { return };
-    MENU_FOR.set(Some(id));
-    let rows = [
-        ("setup".into(), tr(if paired { "Set Up Again…" } else { "Set Up…" }), false),
-        (String::new(), String::new(), false),
-        ("default".into(), tr("Set as Default"), default),
-        ("edit".into(), tr("Edit…"), false),
-        ("remove".into(), tr("Remove from List"), false),
-        (String::new(), String::new(), false),
-        ("add".into(), tr("Add PlayStation…"), false),
-        ("import".into(), tr("Import PlayStations…"), false),
-        ("export".into(), tr("Export PlayStations…"), false),
-    ];
-    crate::mac::menubar::pop_up(&view, at, &rows, |pick| {
-        let Some(id) = MENU_FOR.take() else { return };
-        act(match pick {
-            "setup" => Act::SetUp(id),
-            "default" => Act::ToggleDefault(id),
-            "edit" => Act::Edit(id),
-            "remove" => Act::Remove(id),
-            "import" => Act::Import,
-            "export" => Act::Export,
-            _ => Act::Add,
-        });
+/// The console's menu, drawn as the stream bar's pop-up menu (`view::menu`).
+fn menu(id: String, anchor: egui::Rect) {
+    with(|l| {
+        l.menu = Some((id, anchor));
+        l.window.redraw();
     });
-    MENU_FOR.set(None);
 }
 
-thread_local! {
-    /// The console whose menu is up.
-    static MENU_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
+/// The menu's rows, in the bar's menu JSON: the console's profile, then the list's.
+fn menu_sections(l: &Library, id: &str) -> serde_json::Value {
+    use crate::tr::system;
+    let default = l.default.as_deref() == Some(id);
+    let paired = l.consoles.iter().any(|c| c.id == id && c.paired);
+    let row = |id: &str, en: &str, zh: &str, icon: &str| serde_json::json!({ "id": id, "title": system(en, zh), "icon": icon });
+    serde_json::json!([
+        { "items": [
+            row("edit", "Edit Profile", "编辑配置", "pencil"),
+            row("remove", "Delete Profile", "删除配置", "trash"),
+            if paired { row("setup", "Re-authenticate", "重新认证", "key") } else { row("setup", "Authenticate", "认证", "key") },
+            row("default", "Set as Default", "设为默认", if default { "star.fill" } else { "star" }),
+        ] },
+        { "items": [
+            row("add", "Add Profile", "添加配置", "plus"),
+            row("export", "Export Profiles", "导出配置", "square.and.arrow.up"),
+            row("import", "Import Profiles", "导入配置", "square.and.arrow.down"),
+        ] },
+    ])
+}
+
+/// A row of the console's menu chosen.
+fn menu_chosen(id: String, pick: &str) {
+    act(match pick {
+        "setup" => Act::SetUp(id),
+        "default" => Act::ToggleDefault(id),
+        "edit" => Act::Edit(id),
+        "remove" => Act::Remove(id),
+        "import" => Act::Import,
+        "export" => Act::Export,
+        _ => Act::Add,
+    });
 }
 
 fn act(a: Act) {

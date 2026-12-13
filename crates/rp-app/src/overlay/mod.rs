@@ -31,6 +31,22 @@ use objc2_quartz_core::CAMetalLayer;
 use link::Input;
 use rp_media::apple::overlay::Backdrop;
 
+/// The stream bar's pop-up menu (`PopMenu`) in another egui window: `sections` in the bar's menu
+/// JSON, below `anchor` with its arrow at it, `icons` its SF Symbols by name. The id chosen, and
+/// whether a press outside should close it.
+pub fn pop_menu(
+    ctx: &egui::Context,
+    id: egui::Id,
+    anchor: egui::Rect,
+    sections: &serde_json::Value,
+    view: egui::Vec2,
+    icons: &HashMap<String, (egui::TextureId, egui::Vec2)>,
+) -> (Option<String>, bool) {
+    let sections: Vec<popover::Section> = serde_json::from_value(sections.clone()).unwrap_or_default();
+    let o = menu::menu(ctx, id, anchor, &sections, view, popover::Edge::Below, icons);
+    (o.chosen, o.dismissed)
+}
+
 /// Makes every video sink from now on draw this overlay. Once is enough; again does nothing.
 pub fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();

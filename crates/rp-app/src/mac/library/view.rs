@@ -45,6 +45,33 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     super::add::draw(ui, rect, l);
     super::setup::draw(ui, rect, l);
     super::edit::draw(ui, rect, l);
+    menu(ui, rect, l);
+}
+
+/// The console's menu, as the stream bar's pop-up: its arrow at what opened it, the row under
+/// the pointer lit; a row chosen, a press outside or Escape closes it.
+fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
+    let Some((id, anchor)) = l.menu.clone() else { return };
+    let sections = super::menu_sections(l, &id);
+    // Its SF Symbols at the bar's size, made once and kept by `ui::symbol`.
+    let icons: std::collections::HashMap<String, (egui::TextureId, egui::Vec2)> = sections
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| s["items"].as_array().into_iter().flatten())
+        .filter_map(|row| row["icon"].as_str())
+        .filter_map(|name| Some((name.to_owned(), ui::symbol(ui.ctx(), name, BODY, SYMBOL_REGULAR)?)))
+        .collect();
+    let menu_id = egui::Id::unique("console.menu");
+    let (chosen, dismissed) = crate::overlay::pop_menu(ui.ctx(), menu_id, anchor, &sections, rect.size(), &icons);
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if chosen.is_some() || dismissed || escape {
+        l.menu = None;
+        ui.ctx().data_mut(|d| d.remove::<Vec<usize>>(menu_id.with("open")));
+    }
+    if let Some(pick) = chosen {
+        super::menu_chosen(id, &pick);
+    }
 }
 
 /// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
@@ -108,7 +135,7 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         }
         if response.secondary_clicked() {
             let at = response.interact_pointer_pos().unwrap_or(row.left_bottom());
-            act(Act::Menu(console.id.clone(), (at.x.into(), at.y.into())));
+            act(Act::Menu(console.id.clone(), Rect::from_center_size(at, vec2(1.0, 1.0))));
         }
         y += height + 2.0;
     }
@@ -180,7 +207,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     painter.circle_filled(more.center(), shown.height() / 2.0, fill);
     paint_symbol(ui, "ellipsis", TITLE3, SYMBOL_SEMIBOLD, more.center(), Color32::WHITE);
     if response.clicked() {
-        act(Act::Menu(c.id.clone(), (more.left().into(), (more.bottom() + 6.0).into())));
+        act(Act::Menu(c.id.clone(), more));
     }
 
     // Connection and Controller: side by side when they fit, stacked when narrow.
