@@ -234,7 +234,7 @@ fn notice_changes() {
     } else {
         return;
     };
-    super::with_app(|app| app.show_toast(notice.0, notice.1));
+    crate::mac::with_app(|app| app.show_toast(notice.0, notice.1));
 }
 
 /// Main thread: gives every gamepad not seen yet its handler.
@@ -394,8 +394,8 @@ pub const TOUCHPAD: &str = "controls.touchpad";
 pub const STICK: &str = "controls.stick.correction";
 
 /// Reads the settings `send` follows again. Main thread.
-pub(super) fn reload_options() {
-    use super::settings::{floats, string};
+pub(in crate::mac) fn reload_options() {
+    use crate::mac::settings::{floats, string};
     *OPTIONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Options {
         gyro: string(GYRO, "controller"),
         bias: floats(GYRO_BIAS),

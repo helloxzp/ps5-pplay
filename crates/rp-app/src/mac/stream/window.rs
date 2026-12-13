@@ -230,7 +230,7 @@ impl PictureView {
     /// VideoLayer.swift `place()`: the drawable's size and the part of it shown, for the view's
     /// size and the Picture Fit setting.
     fn place(&self) {
-        use super::settings::{self as s, int, string};
+        use crate::mac::settings::{self as s, int, string};
         let Some(layer) = self.layer().and_then(|l| l.downcast::<CAMetalLayer>().ok()) else { return };
         self.apply_keys(&layer);
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
@@ -279,7 +279,7 @@ impl PictureView {
     /// The keys rp-media reads off the layer every frame (VideoLayer.swift `update`,
     /// `applySharpen`, `applyGeneratedFrames`), from the settings and the window's screen.
     fn apply_keys(&self, layer: &CAMetalLayer) {
-        use super::settings::{self as s, bool, int};
+        use crate::mac::settings::{self as s, bool, int};
         use objc2_foundation::{NSNumber, NSObjectNSKeyValueCoding};
         let screen = self.window().and_then(|w| w.screen());
         // `NSScreen.isBuiltIn`.
@@ -605,10 +605,6 @@ impl StreamWindow {
 
     pub fn minimize(&self) {
         self.window.miniaturize(None);
-    }
-
-    pub fn is_full_screen(&self) -> bool {
-        self.window.styleMask().contains(NSWindowStyleMask::FullScreen)
     }
 
     /// `view` over the picture, sized with the window, taking the keys; `None` takes it away.

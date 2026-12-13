@@ -18,7 +18,8 @@ use rp_proto::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
 use serde_json::{Value, json};
 
 use super::window::StreamWindow;
-use super::{feedback, pad, settings, symbols, with_app};
+use crate::mac::controller::{feedback, pad};
+use crate::mac::{settings, symbols, with_app};
 use crate::overlay::link;
 use crate::tr::{tr, trf};
 
@@ -147,12 +148,12 @@ fn toggle(title: &str, key: &str, fallback: bool) -> Value {
 
 /// The request a quality makes of the console (`StreamQuality.resolution`, `highQuality`).
 /// ponytail: Automatic fits the screen in StreamView; here it asks for 1080p.
-pub(super) fn picture(quality: &str) -> Picture {
+pub(in crate::mac) fn picture(quality: &str) -> Picture {
     Picture { height: if quality == "light" { 540 } else { 1080 }, high_quality: quality == "sharp", hdr: false }
 }
 
 /// The stream screen's state, on the main thread.
-pub(super) struct App {
+pub(in crate::mac) struct App {
     pub window: StreamWindow,
     /// None for a clip.
     pub session: Option<Arc<Session>>,
@@ -660,7 +661,7 @@ impl App {
             "cancel" | "close" => self.stop(),
             "retry" => {
                 let Some(cfg) = self.config.clone() else { return };
-                match super::start_session(&self.window, cfg) {
+                match crate::mac::start_session(&self.window, cfg) {
                     Ok(session) => {
                         self.session = Some(session);
                         self.playing_since = None;

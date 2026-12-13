@@ -5,17 +5,12 @@
 //! thread forwards the session's events here (`run_on_main`), and the overlay's buttons report
 //! from the thread that draws.
 
-mod bluetooth;
-mod cover;
-mod dualsense;
-mod feedback;
+mod controller;
 mod host;
 mod menubar;
-mod pad;
-mod screen;
 mod settings;
+mod stream;
 mod symbols;
-pub mod window;
 
 use std::cell::RefCell;
 use std::net::IpAddr;
@@ -30,7 +25,9 @@ use rp_media::apple::VtMetalSink;
 use rp_media::apple::window::run_on_main;
 
 use crate::tr;
+use controller::{feedback, pad};
 use screen::App;
+use stream::{cover, screen, window};
 use window::{Event, StreamWindow};
 
 /// What the window plays.

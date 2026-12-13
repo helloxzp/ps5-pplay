@@ -19,7 +19,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
-use super::host::Host;
+use crate::mac::host::Host;
 use crate::tr::tr;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,7 +81,7 @@ impl CoverView {
 }
 
 fn report(id: &'static str) {
-    rp_media::apple::window::run_on_main(move || super::with_app(|app| app.cover_action(id)));
+    rp_media::apple::window::run_on_main(move || crate::mac::with_app(|app| app.cover_action(id)));
 }
 
 /// `Color.ink`.

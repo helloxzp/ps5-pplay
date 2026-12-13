@@ -28,7 +28,7 @@ use objc2::AnyThread;
 use rp_core::Session;
 use rp_proto::feedback::{Rumble, TriggerEffect, TriggerEffects};
 
-use super::settings::{bool as setting, string};
+use crate::mac::settings::{bool as setting, string};
 
 pub const HAPTICS: &str = "controls.haptics";
 pub const VIBRATION_STRENGTH: &str = "controls.haptics.strength";
