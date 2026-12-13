@@ -267,6 +267,8 @@ impl StreamWindow {
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
         window.setTitlebarAppearsTransparent(true);
+        // Black until the first picture, not the window's light grey.
+        window.setBackgroundColor(Some(&objc2_app_kit::NSColor::blackColor()));
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
         for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {

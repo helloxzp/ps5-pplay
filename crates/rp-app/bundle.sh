@@ -4,6 +4,11 @@
 # takes dev.couchjet.app (docs/mac-rust-app.md, phase 7).
 #
 #   crates/rp-app/bundle.sh [--release]
+#
+# Start it with `open`, not by running the executable from a terminal: macOS then asks Local
+# Network access for the app itself. Run from a terminal, the terminal's access applies, and
+# without it the console never answers ("no answer; sending wake-ups").
+#   open -n --env RP_VERBOSE=1 "tmp/rp-app/Couchjet RS.app" --args <console address> <pairing file>
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 profile=debug

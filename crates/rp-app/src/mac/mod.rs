@@ -128,7 +128,9 @@ pub fn run(target: Target) -> Result<(), String> {
 /// thread's commands to it, and ends the app when it ends.
 fn drive(cfg: SessionConfig, sink: VtMetalSink, inbox: Receiver<Command>) {
     let (tx, events) = mpsc::channel();
-    let session = Session::start(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink));
+    // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
+    let tuning = rp_core::Tuning { verbose: std::env::var_os("RP_VERBOSE").is_some(), ..Default::default() };
+    let session = Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning);
     loop {
         match events.recv_timeout(Duration::from_millis(50)) {
             Ok(SessionEvent::Ended { error }) => {
