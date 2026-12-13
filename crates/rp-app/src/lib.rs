@@ -6,6 +6,7 @@
 //! - [`mac`]: the Mac's stream window, AppKit through objc2, owned whole: no title bar of its
 //!   own, full screen, resizing (snapping to 16:9), the pointer.
 
+pub mod picture;
 pub mod snap;
 pub mod tr;
 

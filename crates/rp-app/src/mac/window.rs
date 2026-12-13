@@ -14,7 +14,7 @@ use objc2_app_kit::{
     NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 /// What the window reports to the app, on the main thread.
@@ -133,11 +133,40 @@ define_class!(
             if let (Some(window), Some(layer)) = (self.window(), self.layer()) {
                 layer.setContentsScale(window.backingScaleFactor());
             }
+            self.place();
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: CGSize) {
+            // SAFETY: NSView's own setFrameSize:.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.place();
         }
     }
 );
 
 impl PictureView {
+    /// VideoLayer.swift `place()`: the drawable's size and the part of it shown, for the view's
+    /// size and the Picture Fit setting.
+    fn place(&self) {
+        let Some(layer) = self.layer().and_then(|l| l.downcast::<CAMetalLayer>().ok()) else { return };
+        let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
+        let size = self.bounds().size;
+        let fit = crate::picture::Fit::from_setting(&super::settings::string(super::settings::PICTURE_FIT, "fit"));
+        let Some(((w, h), (x, y, cw, ch))) = crate::picture::layer((size.width, size.height), fit, scale) else { return };
+        objc2_quartz_core::CATransaction::begin();
+        objc2_quartz_core::CATransaction::setDisableActions(true);
+        // Only on a real change: layout runs far more often than the size changes.
+        if layer.drawableSize() != CGSize::new(w, h) {
+            layer.setDrawableSize(CGSize::new(w, h));
+        }
+        let shown = CGRect::new(CGPoint::new(x, y), CGSize::new(cw, ch));
+        if layer.contentsRect() != shown {
+            layer.setContentsRect(shown);
+        }
+        objc2_quartz_core::CATransaction::commit();
+    }
+
     fn moved(&self, event: &NSEvent) {
         let (x, y) = self.point(event);
         overlay(crate::overlay::link::Input::Moved { x, y });
@@ -210,9 +239,26 @@ define_class!(
         }
 
         #[unsafe(method(windowDidExitFullScreen:))]
-        fn did_exit(&self, _n: &NSNotification) {
+        fn did_exit(&self, n: &NSNotification) {
             send(Event::FullScreenMoving(false));
-            hide_title_bar_strip(&_n.object().and_then(|o| o.downcast::<NSWindow>().ok()));
+            hide_title_bar_strip(&window_of(n));
+        }
+
+        // When AppKit may have brought the title bar back (`TitleBarMoments`): the window coming
+        // to the front, a resize, the Dock.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn did_become_key(&self, n: &NSNotification) {
+            hide_title_bar_strip(&window_of(n));
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn did_resize(&self, n: &NSNotification) {
+            hide_title_bar_strip(&window_of(n));
+        }
+
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn did_deminiaturize(&self, n: &NSNotification) {
+            hide_title_bar_strip(&window_of(n));
         }
 
         #[unsafe(method(windowWillClose:))]
@@ -222,8 +268,47 @@ define_class!(
     }
 );
 
-/// The title bar's container (the strip's glass, empty here), which AppKit can put back over
-/// the picture: hidden, so the window can go straight to the display.
+fn window_of(n: &NSNotification) -> Option<Retained<NSWindow>> {
+    n.object().and_then(|o| o.downcast::<NSWindow>().ok())
+}
+
+define_class!(
+    /// Hides the title bar's container again the moment AppKit shows it (StreamView's
+    /// `titleBarWatch`): at once, in the same transaction, or the strip is on screen for a frame.
+    // SAFETY: NSObject has no subclassing requirements; no Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RPTitleBarWatch"]
+    struct TitleBarWatch;
+
+    impl TitleBarWatch {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(
+            &self,
+            _path: Option<&NSString>,
+            object: Option<&AnyObject>,
+            _change: Option<&AnyObject>,
+            _context: *mut std::ffi::c_void,
+        ) {
+            if let Some(view) = object.and_then(|o| o.downcast_ref::<NSView>())
+                && !view.isHidden()
+            {
+                view.setHidden(true);
+                eprintln!("title bar shown again over the picture: hidden");
+            }
+        }
+    }
+);
+
+thread_local! {
+    /// The watch, and the container it watches.
+    static WATCH: std::cell::RefCell<Option<(Retained<TitleBarWatch>, Retained<NSView>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The title bar's container (the strip's glass, empty here), which AppKit puts back over the
+/// picture now and then (the window coming to the front, a resize, the input method): hidden,
+/// and watched, so the window can go straight to the display.
 fn hide_title_bar_strip(window: &Option<Retained<NSWindow>>) {
     let Some(window) = window else { return };
     // SAFETY: plain view hierarchy reads on the main thread.
@@ -233,9 +318,30 @@ fn hide_title_bar_strip(window: &Option<Retained<NSWindow>>) {
             .and_then(|b| b.superview())
             .and_then(|v| v.superview())
     };
-    if let Some(strip) = strip {
-        strip.setHidden(true);
-    }
+    let Some(strip) = strip else { return };
+    strip.setHidden(true);
+    WATCH.with_borrow_mut(|watch| {
+        if watch.as_ref().is_some_and(|(_, watched)| *watched == strip) {
+            return;
+        }
+        let key = NSString::from_str("hidden");
+        // SAFETY: KVO on the main thread; the observer is removed before the container changes
+        // and outlives its registration (kept here).
+        unsafe {
+            if let Some((old, watched)) = watch.take() {
+                watched.removeObserver_forKeyPath(&old, &key);
+            }
+            let observer = TitleBarWatch::alloc(MainThreadMarker::from(&*strip)).set_ivars(());
+            let observer: Retained<TitleBarWatch> = msg_send![super(observer), init];
+            strip.addObserver_forKeyPath_options_context(
+                &observer,
+                &key,
+                objc2_foundation::NSKeyValueObservingOptions::New,
+                std::ptr::null_mut(),
+            );
+            *watch = Some((observer, strip));
+        }
+    });
 }
 
 /// The stream window. Main thread only; the window lives as long as this does.
@@ -289,6 +395,8 @@ impl StreamWindow {
         // sized to the view, and the layer sizes its drawables from its bounds and scale.
         let layer = CAMetalLayer::new();
         layer.setContentsScale(window.backingScaleFactor());
+        // SAFETY: a constant of Core Animation's.
+        layer.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspect });
         let as_layer: &CALayer = &layer;
         view.setLayer(Some(as_layer));
         view.setWantsLayer(true);

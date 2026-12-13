@@ -16,6 +16,7 @@ pub const SOUND_VOLUME: &str = "sound.volume";
 pub const KEYBOARD_MOUSE: &str = "controls.keyboardMouse";
 pub const PERFORMANCE_MONITOR: &str = "picture.performanceMonitor";
 pub const BAR_PINNED: &str = "stream.barPinned";
+pub const PICTURE_FIT: &str = "picture.fit";
 
 fn defaults() -> Option<Retained<NSUserDefaults>> {
     NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&NSString::from_str(DOMAIN)))
