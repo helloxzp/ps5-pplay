@@ -1,5 +1,6 @@
 //! The pages of Settings carried over: `PicturePage` (with `PictureOptionPickers`' rows),
-//! `SoundPage`, `LanguagePage` and `LicensesPage`, word for word.
+//! `ControllerPage`, `ButtonsPage`, `SoundPage`, `LanguagePage` and `LicensesPage`, word for
+//! word.
 
 use std::sync::OnceLock;
 
@@ -13,6 +14,7 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Optio
     match settings.page {
         Page::Picture => picture(ui, popup),
         Page::Controller => controller(ui, popup),
+        Page::Buttons => buttons_page(ui, settings, popup),
         Page::Sound => sound(ui, popup),
         Page::Language => language(ui, settings, popup),
         Page::Licenses => licenses(ui, settings, popup),
@@ -394,6 +396,62 @@ fn drift_check(rows: &mut Rows) {
 fn open_url(url: &str) {
     if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(url)) {
         objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+// MARK: Buttons
+
+/// `ButtonsPage`: what each button of a kind of controller does in games.
+// ponytail: Keyboard & Mouse isn't offered; keyboard and mouse play isn't carried over.
+fn buttons_page(ui: &mut egui::Ui, settings: &Settings, popup: &mut Option<Popup>) {
+    use crate::mac::controller::{buttons as b, pad};
+    let kind = settings.kind.clone().unwrap_or_else(|| pad::primary_kind().unwrap_or("dualSense").to_owned());
+    let mut map = b::saved(&kind);
+    let kinds = plain(&b::KINDS.iter().map(|k| (*k, b::kind_title(k))).collect::<Vec<_>>());
+    section(ui, None, None, popup, |rows| {
+        let note = tr("Choose what each button does in games. PPlayer’s menus keep the usual buttons.");
+        rows.picker(&tr("Controller"), Some(&note), "buttons.kind", &kind, &kinds);
+    });
+    let targets = plain(&b::TARGETS.iter().map(|t| (t.0, b::target_title(t.0))).collect::<Vec<_>>());
+    let row = |rows: &mut Rows, map: &b::Map, button: &str| {
+        let target = map.get(button);
+        let standard = b::standard(button);
+        let note = (target != standard).then(|| {
+            if standard == "off" { tr("Does nothing by default.") } else { trf("Normally %@.", &[&b::target_title(standard)]) }
+        });
+        rows.picker(&b::name(&kind, button), note.as_deref(), &format!("buttons.{kind}.{button}"), target, &targets);
+    };
+    let all = b::buttons(&kind);
+    let mut save = false;
+    section(ui, None, None, popup, |rows| {
+        if kind == "xbox" || kind == "other" {
+            let on = map.nintendo();
+            let note = tr("Swaps A with B and X with Y, for controllers with A on the right.");
+            if rows.switch(&tr("Nintendo layout"), &note, "buttons.nintendo", on) {
+                map.set_nintendo(!on);
+                save = true;
+            }
+        }
+        for button in all.iter().filter(|b| !b::PADDLES.contains(b)) {
+            row(rows, &map, button);
+        }
+    });
+    if all.iter().any(|b| b::PADDLES.contains(b)) {
+        section(ui, Some(&tr("Elite paddles")), None, popup, |rows| {
+            for button in b::PADDLES {
+                row(rows, &map, button);
+            }
+        });
+    }
+    section(ui, None, None, popup, |rows| {
+        if rows.button_if(&tr("Reset to Default"), !map.is_standard()) {
+            map = b::Map::default();
+            save = true;
+        }
+    });
+    if save {
+        b::save(&kind, &map);
+        changed(&b::key(&kind));
     }
 }
 

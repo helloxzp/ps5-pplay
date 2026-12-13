@@ -98,9 +98,18 @@ impl Rows<'_> {
     /// A switch. True when it was flipped (and stored).
     pub fn toggle(&mut self, title: &str, note: &str, key: &str, default: bool) -> bool {
         let on = crate::mac::settings::bool(key, default);
+        if self.switch(title, note, key, on) {
+            crate::mac::settings::set_bool(key, !on);
+            return true;
+        }
+        false
+    }
+
+    /// A switch showing `on`, kept by the caller. True when clicked.
+    pub fn switch(&mut self, title: &str, note: &str, id: &str, on: bool) -> bool {
         let (_, at) = self.row(title, Some(note), vec2(30.0, 17.0), true);
-        let response = self.ui.interact(at.expand(4.0), egui::Id::unique(("switch", key)), Sense::click());
-        let t = self.ui.ctx().animate_bool_with_time(egui::Id::unique(("switch on", key)), on, 0.15);
+        let response = self.ui.interact(at.expand(4.0), egui::Id::unique(("switch", id)), Sense::click());
+        let t = self.ui.ctx().animate_bool_with_time(egui::Id::unique(("switch on", id)), on, 0.15);
         let painter = self.ui.painter();
         let off = Color32::from_white_alpha(40);
         let track = lerp_color(off, ui::ACCENT, t);
@@ -108,11 +117,7 @@ impl Rows<'_> {
         let knob = at.height() / 2.0 - 1.0;
         let x = at.left() + 1.0 + knob + (at.width() - 2.0 - 2.0 * knob) * t;
         painter.circle_filled(pos2(x, at.center().y), knob, Color32::WHITE);
-        if response.clicked() {
-            crate::mac::settings::set_bool(key, !on);
-            return true;
-        }
-        false
+        response.clicked()
     }
 
     /// A pop-up button of `choices`, the one stored at `key` (`chosen`) showing. Picking one
@@ -257,7 +262,13 @@ impl Rows<'_> {
 
     /// A push button at the row's start. True when clicked.
     pub fn button(&mut self, title: &str) -> bool {
-        let words = ui::text(self.ui, title, BODY, 400.0, LABEL, f32::INFINITY);
+        self.button_if(title, true)
+    }
+
+    /// [`Self::button`], greyed and still when not `enabled`.
+    pub fn button_if(&mut self, title: &str, enabled: bool) -> bool {
+        let opacity = if enabled { 1.0 } else { 0.4 };
+        let words = ui::text(self.ui, title, BODY, 400.0, LABEL.gamma_multiply(opacity), f32::INFINITY);
         let width = self.ui.available_width();
         let (rect, _) = self.ui.allocate_exact_size(vec2(width, 22.0 + 2.0 * PAD_Y), Sense::hover());
         if self.count > 0 {
@@ -265,10 +276,10 @@ impl Rows<'_> {
         }
         self.count += 1;
         let at = Rect::from_min_size(pos2(rect.left() + PAD_X, rect.center().y - 11.0), vec2(words.size().x + 20.0, 22.0));
-        let response = self.ui.interact(at, egui::Id::unique(("button", title)), Sense::click());
+        let response = self.ui.interact(at, egui::Id::unique(("button", title)), if enabled { Sense::click() } else { Sense::hover() });
         let fill = if response.is_pointer_button_down_on() { 60 } else { 36 };
-        self.ui.painter().rect_filled(at, 5.0, Color32::from_white_alpha(fill));
-        self.ui.painter().galley(pos2(at.left() + 10.0, at.center().y - words.size().y / 2.0), words, Color32::WHITE);
+        self.ui.painter().rect_filled(at, 5.0, Color32::from_white_alpha(fill).gamma_multiply(opacity));
+        self.ui.painter().galley(pos2(at.left() + 10.0, at.center().y - words.size().y / 2.0), words, Color32::WHITE.gamma_multiply(opacity));
         response.clicked()
     }
 

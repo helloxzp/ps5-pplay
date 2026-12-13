@@ -337,6 +337,23 @@ fn act(a: Act) {
     });
 }
 
+/// `quickPlay`, the pad's PS button with no game open: the selected console if it can play,
+/// else the only one that can. Waking it from rest mode is the session's.
+pub(super) fn quick_play() {
+    let can_play = |c: &Console| c.paired && c.state != State::Unreachable;
+    let target = with(|l| {
+        if let Some(c) = l.selected().filter(|c| can_play(c)) {
+            return Some(c.id.clone());
+        }
+        let candidates: Vec<_> = l.consoles.iter().filter(|c| can_play(c)).collect();
+        (candidates.len() == 1).then(|| candidates[0].id.clone())
+    })
+    .flatten();
+    if let Some(id) = target {
+        play(&id);
+    }
+}
+
 /// `requestPlay`: a set-up console opens in a game window, the library out of the way.
 fn play(id: &str) {
     let Some(mtm) = MainThreadMarker::new() else { return };

@@ -1,9 +1,9 @@
 //! Game controllers (GameController) to the session: buttons, sticks, triggers, the touchpad and
-//! motion, as Controller Feedback's settings shape them. The game's feedback goes the other way
-//! in `feedback`.
+//! motion, as Controller Feedback's settings and the Buttons map shape them. The game's feedback
+//! goes the other way in `feedback`. With no game open, PS plays (`quickPlay`).
 //!
 //! ponytail: the PS button is the home button as the system reports it (the SwiftUI app's
-//! `Controllers` also handles a home button the system keeps), and buttons aren't remapped yet.
+//! `Controllers` also handles a home button the system keeps, and a hold of PS for the bar).
 
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
@@ -15,9 +15,11 @@ use objc2::rc::Retained;
 use objc2_foundation::NSObjectProtocol;
 use objc2_game_controller::{
     GCController, GCControllerButtonInput, GCControllerElement, GCDualSenseGamepad, GCDualShockGamepad,
-    GCExtendedGamepad, GCMotion, GCSystemGestureState,
+    GCExtendedGamepad, GCMotion, GCSystemGestureState, GCXboxGamepad,
 };
 use rp_core::Session;
+
+use super::buttons;
 use rp_core::pad::{Finger, PadTrack};
 use rp_media::apple::window::run_on_main;
 use rp_proto::controller::*;
@@ -39,12 +41,10 @@ pub fn set_session(session: Option<Arc<Session>>) {
 fn send() {
     let (last, held) = *PAD.lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
-    let Reading { mut state, fingers, mut motion } =
-        last.unwrap_or(Reading { state: ControllerState::default(), fingers: [None; 2], motion: false });
+    let Reading { mut state, fingers, mut motion, pressed, kind } =
+        last.unwrap_or(Reading { state: ControllerState::default(), fingers: [None; 2], motion: false, pressed: 0, kind: "other" });
     state.buttons |= held;
-    let options = OPTIONS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let options =
-        options.unwrap_or(Options { gyro: "controller".into(), bias: Vec::new(), press_only: false, zeroing: false, drift: None });
+    let options = OPTIONS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
     // `GyroFeedback.apply`.
     match options.gyro.as_str() {
         "off" => motion = false,
@@ -69,6 +69,21 @@ fn send() {
     } else if options.zeroing {
         deadzone(ZEROING_DEADZONE, &mut state.left_x, &mut state.left_y);
         deadzone(ZEROING_DEADZONE, &mut state.right_x, &mut state.right_y);
+    }
+    // The buttons through the player's map for this kind of pad (`consoleState`): a trigger
+    // pulled or the left stick pushed by a button remapped to one, the further push winning.
+    let sent = options.maps.get(kind).map(|m| m.state(pressed)).unwrap_or_else(|| buttons::Map::default().state(pressed));
+    state.buttons |= sent.buttons;
+    if sent.l2 {
+        state.l2 = 255;
+    }
+    if sent.r2 {
+        state.r2 = 255;
+    }
+    let (x, y) = sent.stick;
+    let pushed = f32::from(state.left_x).hypot(f32::from(state.left_y)) / 32767.0;
+    if x.hypot(y) > pushed {
+        (state.left_x, state.left_y) = ((x * 32767.0).round() as i16, (-y * 32767.0).round() as i16);
     }
     if let Some(track) = &mut *TRACK.lock().unwrap_or_else(|e| e.into_inner()) {
         track.apply(&fingers, session.console(), motion, &mut state);
@@ -267,6 +282,23 @@ fn attach() {
             }
             if let Some(home) = pad.buttonHome() {
                 home.setPreferredSystemGestureState(GCSystemGestureState::Disabled);
+                // `homePressed`: with no game open, PS plays (`quickPlay`). A pad can report
+                // "pressed" as it connects; only a press after a release seen here counts.
+                let armed = std::cell::Cell::new(false);
+                let handler = RcBlock::new(move |_: NonNull<GCControllerButtonInput>, _: f32, pressed: objc2::runtime::Bool| {
+                    if !pressed.as_bool() {
+                        return armed.set(true);
+                    }
+                    if !armed.replace(false) || SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                        return;
+                    }
+                    let active = objc2::MainThreadMarker::new()
+                        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
+                    if active {
+                        crate::mac::library::quick_play();
+                    }
+                });
+                home.setPressedChangedHandler(RcBlock::as_ptr(&handler));
             }
             let handler = RcBlock::new(|pad: NonNull<GCExtendedGamepad>, _: NonNull<GCControllerElement>| {
                 PAD.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(state(pad.as_ref()));
@@ -310,32 +342,53 @@ unsafe fn read(pad: &GCExtendedGamepad) -> Reading {
         pad.downcast_ref::<GCDualShockGamepad>().and_then(|ds4| ds4.touchpadButton())
     };
     let dpad = pad.dpad();
-    let mut buttons = 0;
-    for (bit, on) in [
-        (BUTTON_CROSS, pressed(Some(pad.buttonA()))),
-        (BUTTON_MOON, pressed(Some(pad.buttonB()))),
-        (BUTTON_BOX, pressed(Some(pad.buttonX()))),
-        (BUTTON_PYRAMID, pressed(Some(pad.buttonY()))),
-        (BUTTON_DPAD_LEFT, pressed(Some(dpad.left()))),
-        (BUTTON_DPAD_RIGHT, pressed(Some(dpad.right()))),
-        (BUTTON_DPAD_UP, pressed(Some(dpad.up()))),
-        (BUTTON_DPAD_DOWN, pressed(Some(dpad.down()))),
-        (BUTTON_L1, pressed(Some(pad.leftShoulder()))),
-        (BUTTON_R1, pressed(Some(pad.rightShoulder()))),
-        (BUTTON_L3, pressed(pad.leftThumbstickButton())),
-        (BUTTON_R3, pressed(pad.rightThumbstickButton())),
-        (BUTTON_OPTIONS, pressed(Some(pad.buttonMenu()))),
-        (BUTTON_SHARE, pressed(pad.buttonOptions())),
-        (BUTTON_TOUCHPAD, pressed(touchpad)),
-        (BUTTON_PS, pressed(pad.buttonHome())),
-    ] {
+    let xbox = pad.downcast_ref::<GCXboxGamepad>();
+    let xbox_button = |f: fn(&GCXboxGamepad) -> Option<Retained<GCControllerButtonInput>>| xbox.and_then(f);
+    // `Controllers.pressed(on:)`: the physical buttons, in `buttons::PAD`'s order, for the map.
+    let mut held = 0u32;
+    for (i, on) in [
+        pressed(Some(pad.buttonA())),
+        pressed(Some(pad.buttonB())),
+        pressed(Some(pad.buttonX())),
+        pressed(Some(pad.buttonY())),
+        pressed(Some(dpad.up())),
+        pressed(Some(dpad.down())),
+        pressed(Some(dpad.left())),
+        pressed(Some(dpad.right())),
+        pressed(Some(pad.leftShoulder())),
+        pressed(Some(pad.rightShoulder())),
+        pressed(pad.leftThumbstickButton()),
+        pressed(pad.rightThumbstickButton()),
+        pressed(Some(pad.buttonMenu())),
+        pressed(pad.buttonOptions()),
+        pressed(touchpad),
+        // Paddles are only reported on the controller's default profile (GCXboxGamepad.h).
+        pressed(xbox_button(|x| unsafe { x.buttonShare() })),
+        pressed(xbox_button(|x| unsafe { x.paddleButton1() })),
+        pressed(xbox_button(|x| unsafe { x.paddleButton2() })),
+        pressed(xbox_button(|x| unsafe { x.paddleButton3() })),
+        pressed(xbox_button(|x| unsafe { x.paddleButton4() })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if on {
-            buttons |= bit;
+            held |= 1 << i;
         }
     }
+    let kind = if pad.downcast_ref::<GCDualSenseGamepad>().is_some() {
+        "dualSense"
+    } else if pad.downcast_ref::<GCDualShockGamepad>().is_some() {
+        "dualShock"
+    } else if xbox.is_some() {
+        "xbox"
+    } else {
+        "other"
+    };
     let (left, right) = (pad.leftThumbstick(), pad.rightThumbstick());
     let mut state = ControllerState {
-        buttons,
+        // PS isn't remapped: its tap and hold are the app's.
+        buttons: if pressed(pad.buttonHome()) { BUTTON_PS } else { 0 },
         l2: trigger(pad.leftTrigger().value()),
         r2: trigger(pad.rightTrigger().value()),
         left_x: axis(left.xAxis().value()),
@@ -373,20 +426,23 @@ unsafe fn read(pad: &GCExtendedGamepad) -> Reading {
         state.accel = [-a.x as f32, -a.y as f32, -a.z as f32];
         motion = true;
     }
-    Reading { state, fingers: touches, motion }
+    Reading { state, fingers: touches, motion, pressed: held, kind }
 }
 
-/// A pad as read: its state, the fingers on its touchpad and whether its motion was read.
+/// A pad as read: its state, the fingers on its touchpad and whether its motion was read; its
+/// buttons apart, as `buttons::PAD` places, for the map of its kind.
 #[derive(Clone, Copy)]
 struct Reading {
     state: ControllerState,
     fingers: [Option<Finger>; 2],
     motion: bool,
+    pressed: u32,
+    kind: &'static str,
 }
 
 /// The settings that shape what the pad sends (`ControllerOptionPickers`), read once a second
 /// rather than at every report (hundreds a second), and as a menu changes them.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Options {
     gyro: String,
     bias: Vec<f32>,
@@ -395,6 +451,8 @@ struct Options {
     /// The drift check's deadzones, left and right, when the pad is of the model they were
     /// measured on.
     drift: Option<(f32, f32)>,
+    /// Settings › Buttons, each kind's map.
+    maps: std::collections::HashMap<&'static str, buttons::Map>,
 }
 
 static OPTIONS: Mutex<Option<Options>> = Mutex::new(None);
@@ -415,6 +473,7 @@ pub(in crate::mac) fn reload_options() {
         press_only: string(TOUCHPAD, "full") == "pressOnly",
         zeroing: string(STICK, "none") == "zeroing",
         drift,
+        maps: buttons::KINDS.iter().map(|k| (*k, buttons::saved(k))).collect(),
     });
 }
 
@@ -542,6 +601,21 @@ fn finish_drift(model: Option<String>) {
         _ => remove(DEADZONE_PAD),
     }
     reload_options();
+}
+
+/// `ControllerKind(pad)` of the primary pad, as `buttons::KINDS` names it.
+pub fn primary_kind() -> Option<&'static str> {
+    // SAFETY: GameController on the main thread.
+    let pad = unsafe { primary()?.extendedGamepad()? };
+    Some(if pad.downcast_ref::<GCDualSenseGamepad>().is_some() {
+        "dualSense"
+    } else if pad.downcast_ref::<GCDualShockGamepad>().is_some() {
+        "dualShock"
+    } else if pad.downcast_ref::<GCXboxGamepad>().is_some() {
+        "xbox"
+    } else {
+        "other"
+    })
 }
 
 /// The primary pad's name as Settings shows it (`Pad.name`) and whether it is a DualSense; none

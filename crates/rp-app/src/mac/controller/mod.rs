@@ -3,6 +3,7 @@
 //! effects back to them ([`feedback`]).
 
 mod bluetooth;
+pub mod buttons;
 mod dualsense;
 pub mod feedback;
 pub mod pad;

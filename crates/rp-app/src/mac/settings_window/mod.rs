@@ -2,8 +2,8 @@
 //! the way System Settings lists its own (`SettingsSidebar`) and the chosen one beside it, a
 //! grouped form. It reopens on the page last used. A change reaches a game being played at once.
 //!
-//! ponytail: PlayStation Network, Controller, Buttons and Help aren't carried over yet; their
-//! rows are listed, greyed. No pad focus.
+//! ponytail: PlayStation Network and Help aren't carried over yet; their rows are listed,
+//! greyed. No pad focus.
 
 mod form;
 mod pages;
@@ -89,7 +89,7 @@ impl Page {
 
     /// Carried over to this app yet.
     fn ready(self) -> bool {
-        matches!(self, Page::Picture | Page::Controller | Page::Sound | Page::Language | Page::Licenses)
+        matches!(self, Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Licenses)
     }
 }
 
@@ -100,6 +100,8 @@ struct Settings {
     open: HashSet<usize>,
     /// The language this launch shows (`AppLanguage.launched`).
     launched: String,
+    /// Buttons: the kind of controller being edited; until one is picked, the connected one's.
+    kind: Option<String>,
 }
 
 thread_local! {
@@ -128,11 +130,15 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let saved = settings::string(settings::SETTINGS_PAGE, "picture");
     let page = Page::ALL.into_iter().find(|p| p.raw() == saved && p.ready()).unwrap_or(Page::Picture);
     window.show();
-    SETTINGS.set(Some(Settings { window, page, open: HashSet::new(), launched: settings::language() }));
+    SETTINGS.set(Some(Settings { window, page, open: HashSet::new(), launched: settings::language(), kind: None }));
 }
 
 /// `key` was stored: a game being played follows it now.
 fn changed(key: &str) {
+    // What the pad sends follows at once, a game open or not.
+    if key.starts_with("controls.") {
+        crate::mac::controller::pad::reload_options();
+    }
     let key = key.to_owned();
     run_on_main(move || super::with_app(|app| app.setting_changed(&key)));
 }
@@ -144,8 +150,15 @@ fn picked(id: &str) {
         settings::set_bool(settings::HDR, codec == "hevcHDR");
         changed(settings::HDR);
     } else if let Some((key, raw)) = id.strip_prefix("set:").and_then(|s| s.split_once(':')) {
-        use crate::mac::controller::feedback;
-        if key == "feedback.rumble" {
+        use crate::mac::controller::{buttons, feedback};
+        if key == "buttons.kind" {
+            SETTINGS.with_borrow_mut(|s| s.as_mut().map(|s| s.kind = Some(raw.to_owned())));
+        } else if let Some((kind, button)) = key.strip_prefix("buttons.").and_then(|k| k.split_once('.')) {
+            let mut map = buttons::saved(kind);
+            map.set(button, raw);
+            buttons::save(kind, &map);
+            changed(&buttons::key(kind));
+        } else if key == "feedback.rumble" {
             feedback::set_level(feedback::HAPTICS, feedback::VIBRATION_STRENGTH, raw);
             return changed(feedback::HAPTICS);
         } else if key == "feedback.triggers" {
@@ -153,10 +166,11 @@ fn picked(id: &str) {
             return changed(feedback::TRIGGERS);
         } else if key == settings::QUALITY {
             settings::set_string(key, raw);
+            changed(key);
         } else {
             super::screen::store(key, raw);
+            changed(key);
         }
-        changed(key);
     }
     SETTINGS.with_borrow(|s| {
         if let Some(s) = s {
