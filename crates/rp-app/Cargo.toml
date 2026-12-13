@@ -37,3 +37,6 @@ objc2-game-controller = "0.3.2"
 objc2-core-bluetooth = "0.3.2"
 objc2-io-kit = "0.3.2"
 objc2-core-haptics = "0.3.2"
+# Settings' PlayStation Network: Sony's sign-in page, and the account it signs in.
+objc2-web-kit = "0.3.2"
+rp-psn = { path = "../rp-psn" }

@@ -14,10 +14,28 @@ pub(super) struct Add {
     address: String,
     searching: bool,
     error: Option<String>,
+    /// When it opened, and when it began to close (egui's clock): it eases in and out.
+    opened: Option<f64>,
+    closing: Option<f64>,
+    /// The console answered: the sheet goes.
+    found: bool,
+}
+
+/// How long the sheet takes to come in, and to go.
+const IN: f64 = 0.24;
+const OUT: f64 = 0.16;
+
+impl Add {
+    /// Closes with its fade; [`draw`] lets it go once faded.
+    pub(super) fn close(&mut self, now: f64) {
+        self.closing.get_or_insert(now);
+    }
 }
 
 const WIDTH: f32 = 440.0;
 const INSET: f32 = 28.0;
+/// The address's size in the field.
+const FIELD_TEXT: f32 = 17.0;
 
 fn parts(address: &str) -> Vec<&str> {
     address.trim().split('.').collect()
@@ -42,6 +60,27 @@ fn cleaned(typed: &str) -> String {
 /// The sheet over `rect`, while one is open. What it asks for runs after the frame.
 pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
     let Some(add) = &mut l.adding else { return };
+    // In: it fades in and drops a little into place, easing out as a sheet does. Out: it fades
+    // and rises, quicker.
+    let now = ui.input(|i| i.time);
+    if add.found {
+        add.close(now);
+    }
+    let opened = *add.opened.get_or_insert(now);
+    let shown = match add.closing {
+        Some(at) if now - at >= OUT => {
+            l.adding = None;
+            return;
+        }
+        Some(at) => 1.0 - ((now - at) / OUT) as f32,
+        None => (((now - opened) / IN) as f32).min(1.0),
+    };
+    let eased = 1.0 - (1.0 - shown).powi(3);
+    if shown < 1.0 || add.closing.is_some() {
+        ui.ctx().request_repaint();
+    }
+    let closing = add.closing.is_some();
+    ui.set_opacity(eased);
     let painter = ui.painter().clone();
     // The window behind dims and takes no clicks.
     painter.rect_filled(rect, 0.0, Color32::from_black_alpha(90));
@@ -61,11 +100,14 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         None
     };
     let message = message.map(|(m, c)| ui::text(ui, &m, CALLOUT, 400.0, c, inner));
-    let field_h = 28.0 * 1.25 + 24.0;
+    let field_h = 36.0;
     let line = ui::text(ui, " ", CALLOUT, 400.0, SECONDARY, inner).size().y;
     let height = INSET + title.size().y + 6.0 + how.size().y + 20.0 + field_h + 8.0 + message.as_ref().map_or(line, |m| m.size().y) + 14.0 + 40.0 + INSET;
     // Hangs from under the toolbar, as a sheet does.
-    let card = Rect::from_min_size(pos2(rect.center().x - WIDTH / 2.0, rect.top() + 52.0), vec2(WIDTH, height));
+    let drop = -14.0 * (1.0 - eased);
+    let card = Rect::from_min_size(pos2(rect.center().x - WIDTH / 2.0, rect.top() + 52.0 + drop), vec2(WIDTH, height));
+    // A window's soft shadow, so it floats over the page.
+    painter.add(egui::epaint::Shadow { offset: [0, 10], blur: 36, spread: 0, color: Color32::from_black_alpha(140) }.as_shape(card, 12.0));
     painter.rect_filled(card.expand(1.0), 13.0, Color32::from_white_alpha(28));
     painter.rect_filled(card, 12.0, Color32::from_rgb(40, 40, 42));
 
@@ -76,20 +118,26 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
     painter.galley(pos2(x, y), how.clone(), Color32::WHITE);
     y += how.size().y + 20.0;
 
+    // A macOS text field: dark well, hairline edge, the accent ring while typing.
     let field = Rect::from_min_size(pos2(x, y), vec2(inner, field_h));
-    painter.rect_filled(field, 12.0, Color32::from_white_alpha(14));
+    let typing = !add.searching && !closing;
+    if typing {
+        painter.rect_stroke(field.expand(1.0), 8.0, egui::Stroke::new(2.5, ui::ACCENT.gamma_multiply(0.45)), egui::StrokeKind::Outside);
+    }
+    painter.rect_filled(field, 7.0, Color32::from_black_alpha(70));
+    painter.rect_stroke(field, 7.0, egui::Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
     let mut typed = add.address.clone();
     let edit = egui::TextEdit::singleline(&mut typed)
-        .font(egui::FontId::monospace(28.0))
-        .hint_text(egui::RichText::new("192.168.1.30").monospace().size(28.0).color(Color32::from_white_alpha(60)))
+        .font(egui::FontId::monospace(FIELD_TEXT))
+        .hint_text(egui::RichText::new("192.168.1.30").monospace().size(FIELD_TEXT).color(Color32::from_white_alpha(70)))
         .align(egui::Align2::CENTER_CENTER)
         .frame(egui::Frame::NONE)
         .text_color(Color32::WHITE)
         .desired_width(inner - 24.0)
         .interactive(!add.searching);
-    let text_rect = Rect::from_center_size(field.center(), vec2(inner - 24.0, 28.0 * 1.25));
+    let text_rect = Rect::from_center_size(field.center(), vec2(inner - 24.0, FIELD_TEXT * 1.3));
     let response = ui.put(text_rect, edit);
-    if !response.has_focus() && !add.searching {
+    if !response.has_focus() && !add.searching && !closing {
         response.request_focus();
     }
     if response.changed() {
@@ -123,8 +171,10 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         crate::overlay::switching::spinner(&painter, add_rect.center(), ui.input(|i| i.time), 0.35);
         ui.ctx().request_repaint();
     }
-    if cancel {
-        l.adding = None;
+    if closing {
+        // Fading out: it takes nothing more.
+    } else if cancel {
+        add.close(now);
     } else if submit {
         add.searching = true;
         add.error = None;
@@ -143,7 +193,10 @@ pub(super) fn answered(l: &mut Library, address: &str, found: Option<super::Cons
     l.consoles = super::consoles::merge(std::slice::from_ref(&found),&l.consoles, &[], &[]);
     let added = l.consoles.iter().find(|c| c.id == found.id || c.address == found.address).map(|c| c.id.clone());
     l.selection = added.or(l.selection.take());
-    l.adding = None;
+    if let Some(add) = &mut l.adding {
+        // Fades out from the next frame, which has the clock.
+        add.found = true;
+    }
     l.save();
 }
 

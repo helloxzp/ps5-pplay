@@ -11,6 +11,7 @@ mod gloss;
 mod host;
 mod library;
 mod menubar;
+mod psn;
 mod report;
 mod settings;
 mod settings_window;

@@ -349,6 +349,20 @@ pub(super) fn known(address: &str) -> Option<(&'static str, String)> {
     consoles.into_iter().find(|c| c.address == address).map(|c| (c.model(), c.firmware))
 }
 
+/// The consoles set up on this Mac, for Settings' account page: id, name and status line.
+pub(super) fn paired() -> Vec<(String, String, String)> {
+    let consoles = |l: &Library| l.consoles.iter().filter(|c| c.paired).map(|c| (c.id.clone(), c.name.clone(), l.status_line(c))).collect();
+    with(|l| consoles(l)).unwrap_or_else(|| {
+        let saved = consoles::decode(settings::data(CONSOLES).as_deref());
+        saved.into_iter().filter(|c| c.paired).map(|c| (c.id.clone(), c.name.clone(), c.status_line())).collect()
+    })
+}
+
+/// Play from elsewhere (Settings): as the library's Play.
+pub(super) fn play_from_settings(id: &str) {
+    play(id);
+}
+
 /// `quickPlay`, the pad's PS button with no game open: the selected console if it can play,
 /// else the only one that can. Waking it from rest mode is the session's.
 pub(super) fn quick_play() {

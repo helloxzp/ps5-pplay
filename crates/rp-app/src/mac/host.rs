@@ -455,6 +455,9 @@ impl HostWindow {
         // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
+        // A document window's own appearing and closing: it grows into place, and shrinks and
+        // fades away, as Finder's and Safari's do.
+        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow);
         window.setTitlebarAppearsTransparent(true);
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         if toolbar {

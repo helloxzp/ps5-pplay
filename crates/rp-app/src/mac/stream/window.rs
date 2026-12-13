@@ -520,6 +520,8 @@ impl StreamWindow {
         // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(&NSString::from_str(title));
+        // Appears and closes as a document window does (`HostWindow`'s too).
+        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow);
         window.setTitlebarAppearsTransparent(true);
         // Black until the first picture, not the window's light grey.
         window.setBackgroundColor(Some(&objc2_app_kit::NSColor::blackColor()));

@@ -69,8 +69,8 @@ fn backdrop(ui: &egui::Ui, l: &Library, rect: Rect, palette: Palette, key: &str,
 
 fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     let painter = ui.painter().clone();
+    // No line or shadow down its edge: the page's backdrop meets it directly.
     painter.rect_filled(rect, 0.0, Color32::from_rgb(38, 38, 40));
-    painter.vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0, Color32::from_black_alpha(140)));
     let header = ui::text(ui, &tr("PlayStations"), SUBHEADLINE, BOLD, SECONDARY, f32::INFINITY);
     let mut y = rect.top() + TOOLBAR + 4.0;
     painter.galley(pos2(rect.left() + 18.0, y), header.clone(), Color32::WHITE);

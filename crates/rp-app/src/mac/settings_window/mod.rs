@@ -89,7 +89,7 @@ impl Page {
 
     /// Carried over to this app yet.
     fn ready(self) -> bool {
-        matches!(self, Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Help | Page::Licenses)
+        matches!(self, Page::Account | Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Help | Page::Licenses)
     }
 }
 
@@ -131,6 +131,36 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let page = Page::ALL.into_iter().find(|p| p.raw() == saved && p.ready()).unwrap_or(Page::Picture);
     window.show();
     SETTINGS.set(Some(Settings { window, page, open: HashSet::new(), launched: settings::language(), kind: None }));
+}
+
+/// Sony's sign-in sheet over Settings, after this frame.
+fn sign_in() {
+    run_on_main(|| {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let window = SETTINGS.with_borrow(|s| s.as_ref().map(|s| s.window.window.clone()));
+        if let Some(window) = window {
+            crate::mac::psn::sign_in(mtm, &window, redraw);
+        }
+    });
+}
+
+/// Closes Settings, after this frame.
+fn close() {
+    run_on_main(|| {
+        let window = SETTINGS.with_borrow(|s| s.as_ref().map(|s| s.window.window.clone()));
+        if let Some(window) = window {
+            window.performClose(None);
+        }
+    });
+}
+
+/// Draws again: the account or a check changed outside a frame.
+fn redraw() {
+    SETTINGS.with_borrow(|s| {
+        if let Some(s) = s {
+            s.window.redraw();
+        }
+    });
 }
 
 /// `key` was stored: a game being played follows it now.
@@ -188,8 +218,8 @@ fn draw(ui: &mut egui::Ui, s: &mut Settings) {
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, Color32::from_rgb(30, 30, 30));
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR, rect.bottom()));
+    // No dark line down its edge: the two greys meet directly.
     painter.rect_filled(side, 0.0, Color32::from_rgb(40, 40, 42));
-    painter.vline(side.right(), rect.y_range(), egui::Stroke::new(1.0, Color32::from_black_alpha(160)));
     sidebar(ui, side, s);
 
     let detail = Rect::from_min_max(pos2(side.right() + 1.0, rect.top() + TITLE_BAR), rect.max);
@@ -221,7 +251,12 @@ fn sidebar(ui: &mut egui::Ui, rect: Rect, s: &mut Settings) {
     let mut y = rect.top() + TITLE_BAR + 10.0;
     let row = |y: f32, height: f32| Rect::from_min_size(pos2(rect.left() + 10.0, y), vec2(rect.width() - 20.0, height));
     // The account row, as the Apple Account row is in System Settings.
-    // ponytail: no PlayStation Network sign-in here yet: it says Sign In.
+    // Signed in: the PSN name over "PlayStation Network" (`AccountRow`).
+    let (first, second) = match crate::mac::psn::account_shown() {
+        Some(Some(name)) => (name, tr("PlayStation Network")),
+        Some(None) => (tr("PlayStation Network"), tr("Signed in")),
+        None => (tr("Sign In"), tr("with PlayStation Network")),
+    };
     let account = row(y, 44.0);
     let pick = |ui: &mut egui::Ui, s: &mut Settings, at: Rect, page: Page| {
         if s.page == page {
@@ -238,8 +273,8 @@ fn sidebar(ui: &mut egui::Ui, rect: Rect, s: &mut Settings) {
     let centre = pos2(account.left() + 6.0 + 17.0, account.center().y);
     painter.circle_filled(centre, 17.0, Page::Account.tint().gamma_multiply(dim(Page::Account)));
     ui::paint_symbol(ui, "playstation.logo", 14.0, ui::SYMBOL_SEMIBOLD, centre, Color32::WHITE.gamma_multiply(dim(Page::Account)));
-    let title = ui::text(ui, &tr("Sign In"), BODY, SEMIBOLD, form::LABEL.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
-    let under = ui::text(ui, &tr("with PlayStation Network"), SUBHEADLINE, 400.0, SECONDARY.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
+    let title = ui::text(ui, &first, BODY, SEMIBOLD, form::LABEL.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
+    let under = ui::text(ui, &second, SUBHEADLINE, 400.0, SECONDARY.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
     let top = account.center().y - (title.size().y + 1.0 + under.size().y) / 2.0;
     painter.galley(pos2(centre.x + 27.0, top), title.clone(), Color32::WHITE);
     painter.galley(pos2(centre.x + 27.0, top + title.size().y + 1.0), under, Color32::WHITE);

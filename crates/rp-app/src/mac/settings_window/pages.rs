@@ -12,6 +12,7 @@ use crate::tr::{tr, trf};
 
 pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Option<Popup>) {
     match settings.page {
+        Page::Account => account(ui, popup),
         Page::Picture => picture(ui, popup),
         Page::Controller => controller(ui, popup),
         Page::Buttons => buttons_page(ui, settings, popup),
@@ -19,7 +20,6 @@ pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Optio
         Page::Sound => sound(ui, popup),
         Page::Language => language(ui, settings, popup),
         Page::Licenses => licenses(ui, settings, popup),
-        _ => {}
     }
 }
 
@@ -481,6 +481,119 @@ fn help(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     if copy {
         crate::mac::report::copy(crate::mac::library::secrets());
         ui.ctx().data_mut(|d| d.insert_temp(id, now));
+    }
+}
+
+// MARK: PlayStation Network
+
+/// `AccountPage`: who is signed in, with Sign In or Sign Out; the consoles set up here, each
+/// with Play; and the network check.
+fn account(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
+    use crate::mac::ui::{self, BODY, BOLD, SECONDARY, paint_symbol};
+    use egui::{Color32, pos2, vec2};
+    let shown = crate::mac::psn::account_shown();
+    let width = ui.available_width();
+    let wrap = (width - 80.0).min(460.0);
+    let name = match &shown {
+        Some(Some(name)) => name.clone(),
+        _ => tr("PlayStation Network"),
+    };
+    let title = ui::text(ui, &name, 22.0, BOLD, Color32::WHITE, wrap);
+    let words = match shown {
+        Some(_) => trf("Signed in to PlayStation Network. PPlayer uses your account to set up a PlayStation on this %@.", &[&"Mac"]),
+        None => trf("Sign in to set up a PlayStation on this %@. Your password goes to Sony, not to PPlayer.", &[&"Mac"]),
+    };
+    let words = ui::galley(ui, &words, BODY, 400.0, SECONDARY, wrap);
+    let again = matches!(shown, Some(None)).then(|| ui::galley(ui, &tr("Sign in again once to show your PlayStation Network name here."), 12.0, 400.0, SECONDARY, wrap));
+    // Its buttons: Sign In alone; or Sign In Again and Sign Out; or Sign Out.
+    let buttons: Vec<(String, bool)> = match shown {
+        None => vec![(tr("Sign In…"), true)],
+        Some(None) => vec![(tr("Sign In Again…"), false), (tr("Sign Out"), false)],
+        Some(Some(_)) => vec![(tr("Sign Out"), false)],
+    };
+    let titles: Vec<&str> = buttons.iter().map(|(t, _)| t.as_str()).collect();
+    let size = ui::button_size(ui, &titles);
+    let height = 12.0 + 64.0 + 8.0 + title.size().y + 8.0 + words.size().y + again.as_ref().map_or(0.0, |a| 8.0 + a.size().y) + 14.0 + size.y + 12.0;
+    let (block, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter().clone();
+    let mid = block.center().x;
+    let mut y = block.top() + 12.0;
+    // `AccountBadge`: the PlayStation mark on PSN blue.
+    painter.circle_filled(pos2(mid, y + 32.0), 32.0, super::Page::Account.tint());
+    paint_symbol(ui, "playstation.logo", 28.0, ui::SYMBOL_SEMIBOLD, pos2(mid, y + 32.0), Color32::WHITE);
+    y += 64.0 + 8.0;
+    painter.galley(pos2(mid - title.size().x / 2.0, y), title.clone(), Color32::WHITE);
+    y += title.size().y + 8.0;
+    ui::centred(&painter, &words, mid, y);
+    y += words.size().y;
+    if let Some(again) = again {
+        y += 8.0;
+        ui::centred(&painter, &again, mid, y);
+        y += again.size().y;
+    }
+    y += 14.0;
+    let total = buttons.len() as f32 * size.x + (buttons.len() as f32 - 1.0) * 12.0;
+    let mut x = mid - total / 2.0;
+    for (title, _) in &buttons {
+        let at = egui::Rect::from_min_size(pos2(x, y), size);
+        x += size.x + 12.0;
+        // Sign In is the page's one prominent button, as `glassProminentButton`.
+        if ui::capsule(ui, at, title, shown.is_none(), 1.0, true) {
+            if *title == tr("Sign Out") {
+                crate::mac::psn::sign_out();
+            } else {
+                super::sign_in();
+            }
+        }
+    }
+    ui.add_space(8.0);
+
+    let paired = crate::mac::library::paired();
+    let header = trf("Set up on this %@", &[&"Mac"]);
+    let playing = crate::mac::playing();
+    let mut play = None;
+    section(ui, Some(&header), None, popup, |rows| {
+        if paired.is_empty() {
+            rows.words(&tr("None yet. Set one up from the library."), SECONDARY);
+        }
+        for (id, name, line) in &paired {
+            // ponytail: no Show Game or context menu (Set Up Again, Remove) here yet; the
+            // library has both.
+            if rows.actions(name, Some(line), &[(&tr("Play"), !playing)]).is_some() {
+                play = Some(id.clone());
+            }
+        }
+    });
+    if let Some(id) = play {
+        // `leave`: Settings goes, the game comes.
+        super::close();
+        crate::mac::library::play_from_settings(&id);
+    }
+
+    // `NetworkCheckSection`: a few seconds off the main thread; the answer stays for the page.
+    let checking = egui::Id::unique("network checking");
+    let answer = egui::Id::unique("network answer");
+    let busy = ui.ctx().data(|d| d.get_temp::<bool>(checking)).unwrap_or(false);
+    let result = ui.ctx().data(|d| d.get_temp::<String>(answer));
+    let mut check = false;
+    section(ui, None, None, popup, |rows| {
+        let title = if busy { tr("Checking…") } else { tr("Check Network for Internet Play") };
+        check = rows.button_if(&title, !busy);
+        if let Some(result) = &result {
+            rows.words(result, SECONDARY);
+        }
+    });
+    if check {
+        let ctx = ui.ctx().clone();
+        ctx.data_mut(|d| d.insert_temp(checking, true));
+        std::thread::spawn(move || {
+            let found = crate::mac::psn::check_network();
+            ctx.data_mut(|d| {
+                d.insert_temp(answer, found);
+                d.insert_temp(checking, false);
+            });
+            ctx.request_repaint();
+        });
     }
 }
 
