@@ -141,7 +141,7 @@ define_class!(
             // SAFETY: NSView's own setFrameSize:.
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.place();
-            // The last frame again at the new size now, not at the next picture.
+            // The last frame again, laid out for the new size, now rather than at the next picture.
             rp_media::apple::overlay::changed();
         }
 
@@ -149,7 +149,7 @@ define_class!(
         fn did_end_live_resize(&self) {
             // SAFETY: NSView's own.
             let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
-            // Back to stretching (`place`).
+            // The drawable at the size the drag ended at (`place`).
             self.place();
         }
     }
@@ -181,27 +181,27 @@ impl PictureView {
         };
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
-        // Until the presenter draws at the new size (the next frame), the layer shows the last
-        // drawable, overlay and all. While the person drags the window's edge it stays as drawn,
-        // from the top left: stretched, each step scaled the overlay's panels and they shook
-        // (2026-12-13); the edge the drag uncovers shows black for a frame. Otherwise Fit's
-        // drawable has the view's shape and is stretched to it (fitted, it left black edges as
-        // the window widened); a fixed shape is narrower than the view and stays fitted.
+        // Fit's drawable has the view's shape and is stretched to it (fitted, it left black
+        // edges as the window widened); a fixed shape is narrower than the view and stays fitted.
         // SAFETY: Core Animation's constants.
         let gravity = unsafe {
-            if fit != crate::picture::Fit::Fit {
-                objc2_quartz_core::kCAGravityResizeAspect
-            } else if self.inLiveResize() {
-                objc2_quartz_core::kCAGravityTopLeft
-            } else {
+            if fit == crate::picture::Fit::Fit {
                 objc2_quartz_core::kCAGravityResize
+            } else {
+                objc2_quartz_core::kCAGravityResizeAspect
             }
         };
         if *layer.contentsGravity() != *gravity {
             layer.setContentsGravity(gravity);
         }
+        // While the person drags the window's edge the drawable keeps its size, stretched to the
+        // view, and takes the new one as the drag ends (VideoLayer.swift's settle). Each frame
+        // lays the overlay out for the view as it is, so its panels stay put. A new size at each
+        // step showed the last frame stretched, then one drawn at the size, in turn: the panels
+        // shook (2026-12-13); held from the top left instead, the uncovered edges showed black.
+        let settling = fit == crate::picture::Fit::Fit && self.inLiveResize() && layer.drawableSize().width > 0.0;
         // Only on a real change: layout runs far more often than the size changes.
-        if layer.drawableSize() != CGSize::new(w, h) {
+        if !settling && layer.drawableSize() != CGSize::new(w, h) {
             layer.setDrawableSize(CGSize::new(w, h));
         }
         let shown = CGRect::new(CGPoint::new(x, y), CGSize::new(cw, ch));
