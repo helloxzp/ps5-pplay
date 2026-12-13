@@ -79,8 +79,49 @@ pub(super) struct Pill {
 }
 
 /// Draws the quick menu over a view `size` points large; what is pressed goes into `actions`.
+/// `Motion.swap`: `.smooth(duration: 0.25)`.
+const SWAP: f32 = 0.25;
+/// How far the menu rises as it comes in, and sinks as it goes.
+const RISE: f32 = 16.0;
+
+/// The menu while it is open: it fades in, rising.
 pub(super) fn draw(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut Vec<(String, Rect)>) {
-    let painter = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::unique("quick")));
+    ctx.data_mut(|d| d.insert_temp(kept_id(), quick.clone()));
+    let t = shown(ctx, true);
+    paint(ctx, size, quick, icons, actions, t, true);
+}
+
+/// The menu is closed: the last one fades out, sinking, and takes no clicks while it goes. A
+/// pill's menu goes with it at once, not to come back on reopening.
+pub(super) fn closed(ctx: &Context, size: Vec2, icons: &Icons) {
+    if opened(ctx).is_some() {
+        set_opened(ctx, None);
+    }
+    let t = shown(ctx, false);
+    match ctx.data(|d| d.get_temp::<Quick>(kept_id())) {
+        Some(quick) if t > 0.0 => paint(ctx, size, &quick, icons, &mut Vec::new(), t, false),
+        Some(_) => ctx.data_mut(|d| d.remove::<Quick>(kept_id())),
+        None => {}
+    }
+}
+
+fn kept_id() -> Id {
+    Id::unique("quick.kept")
+}
+
+fn shown(ctx: &Context, open: bool) -> f32 {
+    let t = ctx.animate_bool_with_time_and_easing(Id::unique("quick.shown"), open, SWAP, egui::emath::easing::cubic_out);
+    if t > 0.0 && t < 1.0 {
+        ctx.request_repaint();
+    }
+    t
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut Vec<(String, Rect)>, t: f32, live: bool) {
+    let layer = egui::LayerId::new(Order::Middle, Id::unique("quick"));
+    ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(vec2(0.0, RISE * (1.0 - t))));
+    let painter = ctx.layer_painter(layer);
     let font = FontId::new(BODY, FontFamily::Proportional);
     let swallowing = swallow_press_outside_menu(ctx);
 
@@ -112,7 +153,8 @@ pub(super) fn draw(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, acti
     let keys = quick.keys.as_ref().map(|k| key_guide(&painter, k, icons)).filter(|(s, _)| monitor::WIDTH + SPACING + s.x <= room.x);
 
     // Not movable: a movable area takes a press on its background for a drag.
-    Area::new(Id::unique("quick")).fixed_pos(Pos2::ZERO).movable(false).order(Order::Middle).show(ctx, |ui| {
+    Area::new(Id::unique("quick")).fixed_pos(Pos2::ZERO).movable(false).interactable(live).order(Order::Middle).show(ctx, |ui| {
+        ui.multiply_opacity(t);
         let view = Rect::from_min_size(Pos2::ZERO, size);
         ui.allocate_exact_size(size, Sense::hover());
         // Clicks on the game, behind everything else here, go back to it.
@@ -230,13 +272,6 @@ fn set_opened(ctx: &Context, to: Option<(String, Rect)>) {
     ctx.request_repaint();
 }
 
-/// The closing of the quick menu: its open menu goes with it, not to come back on reopening.
-pub(super) fn closed(ctx: &Context) {
-    if opened(ctx).is_some() {
-        set_opened(ctx, None);
-    }
-}
-
 /// `KeyGuide`, its corner at the origin: its size and shapes.
 fn key_guide(painter: &egui::Painter, keys: &Keys, icons: &Icons) -> (Vec2, Vec<Shape>) {
     let text = |s: &str, size: f32, color: Color32, weight: f32| super::ui::text(painter, s, FontId::new(size, FontFamily::Proportional), color, weight);
@@ -315,6 +350,48 @@ mod tests {
         let mut got = pass(ctx, time, vec![egui::Event::PointerMoved(at), press(true)], q);
         got.extend(pass(ctx, time + 0.05, vec![press(false)], q));
         got
+    }
+
+    /// The meshes drawn in one frame at `time`, the menu open or closed; their bounds.
+    fn bounds(ctx: &Context, time: f64, q: Option<&Quick>) -> Rect {
+        let size = vec2(1000.0, 700.0);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| match q {
+            Some(q) => draw(ui.ctx(), size, q, &Icons::new(), &mut Vec::new()),
+            None => closed(ui.ctx(), size, &Icons::new()),
+        });
+        out.textures_delta.clear();
+        ctx.tessellate(out.shapes, 1.0).iter().fold(Rect::NOTHING, |r, p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(m) => r.union(m.calc_bounds()),
+            _ => r,
+        })
+    }
+
+    #[test]
+    fn the_menu_rises_in_and_sinks_away_when_closed() {
+        let ctx = Context::default();
+        let q = quick();
+        // Closed first, as in the app (egui takes an animation's first value as settled), then
+        // opened: its first frame is wholly faded out, the next shows where it starts.
+        bounds(&ctx, 0.0, None);
+        bounds(&ctx, 1.0 / 60.0, Some(&q));
+        let mut time = 2.0 / 60.0;
+        let rising = bounds(&ctx, time, Some(&q));
+        let mut open = rising;
+        for _ in 0..40 {
+            time += 1.0 / 60.0;
+            open = bounds(&ctx, time, Some(&q));
+        }
+        assert!(rising.bottom() > open.bottom() + 1.0, "it rises into place: {rising:?} {open:?}");
+        // Closed, it is still there a moment later, lower; then gone.
+        time += 1.0 / 60.0;
+        let sinking = bounds(&ctx, time, None);
+        assert!(sinking.is_positive() && sinking.bottom() > open.bottom(), "{sinking:?}");
+        for _ in 0..40 {
+            time += 1.0 / 60.0;
+            bounds(&ctx, time, None);
+        }
+        assert!(!bounds(&ctx, time + 1.0 / 60.0, None).is_positive());
     }
 
     #[test]

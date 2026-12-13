@@ -145,7 +145,7 @@ pub(super) fn draw(ui: &mut egui::Ui, size: egui::Vec2, state: &State, icons: &I
     }
     match &state.quick {
         Some(quick) => super::quick::draw(ui.ctx(), size, quick, icons, &mut actions),
-        None => super::quick::closed(ui.ctx()),
+        None => super::quick::closed(ui.ctx(), size, icons),
     }
     super::toast::draw(ui.ctx(), size, state.toast.as_ref(), icons);
     actions

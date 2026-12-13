@@ -24,7 +24,7 @@ struct StreamView: View {
     @AppStorage(SettingKey.performanceMonitor) private var monitor = PerformanceMonitor.off
     /// The top bar's middle, from the window's top edge: Performance Monitor lines up with it.
     /// A constant, not measured: the bar slides in and out, and the monitor must not follow.
-    private let barMidY: CGFloat = 32
+    private let barMidY: CGFloat = 26   // rp-media bar.rs: PLATE_TOP 0 + 52 / 2
     /// PPlayer is the app in front (for Mute When in the Background).
     @State private var appInFront = true
     @State private var session = StreamSession()

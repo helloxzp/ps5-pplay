@@ -246,8 +246,8 @@ mod tests {
     #[test]
     fn the_bars_glass_shows_the_picture_behind_it() {
         let json = r#"{"bar":{"shown":true,"status":{"icon":"","text":"","help":""},"buttons":[]}}"#;
-        // The status pill's middle (points 250, 32), and the plate above it (250, 8).
-        let at = [(500, 64), (500, 16)];
+        // The status pill's middle (points 250, 26), and the plate above it (250, 3).
+        let at = [(500, 52), (500, 6)];
         let blue = drawn(json, &at, Some([255, 0, 0, 255]));
         let red = drawn(json, &at, Some([0, 0, 255, 255]));
         assert!(blue[0][0] > blue[0][2] + 20 && red[0][2] > red[0][0] + 20, "{blue:?} {red:?}");

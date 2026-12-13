@@ -14,8 +14,9 @@ use std::sync::Arc;
 use super::paint::BACKDROP;
 use super::ui::{Bar, Icons, SECONDARY, SEMIBOLD};
 
-/// The capsule's top: the bar's 14 from the top, less the plate's 8 above it.
-const PLATE_TOP: f32 = 6.0;
+/// The capsule's top: at the top edge, so that the whole 52-point plate sits in the 54 of
+/// letterbox a 16:9 picture leaves on a 16:10 screen, off the picture.
+const PLATE_TOP: f32 = 0.0;
 /// The plate's margin around the row.
 const PAD: f32 = 6.0;
 /// The pills' height, the row's.
@@ -76,15 +77,19 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
     items.extend(bar.buttons.iter().map(|b| (Item::Button(b), CIRCLE)));
     let row_width = items.iter().map(|(_, w)| w).sum::<f32>() + GAP * (items.len() - 1) as f32;
     let drop = -(PLATE_TOP + ROW + PAD * 2.0) * (1.0 - t);
+    // Laid out where it rests; the slide is the layer's transform, which moves it by fractions
+    // of a pixel: placed by the area, it moved in whole points, in steps as it slowed.
     let plate = Rect::from_min_size(
-        pos2((size.x - row_width) / 2.0 - PAD, PLATE_TOP + drop),
+        pos2((size.x - row_width) / 2.0 - PAD, PLATE_TOP),
         vec2(row_width + PAD * 2.0, ROW + PAD * 2.0),
     );
     let fade = |c: Color32| c.gamma_multiply(t);
+    let layer = LayerId::new(Order::Middle, Id::unique("bar"));
+    ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(vec2(0.0, drop)));
 
     // Below its popovers (Foreground) whichever was clicked last: egui raises a clicked area
     // to the top of its order.
-    Area::new(Id::unique("bar")).fixed_pos(plate.min).order(Order::Middle).show(ctx, |ui| {
+    Area::new(layer.id).fixed_pos(plate.min).order(Order::Middle).show(ctx, |ui| {
         // Where egui put it: on whole pixels.
         let plate = Rect::from_min_size(ui.max_rect().min, plate.size());
         ui.allocate_exact_size(plate.size(), Sense::hover());
@@ -486,7 +491,7 @@ mod tests {
         let plate = ctx.memory(|m| m.area_rect(Id::unique("bar"))).expect("the bar's area");
         // egui puts an area on whole pixels (one a point here).
         assert!((plate.center().x - 500.0).abs() <= 1.0 && (plate.top() - PLATE_TOP).abs() < 0.01, "{plate:?}");
-        assert!((plate.height() - 52.0).abs() < 0.01 && (plate.center().y - 32.0).abs() < 0.01, "{plate:?}");
+        assert!((plate.height() - 52.0).abs() < 0.01 && (plate.center().y - 26.0).abs() < 0.01, "{plate:?}");
         // The pointer over the plate is the overlay's.
         pass(&ctx, &state, 1.1, vec![egui::Event::PointerMoved(plate.center())]);
         assert!(ctx.is_pointer_over_egui());
