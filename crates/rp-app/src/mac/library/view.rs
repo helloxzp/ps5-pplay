@@ -36,6 +36,11 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     }
     if width > 0.5 {
         list(ui, Rect::from_min_max(pos2(rect.left() + width - SIDEBAR, rect.top()), pos2(rect.left() + width, rect.bottom())), l);
+    } else {
+        // Closed: its rows rise again when it next opens.
+        for c in &l.consoles {
+            rise_again(ui.ctx(), &format!("row:{}", c.id));
+        }
     }
     // Beside the window's buttons while the sidebar is closed; at the sidebar's far edge open.
     let x = 92.0 + (SIDEBAR - 28.0 - 92.0) * open;
@@ -104,11 +109,17 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     let mut y = rect.top() + TOOLBAR + 4.0;
     painter.galley(pos2(rect.left() + 18.0, y), header.clone(), Color32::WHITE);
     y += header.size().y + 6.0;
-    for console in &l.consoles {
+    let opacity = ui.opacity();
+    for (i, console) in l.consoles.iter().enumerate() {
+        // Each row rises in as the sidebar opens, one after another, and as a search finds it.
+        let (dy, alpha) = rise(ui, &format!("row:{}", console.id), "", i as f64 * 0.05, 0.45);
+        ui.set_opacity(opacity * alpha);
+        let mut painter = painter.clone();
+        painter.multiply_opacity(alpha);
         let name = ui::text(ui, &console.name, BODY, 400.0, Color32::WHITE, rect.width() - 64.0);
         let status = ui::text(ui, &l.status_line(console), SUBHEADLINE, 400.0, SECONDARY, rect.width() - 64.0);
         let height = name.size().y + 1.0 + status.size().y + 12.0;
-        let row = Rect::from_min_size(pos2(rect.left() + 10.0, y), vec2(rect.width() - 20.0, height));
+        let row = Rect::from_min_size(pos2(rect.left() + 10.0, y + dy), vec2(rect.width() - 20.0, height));
         let response = ui.interact(row, egui::Id::unique(("console", &console.id)), Sense::click());
         let selected = l.selection.as_deref() == Some(console.id.as_str());
         if selected {
@@ -139,6 +150,7 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         }
         y += height + 2.0;
     }
+    ui.set_opacity(opacity);
     // Add PlayStation…, pinned to the sidebar's foot.
     let add = tr("Add PlayStation…");
     let words = ui::text(ui, &add, BODY, 400.0, SECONDARY, f32::INFINITY);
@@ -175,6 +187,34 @@ fn bouncing_symbol(ui: &egui::Ui, key: &str, name: &str, centre: Pos2, tint: Col
     }
 }
 
+/// `.transition(.rise)`: in from 14 points below, faint to whole, over `span` seconds after
+/// `delay`. It starts the first pass `key` is drawn with `token`; another token starts it again.
+/// The offset down and the opacity to draw with now. Under Reduce Motion it only fades.
+// ponytail: no blur on the way in, as egui has none cheap; the rise and fade carry it.
+fn rise(ui: &egui::Ui, key: &str, token: &str, delay: f64, span: f64) -> (f32, f32) {
+    let id = egui::Id::unique(("rise", key));
+    let now = ui.input(|i| i.time);
+    let start = match ui.ctx().data(|d| d.get_temp::<(String, f64)>(id)) {
+        Some((t, start)) if t == token => start,
+        _ => {
+            ui.ctx().data_mut(|d| d.insert_temp(id, (token.to_owned(), now)));
+            now
+        }
+    };
+    let t = ((now - start - delay) / span).clamp(0.0, 1.0) as f32;
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let p = egui::emath::easing::cubic_out(t);
+    let still = objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    (if still { 0.0 } else { (1.0 - p) * 14.0 }, 0.2 + 0.8 * p)
+}
+
+/// Forgets `key`'s rise, for it to rise again when next drawn.
+fn rise_again(ctx: &egui::Context, key: &str) {
+    ctx.data_mut(|d| d.remove::<(String, f64)>(egui::Id::unique(("rise", key))));
+}
+
 /// How long a symbol's bounce lasts, in seconds.
 const BOUNCE: f64 = 0.8;
 
@@ -202,7 +242,6 @@ mod tests {
 }
 
 fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
-    let painter = ui.painter().clone();
     // `Console.palette`. ponytail: no game's own tone while it plays.
     let palette = match c.state {
         State::Ready => Palette::STANDBY,
@@ -212,7 +251,13 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     backdrop(ui, l, rect, palette, &c.id, false);
     let left = rect.left() + GUTTER;
     let width = rect.width() - 2.0 * GUTTER;
-    let hero_bottom = rect.top() + (rect.height() - CONNECTION_HEIGHT).max(360.0) - 28.0;
+    let foot = rect.top() + (rect.height() - CONNECTION_HEIGHT).max(360.0) - 28.0;
+    // Another console's page rises into place (`Motion.swap`); the backdrop stays put.
+    let opacity = ui.opacity();
+    let (dy, alpha) = rise(ui, "hero", &c.id, 0.0, 0.25);
+    ui.multiply_opacity(alpha);
+    let painter = ui.painter().clone();
+    let hero_bottom = foot + dy;
 
     // The hero, from its foot up.
     let hint = hint(c);
@@ -258,10 +303,14 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     }
 
     // Connection and Controller: side by side when they fit, stacked when narrow.
+    ui.set_opacity(opacity);
     if !c.paired {
         return;
     }
-    let top = hero_bottom + 28.0 + 8.0;
+    // A beat after the hero.
+    let (dy, alpha) = rise(ui, "sections", &c.id, 0.08, 0.25);
+    ui.multiply_opacity(alpha);
+    let top = foot + 28.0 + 8.0 + dy;
     let half = 300.0;
     let now = ui.input(|i| i.time);
     if l.testing.is_some() {
@@ -271,6 +320,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let connection = section(ui, pos2(left, top), half, &connection(l, c, now));
     let at = if width >= 2.0 * half + 48.0 { pos2(left + half + 48.0, top) } else { pos2(left, top + connection + 16.0) };
     section(ui, at, half, &controller());
+    ui.set_opacity(opacity);
 }
 
 /// A section: its symbol (`wifi@0.66` fills two bars of three), headline and lines (each with a
