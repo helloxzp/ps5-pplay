@@ -47,6 +47,8 @@ struct StreamView: View {
     #if os(macOS)
     /// Keeps the title bar hidden while the game plays (`applyTitleBar`).
     @State private var titleBarWatch = TitleBarWatch()
+    /// The window is on its way into or out of full screen (`overlay`).
+    @State private var fullScreenMoving = false
     #endif
     @State private var wentFullScreen = false
     @AppStorage(SettingKey.autoFullScreen) private var autoFullScreen = false
@@ -230,7 +232,9 @@ struct StreamView: View {
 
     private var overlay: OverlayState {
         #if os(macOS)
-        guard session.phase == .streaming else { return OverlayState() }
+        // On the way into or out of full screen AppKit scales a snapshot of the window: what the
+        // overlay drew grew huge and blurred, so nothing is drawn until the window has arrived.
+        guard session.phase == .streaming, !fullScreenMoving else { return OverlayState() }
         var state = OverlayState()
         if let console = library.console(consoleID) {
             var bar = hud(console).overlayBar(shown: hudShown)
@@ -370,6 +374,7 @@ struct StreamView: View {
             }
             .onChange(of: session.phase) { applyTitleBar() }
             .modifier(TitleBarMoments(window: window, apply: applyTitleBar))
+            .modifier(FullScreenMoves(window: window, moving: $fullScreenMoving))
             // After MiniWindow, which shows the window's buttons again as the small window ends.
             .onChange(of: inPiP) { DispatchQueue.main.async { applyTitleBar() } }
         #else
@@ -1951,6 +1956,24 @@ private struct TitleBarMoments: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: window)) { _ in apply() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification, object: window)) { _ in apply() }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification, object: window)) { _ in apply() }
+    }
+}
+
+/// Sets `moving` while `window` goes into or out of full screen.
+private struct FullScreenMoves: ViewModifier {
+    let window: NSWindow?
+    @Binding var moving: Bool
+
+    private func on(_ name: Notification.Name) -> NotificationCenter.Publisher {
+        NotificationCenter.default.publisher(for: name, object: window)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(on(NSWindow.willEnterFullScreenNotification)) { _ in moving = window != nil }
+            .onReceive(on(NSWindow.willExitFullScreenNotification)) { _ in moving = window != nil }
+            .onReceive(on(NSWindow.didEnterFullScreenNotification)) { _ in moving = false }
+            .onReceive(on(NSWindow.didExitFullScreenNotification)) { _ in moving = false }
     }
 }
 
