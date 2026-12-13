@@ -44,6 +44,10 @@ struct StreamView: View {
     @State private var showAfterSettle: Task<Void, Never>?
     #endif
     @State private var window: PlatformWindow?
+    #if os(macOS)
+    /// Keeps the title bar hidden while the game plays (`applyTitleBar`).
+    @State private var titleBarWatch = TitleBarWatch()
+    #endif
     @State private var wentFullScreen = false
     @AppStorage(SettingKey.autoFullScreen) private var autoFullScreen = false
     @State private var attempt = 0
@@ -154,9 +158,17 @@ struct StreamView: View {
             window.standardWindowButton(kind)?.isHidden = own
         }
         // NSTitlebarContainerView, which holds the strip's glass. AppKit shows it again now and
-        // then (the window coming to the front, a resize), so this runs again then too
-        // (`TitleBarMoments`).
-        close?.superview?.superview?.isHidden = own
+        // then (the window coming to the front, a resize, the input method), so it is watched
+        // and hidden again at once; `TitleBarMoments` covers a container AppKit makes anew.
+        guard let container = close?.superview?.superview else { return }
+        container.isHidden = own
+        titleBarWatch.watch = own ? container.observe(\.isHidden) { view, _ in
+            guard !view.isHidden else { return }
+            DispatchQueue.main.async {
+                FileHandle.standardError.write(Data("title bar shown again over the picture: hidden\n".utf8))
+                view.isHidden = true
+            }
+        } : nil
     }
 
 
@@ -1920,6 +1932,11 @@ extension NSWindow {
         on(NSWindow.willEnterFullScreenNotification) { save($0); state.inFullScreen = true }
         on(NSWindow.didExitFullScreenNotification) { state.inFullScreen = false; save($0) }
     }
+}
+
+/// The watch on the title bar's container while it is hidden (`StreamView.applyTitleBar`).
+private final class TitleBarWatch {
+    var watch: NSKeyValueObservation?
 }
 
 /// Runs `apply` when AppKit may have brought `window`'s title bar back: it coming to the
