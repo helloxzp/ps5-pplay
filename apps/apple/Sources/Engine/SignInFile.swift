@@ -1,7 +1,7 @@
 import Foundation
 
-/// The PlayStation Network sign-in, kept in a file beside the pairing keys instead of the
-/// Keychain: it travels with the app's setup (export and import), and a rebuilt app reads it
+/// The PlayStation Network sign-in, kept in a file beside the pairing keys (the file `rp`
+/// reads too): it travels with the app's setup (export and import), and a rebuilt app reads it
 /// without the system asking. Readable only by this user (0600); never logged.
 final class SignInFile: PsnTokenStore, Sendable {
     static let shared = SignInFile()

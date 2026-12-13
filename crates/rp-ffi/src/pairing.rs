@@ -2,7 +2,7 @@
 //! Platform-neutral: the app only shows the sign-in page and the code field.
 //!
 //! Every call here blocks on the network; the app runs them off the main thread.
-//! Sign-in tokens never leave rp-psn (it keeps them in the Keychain). `pair_console` and
+//! Sign-in tokens never leave rp-psn (it keeps them in the sign-in file or the app's store). `pair_console` and
 //! `pair_console_psn` write the keys straight to the keys directory as a `.regist` file
 //! (`rp_core::RegistFile`); `console_keys` reads them back for the app's `EngineConfig`, the
 //! only place they cross this boundary.
@@ -34,14 +34,14 @@ pub struct PsnAccount {
     pub account_id: String,
     /// The PSN name friends see; `None` when Sony leaves it out.
     pub online_id: Option<String>,
-    /// The sign-in is kept in the Keychain, for play over the internet. False where there is no
-    /// Keychain or it refused: pairing works all the same, play over the internet does not.
+    /// The sign-in is kept, for play over the internet. False where the store
+    /// refused: pairing works all the same, play over the internet does not.
     pub kept: bool,
 }
 
 /// Turns the redirect URL (or a bare code) into the signed-in account, and keeps the sign-in
-/// in the Keychain (the item `rp psn login` writes) for play over the internet. Where it can't
-/// be kept (no Keychain on this platform, or it refused) pairing still works and `kept` is
+/// in the sign-in file `rp psn login` writes, for play over the internet. Where it can't
+/// be kept (the store refused) pairing still works and `kept` is
 /// false. It replaces the kept sign-in only with a whole new one, and only once Sony has
 /// accepted the code; nothing else of `rp`'s is touched (pairing keys are not read or written).
 #[uniffi::export]

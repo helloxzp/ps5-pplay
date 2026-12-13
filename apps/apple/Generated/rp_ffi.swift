@@ -1486,7 +1486,7 @@ public func FfiConverterTypeOverlayActions_lift(_ handle: UInt64) throws -> Over
 
 
 /**
- * Where the app keeps the PSN sign-in on a platform without a Keychain (Android: an
+ * Where the app keeps the PSN sign-in when not in the shared sign-in file (Android: an
  * AES-GCM key in the Android keystore over a file kept out of backups). Holds one opaque
  * blob. Must not log it, and errors must not include it.
  */
@@ -1503,7 +1503,7 @@ public protocol PsnTokenStore: AnyObject, Sendable {
     
 }
 /**
- * Where the app keeps the PSN sign-in on a platform without a Keychain (Android: an
+ * Where the app keeps the PSN sign-in when not in the shared sign-in file (Android: an
  * AES-GCM key in the Android keystore over a file kept out of backups). Holds one opaque
  * blob. Must not log it, and errors must not include it.
  */
@@ -2642,8 +2642,8 @@ public struct PsnAccount: Equatable, Hashable {
      */
     public var onlineId: String?
     /**
-     * The sign-in is kept in the Keychain, for play over the internet. False where there is no
-     * Keychain or it refused: pairing works all the same, play over the internet does not.
+     * The sign-in is kept, for play over the internet. False where the store
+     * refused: pairing works all the same, play over the internet does not.
      */
     public var kept: Bool
 
@@ -2654,8 +2654,8 @@ public struct PsnAccount: Equatable, Hashable {
          * The PSN name friends see; `None` when Sony leaves it out.
          */onlineId: String?, 
         /**
-         * The sign-in is kept in the Keychain, for play over the internet. False where there is no
-         * Keychain or it refused: pairing works all the same, play over the internet does not.
+         * The sign-in is kept, for play over the internet. False where the store
+         * refused: pairing works all the same, play over the internet does not.
          */kept: Bool) {
         self.accountId = accountId
         self.onlineId = onlineId
@@ -4870,8 +4870,8 @@ public func psnRedirectUrl() -> String  {
 }
 /**
  * Turns the redirect URL (or a bare code) into the signed-in account, and keeps the sign-in
- * in the Keychain (the item `rp psn login` writes) for play over the internet. Where it can't
- * be kept (no Keychain on this platform, or it refused) pairing still works and `kept` is
+ * in the sign-in file `rp psn login` writes, for play over the internet. Where it can't
+ * be kept (the store refused) pairing still works and `kept` is
  * false. It replaces the kept sign-in only with a whole new one, and only once Sony has
  * accepted the code; nothing else of `rp`'s is touched (pairing keys are not read or written).
  */
@@ -4894,8 +4894,8 @@ public func psnConsoles()throws  -> [PsnLinkedConsole]  {
 })
 }
 /**
- * Gives the sign-in a home where there is no Keychain. Call once at app start, before
- * `psn_sign_in`; later calls are ignored. Apple apps don't call it: the Keychain is used.
+ * Gives the sign-in a home of the app's own. Call once at app start, before
+ * `psn_sign_in`; later calls are ignored. Without it the sign-in file is used.
  */
 public func psnUseTokenStore(store: PsnTokenStore)  {try! rustCall() {
         uniffiCallStatus in
@@ -4984,13 +4984,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_func_psn_redirect_url() != 19196) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rp_ffi_checksum_func_psn_sign_in() != 38092) {
+    if (uniffi_rp_ffi_checksum_func_psn_sign_in() != 294) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_func_psn_consoles() != 11435) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rp_ffi_checksum_func_psn_use_token_store() != 47812) {
+    if (uniffi_rp_ffi_checksum_func_psn_use_token_store() != 23191) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_rp_ffi_checksum_func_psn_wait_left() != 54487) {

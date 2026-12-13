@@ -2288,7 +2288,6 @@ dependencies = [
  "getrandom 0.4.3",
  "rustls",
  "rustls-platform-verifier",
- "security-framework",
  "serde_json",
  "tungstenite",
  "ureq",

@@ -2,7 +2,7 @@
 //! of them (a PSN session and a hole punch) that `EngineStream::start_remote` plays through.
 //!
 //! Every call here blocks on the network; the app runs them off the main thread. Tokens stay in
-//! rp-psn's store: the Keychain item `rp psn login` shares, or on Android the app's own
+//! rp-psn's store: the sign-in file `rp psn login` shares, or on Android the app's own
 //! [`PsnTokenStore`]; nothing here signs out or clears it, so the
 //! app can never cost `rp` its sign-in. Nothing here logs.
 
@@ -44,7 +44,7 @@ pub enum PsnError {
     Unavailable,
 }
 
-/// Where the app keeps the PSN sign-in on a platform without a Keychain (Android: an
+/// Where the app keeps the PSN sign-in when not in the shared sign-in file (Android: an
 /// AES-GCM key in the Android keystore over a file kept out of backups). Holds one opaque
 /// blob. Must not log it, and errors must not include it.
 #[uniffi::export(foreign)]
@@ -64,8 +64,8 @@ pub enum PsnStoreError {
 
 static TOKEN_STORE: OnceLock<Arc<dyn PsnTokenStore>> = OnceLock::new();
 
-/// Gives the sign-in a home where there is no Keychain. Call once at app start, before
-/// `psn_sign_in`; later calls are ignored. Apple apps don't call it: the Keychain is used.
+/// Gives the sign-in a home of the app's own. Call once at app start, before
+/// `psn_sign_in`; later calls are ignored. Without it the sign-in file is used.
 #[uniffi::export]
 pub fn psn_use_token_store(store: Arc<dyn PsnTokenStore>) {
     let _ = TOKEN_STORE.set(store);
@@ -89,11 +89,11 @@ fn store_error(e: PsnStoreError) -> rp_psn::Error {
     rp_psn::Error::Store(e.to_string())
 }
 
-/// The signed-in account: in the app's store when it gave one, the Keychain otherwise.
+/// The signed-in account: in the app's store when it gave one, the sign-in file otherwise.
 pub(crate) fn account() -> Account {
     match TOKEN_STORE.get() {
         Some(store) => Account::with_store(Box::new(AppStore(store.clone()))),
-        None => Account::keychain(),
+        None => Account::kept(),
     }
 }
 
@@ -168,7 +168,7 @@ pub(crate) enum Stage {
 pub(crate) fn failure(e: &rp_psn::Error, stage: Stage) -> EngineFailure {
     use rp_psn::Error as E;
     match e {
-        // A Keychain that refuses leaves no sign-in to use; signing in again writes a new item.
+        // A store that refuses leaves no sign-in to use; signing in again writes a new one.
         E::NotSignedIn | E::SignInExpired | E::Store(_) | E::Status(401) => EngineFailure::SignInNeeded,
         E::Remote(_) => match stage {
             Stage::Path => EngineFailure::NoPath,

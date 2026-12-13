@@ -6,7 +6,6 @@
 //! Nothing here reads or writes pairing keys, and nothing is logged.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -36,42 +35,65 @@ pub fn account_shown() -> Option<Option<String>> {
     (!id.is_empty()).then(|| Some(settings::string(ONLINE_ID, "")).filter(|n| !n.is_empty()))
 }
 
-/// `SignInFile`: the sign-in's one blob, in this user's `rp` folder.
-struct SignInFile;
-
-fn sign_in_path() -> PathBuf {
-    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".config/rp/psn-sign-in.json")
-}
-
-impl rp_psn::TokenStore for SignInFile {
-    fn load(&self) -> Result<Option<Vec<u8>>, rp_psn::Error> {
-        Ok(std::fs::read(sign_in_path()).ok())
-    }
-
-    fn save(&self, blob: &[u8]) -> Result<(), rp_psn::Error> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        let path = sign_in_path();
-        let failed = |_| rp_psn::Error::Store("the sign-in could not be saved".into());
-        if let Some(dir) = path.parent() {
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(failed)?;
-        }
-        // Written whole beside it, then put in its place: never half a sign-in.
-        let temporary = path.with_extension("json.new");
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary).map_err(failed)?;
-        std::io::Write::write_all(&mut file, blob).map_err(failed)?;
-        std::fs::rename(&temporary, &path).map_err(failed)
-    }
-
-    fn clear(&self) -> Result<(), rp_psn::Error> {
-        match std::fs::remove_file(sign_in_path()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(rp_psn::Error::Store("the sign-in could not be removed".into())),
-            _ => Ok(()),
-        }
-    }
-}
-
+/// The sign-in `rp` and the SwiftUI app share: `~/.config/rp/psn-sign-in.json`.
 fn account() -> rp_psn::Account {
-    rp_psn::Account::with_store(Box::new(SignInFile))
+    rp_psn::Account::kept()
+}
+
+/// The PSN wake under way, stopped by [`stop_waking`].
+static WAKING: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+/// The console a game is starting on: its pairing's MAC address and name, for [`wake`].
+static AIM: std::sync::Mutex<(Option<String>, Option<String>)> = std::sync::Mutex::new((None, None));
+
+/// The console the next [`wake`] is for.
+pub fn aim(mac: Option<String>, name: Option<String>) {
+    *AIM.lock().unwrap_or_else(|e| e.into_inner()) = (mac, name);
+}
+
+/// Wakes the console through PSN, as ConsoleRemote and the PS Remote Play app do: a PS5 in rest
+/// mode on Wi-Fi keeps only its PSN connection and answers nothing on the LAN, so the LAN
+/// wake-up never reaches it. A Remote Play session is opened and the console asked to join;
+/// joining wakes it, and the session is left at once. The LAN session meanwhile finds it awake.
+/// Nothing when not signed in. The [`aim`]ed MAC address and name pick the console from the
+/// account's: a PS5's device id ends in its MAC address.
+pub fn wake() {
+    let (mac, name) = AIM.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Some(old) = WAKING.lock().unwrap_or_else(|e| e.into_inner()).replace(stop.clone()) {
+        old.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    std::thread::spawn(move || {
+        let account = account();
+        if !account.signed_in().unwrap_or(false) {
+            return;
+        }
+        let Ok(consoles) = account.consoles() else { return };
+        let Some(console) = pick(&consoles, mac.as_deref(), name.as_deref()) else { return };
+        let console = console.clone();
+        // Joined means awake: dropping the session leaves it.
+        let woke = account.remote_until(&console, &stop).is_ok();
+        if std::env::var_os("RP_VERBOSE").is_some() {
+            eprintln!("PSN wake: {}", if woke { "the console joined" } else { "no answer" });
+        }
+    });
+}
+
+/// The PSN wake is no longer needed: the console answered, or the session ended.
+pub fn stop_waking() {
+    if let Some(stop) = WAKING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The account's console with this MAC address at the end of its device id, else the one of
+/// this name, else the only one with Remote Play on.
+fn pick<'a>(consoles: &'a [rp_psn::PsnConsole], mac: Option<&str>, name: Option<&str>) -> Option<&'a rp_psn::PsnConsole> {
+    let mac = mac.map(|m| m.replace([':', '-'], "").to_ascii_lowercase()).filter(|m| m.len() == 12);
+    let able: Vec<_> = consoles.iter().filter(|c| c.remote_play).collect();
+    mac.and_then(|m| able.iter().find(|c| c.duid.to_ascii_lowercase().ends_with(&m)))
+        .or_else(|| name.and_then(|n| able.iter().find(|c| c.name == n)))
+        .or_else(|| (able.len() == 1).then(|| &able[0]))
+        .copied()
 }
 
 /// `Pairing.signOut`: the account and its kept sign-in forgotten. Consoles set up keep their
@@ -393,4 +415,24 @@ pub fn sign_in(mtm: MainThreadMarker, parent: &NSWindow, on_signed_in: fn()) {
     load();
     // It slides down from the window's title bar, as a sheet does.
     parent.beginSheet_completionHandler(&sheet, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick;
+    use rp_psn::PsnConsole;
+
+    fn c(name: &str, duid: &str, remote_play: bool) -> PsnConsole {
+        PsnConsole { name: name.into(), duid: duid.into(), remote_play }
+    }
+
+    #[test]
+    fn the_wake_picks_the_paired_console_by_mac_then_name_then_the_only_one() {
+        let list = [c("Den", "00000007000000005c96668e4e2d", true), c("PS5-Room", "0000000700000000aabbccddeeff", true)];
+        assert_eq!(pick(&list, Some("5C:96:66:8E:4E:2D"), Some("PS5-Room")).unwrap().name, "Den");
+        assert_eq!(pick(&list, None, Some("PS5-Room")).unwrap().name, "PS5-Room");
+        assert!(pick(&list, None, Some("Other")).is_none(), "two to choose from, nothing says which");
+        let one = [c("Den", "0000000700000000aabbccddeeff", true), c("Off", "00", false)];
+        assert_eq!(pick(&one, Some("5c96668e4e2d"), None).unwrap().name, "Den");
+    }
 }

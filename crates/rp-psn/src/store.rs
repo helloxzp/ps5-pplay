@@ -1,102 +1,96 @@
-//! Where the PSN tokens rest between runs: the Keychain on Apple platforms, or a secure
-//! store the app supplies (Android's keystore) through [`Account::with_store`].
+//! Where the PSN tokens rest between runs: a file beside the pairing keys
+//! (`<config>/rp/psn-sign-in.json`, as the Mac and iPad apps keep it), or a store the app
+//! supplies (Android's keystore) through [`Account::with_store`].
 //!
 //! [`Account::with_store`]: crate::Account::with_store
 
 use crate::Error;
+use std::path::PathBuf;
 
-/// Holds one opaque blob (the serialized tokens). Implementations must keep it encrypted at
-/// rest, out of backups, and must not log it. Errors are words for a person: no blob, no paths.
+/// Holds one opaque blob (the serialized tokens). Implementations must keep it readable by
+/// this user only and must not log it. Errors are words for a person: no blob, no paths.
 pub trait TokenStore: Send + Sync {
     fn load(&self) -> Result<Option<Vec<u8>>, Error>;
     fn save(&self, blob: &[u8]) -> Result<(), Error>;
     fn clear(&self) -> Result<(), Error>;
 }
 
-/// A generic-password item in the user's login keychain. macOS ties access to the app that
-/// created it, so another app (or a rebuilt, unsigned `rp`) makes macOS ask the user first.
-pub(crate) struct Keychain {
-    #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
-    service: &'static str,
+/// The sign-in file in this user's `rp` folder (0600, its folder 0700): one file `rp`, the Mac
+/// app and the iPad app all read, and no Keychain asking when a rebuilt binary reads it.
+pub(crate) struct SignInFile {
+    path: PathBuf,
 }
 
-impl Keychain {
-    pub(crate) fn new() -> Keychain {
-        Keychain { service: "dev.couchjet.psn" }
+impl SignInFile {
+    /// `$XDG_CONFIG_HOME/rp`, else `$HOME/.config/rp`: where `rp` and the apps keep the pairings.
+    pub(crate) fn new() -> SignInFile {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|x| !x.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
+        SignInFile { path: base.join("rp/psn-sign-in.json") }
     }
 }
 
-// The same calls work on iPadOS, where the item is the app's own.
-#[cfg(target_vendor = "apple")]
-mod imp {
-    use super::*;
-    use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
-
-    const ACCOUNT: &str = "tokens";
-    /// `errSecItemNotFound`.
-    const NOT_FOUND: i32 = -25300;
-
-    /// The Security framework's message names the failure only; it never holds item data.
-    fn err(e: security_framework::base::Error) -> Error {
-        Error::Store(e.to_string())
-    }
-
-    impl TokenStore for Keychain {
-        fn load(&self) -> Result<Option<Vec<u8>>, Error> {
-            match get_generic_password(self.service, ACCOUNT) {
-                Ok(blob) => Ok(Some(blob)),
-                Err(e) if e.code() == NOT_FOUND => Ok(None),
-                Err(e) => Err(err(e)),
-            }
-        }
-
-        fn save(&self, blob: &[u8]) -> Result<(), Error> {
-            set_generic_password(self.service, ACCOUNT, blob).map_err(err)
-        }
-
-        fn clear(&self) -> Result<(), Error> {
-            match delete_generic_password(self.service, ACCOUNT) {
-                Err(e) if e.code() != NOT_FOUND => Err(err(e)),
-                _ => Ok(()),
-            }
-        }
-    }
-}
-
-/// No secure store is wired up off Apple platforms yet, and tokens never go to a plain file.
-#[cfg(not(target_vendor = "apple"))]
-impl TokenStore for Keychain {
+impl TokenStore for SignInFile {
     fn load(&self) -> Result<Option<Vec<u8>>, Error> {
-        Ok(None)
+        match std::fs::read(&self.path) {
+            Ok(blob) => Ok(Some(blob)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err(Error::Store("the sign-in could not be read".into())),
+        }
     }
 
-    fn save(&self, _: &[u8]) -> Result<(), Error> {
-        Err(Error::Store("staying signed in needs the Keychain (macOS or iPadOS)".into()))
+    fn save(&self, blob: &[u8]) -> Result<(), Error> {
+        use std::io::Write;
+        #[cfg(unix)]
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let failed = |_| Error::Store("the sign-in could not be saved".into());
+        if let Some(dir) = self.path.parent() {
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            b.mode(0o700);
+            b.recursive(true).create(dir).map_err(failed)?;
+        }
+        // Written whole beside it, then put in its place: never half a sign-in.
+        let temporary = self.path.with_extension("json.new");
+        let mut o = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        o.mode(0o600);
+        let mut file = o.write(true).create(true).truncate(true).open(&temporary).map_err(failed)?;
+        file.write_all(blob).map_err(failed)?;
+        std::fs::rename(&temporary, &self.path).map_err(failed)
     }
 
     fn clear(&self) -> Result<(), Error> {
-        Ok(())
+        match std::fs::remove_file(&self.path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::Store("the sign-in could not be removed".into())),
+            _ => Ok(()),
+        }
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Writes a dummy item to the real login keychain under its own service name, then
-    /// removes it: `cargo test -p rp-psn -- --ignored keychain`.
     #[test]
-    #[ignore]
-    fn keychain_round_trip() {
-        let store = Keychain { service: "dev.couchjet.psn.selftest" };
-        store.clear().unwrap();
+    fn the_sign_in_file_keeps_one_blob_for_this_user_only() {
+        let dir = std::env::temp_dir().join(format!("rp-psn-store-{}", std::process::id()));
+        let store = SignInFile { path: dir.join("rp/psn-sign-in.json") };
         assert_eq!(store.load().unwrap(), None);
         store.save(b"first").unwrap();
         store.save(b"second").unwrap();
         assert_eq!(store.load().unwrap().as_deref(), Some(&b"second"[..]));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&store.path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         store.clear().unwrap();
         store.clear().unwrap();
         assert_eq!(store.load().unwrap(), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

@@ -60,7 +60,7 @@ See and drive
 
 Pair and sign in
   rp psn                             sign in to PSN and print your account ID (for regist)
-  rp psn login                       sign in and stay signed in (kept in the Keychain)
+  rp psn login                       sign in and stay signed in (kept in ~/.config/rp)
   rp psn consoles                    list the PS5s linked to the signed-in account
   rp psn logout                      remove the saved sign-in
   rp psn register <console name> [--out <dir>] [--replace]

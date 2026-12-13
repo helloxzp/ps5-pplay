@@ -18,16 +18,16 @@ pub fn account_id() -> Result<(), String> {
     Ok(())
 }
 
-/// Sign in and keep the sign-in in the Keychain.
+/// Sign in and keep the sign-in in the config directory.
 pub fn login() -> Result<(), String> {
-    Account::keychain().sign_in(&prompt_code()?).map_err(code_hint)?;
-    println!("\nSigned in. The sign-in is saved in your Keychain; `rp psn logout` removes it.");
+    Account::kept().sign_in(&prompt_code()?).map_err(code_hint)?;
+    println!("\nSigned in. The sign-in is saved in ~/.config/rp/psn-sign-in.json; `rp psn logout` removes it.");
     Ok(())
 }
 
 /// `--json` prints only each console's name and whether Remote Play is on, never its PSN id.
 pub fn consoles(json: bool) -> Result<(), String> {
-    let list = Account::keychain().consoles().map_err(|e| match e {
+    let list = Account::kept().consoles().map_err(|e| match e {
         rp_psn::Error::NotSignedIn | rp_psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
         e => e.to_string(),
     })?;
@@ -46,7 +46,7 @@ pub fn consoles(json: bool) -> Result<(), String> {
 }
 
 pub fn logout() -> Result<(), String> {
-    Account::keychain().sign_out().map_err(|e| e.to_string())?;
+    Account::kept().sign_out().map_err(|e| e.to_string())?;
     println!("Signed out.");
     Ok(())
 }
@@ -159,7 +159,7 @@ pub fn link(name: &str, stop: &'static AtomicBool) -> Result<RemoteLink, String>
         rp_psn::Error::NotSignedIn | rp_psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
         e => e.to_string(),
     };
-    let consoles = Account::keychain().consoles().map_err(hint)?;
+    let consoles = Account::kept().consoles().map_err(hint)?;
     let console = consoles
         .iter()
         .find(|c| c.name.eq_ignore_ascii_case(name))
@@ -168,7 +168,7 @@ pub fn link(name: &str, stop: &'static AtomicBool) -> Result<RemoteLink, String>
         return Err(format!("Remote Play is off on {}. Turn it on in the PS5's settings.", plain(&console.name)));
     }
     eprintln!("asking PSN for a session with {}", plain(&console.name));
-    let mut remote = Account::keychain().remote(console).map_err(hint)?;
+    let mut remote = Account::kept().remote(console).map_err(hint)?;
     eprintln!("finding a path to the console");
     let punched = remote.punch(stop).map_err(hint)?;
     let secret = remote.regist_secret();

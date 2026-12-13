@@ -71,7 +71,7 @@ enum Pairing {
             accountID = account.accountId
             onlineID = account.onlineId
             NotificationCenter.default.post(name: accountChanged, object: true)
-            if !account.kept { log.error("sign-in not kept: the Keychain refused") }
+            if !account.kept { log.error("sign-in not kept: the sign-in file could not be written") }
             return account.kept
         } catch {
             log.error("sign-in failed: \(String(describing: error), privacy: .private)")

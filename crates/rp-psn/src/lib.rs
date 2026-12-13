@@ -2,7 +2,8 @@
 //! the sign-in (for play away from home) and lists the account's consoles.
 //!
 //! Tokens never leave this crate. They are never logged or returned, and rest only in the
-//! macOS Keychain (`Account`); `fetch_account_id` does not store them at all.
+//! sign-in file beside the pairing keys, readable by this user only (`Account`);
+//! `fetch_account_id` does not store them at all.
 
 mod account;
 mod devices;
@@ -40,7 +41,7 @@ pub enum Error {
     NotSignedIn,
     /// Sony no longer accepts the saved sign-in; the person must sign in again.
     SignInExpired,
-    /// The Keychain refused or failed.
+    /// The sign-in store could not be read or written.
     Store(String),
     /// Reaching the console through PSN did not work out; says why in plain words.
     Remote(&'static str),
@@ -51,7 +52,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// Names the request a request error came from. Sign-in and Keychain errors are about the
+    /// Names the request a request error came from. Sign-in and store errors are about the
     /// account, not the request, and stay as they are.
     pub(crate) fn at(self, step: &'static str) -> Error {
         match self {

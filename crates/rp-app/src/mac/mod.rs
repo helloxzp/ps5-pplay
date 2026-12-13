@@ -152,6 +152,8 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
             let bitrate = own.bitrate_kbps(settings::bool(settings::BITRATE_MANUAL, false), settings::int(settings::BITRATE_MBPS, 15));
             // The pairing's target says which console it is (`Ps4_…`, `Ps5_…`).
             ps5 = !regist.target.as_deref().is_some_and(|t| t.to_ascii_lowercase().starts_with("ps4"));
+            // For a wake through PSN, should the console not answer on this network.
+            psn::aim(regist.mac.clone(), regist.nickname.clone());
             let cfg = SessionConfig {
                 host,
                 regist_key: regist.regist_key,
@@ -313,14 +315,25 @@ fn drive(events: Receiver<SessionEvent>) {
                     eprintln!("session ended: {e}");
                 }
                 pad::set_session(None);
+                // Ended by the person: the PSN wake too. A console that didn't answer in time is
+                // left to finish waking through PSN, for the next try.
+                if error.is_none() {
+                    psn::stop_waking();
+                }
                 run_on_main(|| {
                     feedback::reset();
                     with_app(|app| app.on_ended(error));
                 });
                 return;
             }
-            SessionEvent::Waking => run_on_main(|| with_app(|app| app.on_connecting(true))),
-            SessionEvent::Connecting => run_on_main(|| with_app(|app| app.on_connecting(false))),
+            SessionEvent::Waking => {
+                psn::wake();
+                run_on_main(|| with_app(|app| app.on_connecting(true)))
+            }
+            SessionEvent::Connecting => {
+                psn::stop_waking();
+                run_on_main(|| with_app(|app| app.on_connecting(false)))
+            }
             SessionEvent::Reconnecting => run_on_main(|| with_app(|app| app.on_reconnecting())),
             SessionEvent::Streaming { width, height, codec, hdr } => {
                 // `StreamFormat.summary`.

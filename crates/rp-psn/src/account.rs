@@ -1,11 +1,11 @@
-//! A PSN sign-in that lasts: access and refresh tokens kept in the Keychain, refreshed when
+//! A PSN sign-in that lasts: access and refresh tokens kept in the sign-in file, refreshed when
 //! the access token runs out. The flow is exchange, refresh, expiry from
 //! `expires_in`, and refresh once the expiry has passed.
 //!
 //! Tokens stay inside this crate: no public function returns one, and `Tokens` prints redacted.
 
 use crate::devices::{self, PsnConsole};
-use crate::store::{Keychain, TokenStore};
+use crate::store::{SignInFile, TokenStore};
 use crate::holepunch;
 use crate::http::{Request, SessionCall, Transport, Ureq};
 use crate::psn_api;
@@ -108,7 +108,7 @@ fn unix_now() -> u64 {
 }
 
 /// The signed-in PSN account, for play away from home. Sign in once; the sign-in is kept in
-/// the Keychain (or the app's own store) and renewed as needed until `sign_out` or until Sony ends it.
+/// the sign-in file (or the app's own store) and renewed as needed until `sign_out` or until Sony ends it.
 pub struct Account {
     store: Box<dyn TokenStore>,
     http: Box<dyn Transport>,
@@ -116,12 +116,13 @@ pub struct Account {
 }
 
 impl Account {
-    /// The account kept in this Mac's Keychain. Makes no request and reads nothing yet.
-    pub fn keychain() -> Account {
-        Account::with_store(Box::new(Keychain::new()))
+    /// The account kept in `~/.config/rp/psn-sign-in.json`, which `rp` and the Mac and iPad
+    /// apps share. Makes no request and reads nothing yet.
+    pub fn kept() -> Account {
+        Account::with_store(Box::new(SignInFile::new()))
     }
 
-    /// The account kept in a store the app supplies, where there is no Keychain (Android).
+    /// The account kept in a store the app supplies (Android's keystore).
     pub fn with_store(store: Box<dyn TokenStore>) -> Account {
         Account { store, http: Box::new(Ureq::new()), now: unix_now }
     }
@@ -264,7 +265,7 @@ impl Account {
     ///
     /// Because of that rotation, when two processes (the app and `rp`) renew at once the
     /// slower one is refused. That is not an expired sign-in: the winner's tokens are in the
-    /// Keychain, so use those, renewing them once if they are stale.
+    /// store, so use those, renewing them once if they are stale.
     fn refresh(&self, old: &Tokens) -> Result<Tokens, Error> {
         match self.refresh_with(old) {
             Err(Error::SignInExpired) => match self.store.load()?.and_then(|blob| Tokens::from_blob(&blob)) {
@@ -420,7 +421,7 @@ mod tests {
         assert_eq!(acct.consoles().unwrap().len(), 2);
     }
 
-    /// `rp` and the app keep the sign-in in one Keychain item. Whichever signs in second must
+    /// `rp` and the app keep the sign-in in one file. Whichever signs in second must
     /// leave a whole, working sign-in there, never an emptied or a partial one.
     #[test]
     fn a_cli_sign_in_and_an_app_sign_in_replace_each_other_whole() {

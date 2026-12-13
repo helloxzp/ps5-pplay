@@ -92,8 +92,7 @@ struct LANEngine: RemotePlayEngine {
     }
 
     /// The app's own sign-in decides: signed out here, the account's consoles are not asked
-    /// for, even while `rp` keeps a sign-in in the same Keychain item. The app never clears
-    /// that item, so signing out here can't sign `rp` out.
+    /// for. `rp` reads the same sign-in file, so signing out here signs `rp` out too.
     func internetConsoles() async throws -> [InternetConsole] {
         guard Pairing.accountID != nil else { throw EngineError.signInNeeded }
         do {

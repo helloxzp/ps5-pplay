@@ -622,6 +622,11 @@ impl App {
         self.stopping = true;
         if let Some(session) = &self.session {
             session.stop();
+            // Cancelled while connecting: the library comes back at once. The session can take a
+            // few seconds to let go (a connect under way runs out first); its window closes then.
+            if self.playing_since.is_none() && crate::mac::library::show() {
+                self.window.window.orderOut(None);
+            }
         } else if let Some(stop) = &self.clip_stop {
             let _ = stop.send(());
         } else {

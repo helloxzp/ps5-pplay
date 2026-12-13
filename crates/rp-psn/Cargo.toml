@@ -15,6 +15,3 @@ rustls-platform-verifier = { version = "0.7.1", default-features = false }
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 getrandom = "0.4.3"
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
-# Keychain storage for the PSN tokens. Already in the tree through ureq's platform verifier.
-security-framework = "3.7.0"
