@@ -76,13 +76,24 @@ fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
     let menu_id = egui::Id::unique("console.menu");
     let (chosen, dismissed) = crate::overlay::pop_menu(ui.ctx(), menu_id, anchor, &sections, rect.size(), &icons);
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if chosen.is_some() || dismissed || escape {
+    // A press on what opened it closes it too, as the Mac's menus do: the card, or the More
+    // button (which then opens none: `menu_from`). The stream bar's buttons, which toggle
+    // their menus themselves, are what `pop_menu` leaves the anchor to.
+    let on_anchor = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| anchor.contains(p)));
+    if chosen.is_some() || dismissed || escape || on_anchor {
+        ui.ctx().request_repaint();
         l.menu = None;
         ui.ctx().data_mut(|d| d.remove::<Vec<usize>>(menu_id.with("open")));
     }
     if let Some(pick) = chosen {
         super::menu_chosen(id, &pick);
     }
+}
+
+/// The console's menu is up, opened from the control `id`: a click on it closes the menu
+/// (`menu`) and opens it again no more.
+fn menu_from(l: &Library, id: egui::Id) -> bool {
+    l.menu.as_ref().is_some_and(|(_, at)| *at == id)
 }
 
 /// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
@@ -155,7 +166,7 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         } else if response.clicked() || response.secondary_clicked() {
             act(Act::Select(console.id.clone()));
         }
-        if response.secondary_clicked() {
+        if response.secondary_clicked() && !menu_from(l, response.id) {
             // Beside the card, its arrow at the card's middle, wherever the click was.
             act(Act::Menu(console.id.clone(), response.id));
         }
@@ -309,7 +320,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     let shown = ui::pressed(ui, &response, more, Color32::WHITE, 1.0);
     painter.circle_filled(more.center(), shown.height() / 2.0, fill);
     bouncing_symbol(ui, "more", "ellipsis", more.center(), Color32::WHITE, response.clicked());
-    if response.clicked() {
+    if response.clicked() && !menu_from(l, response.id) {
         act(Act::Menu(c.id.clone(), response.id));
     }
 

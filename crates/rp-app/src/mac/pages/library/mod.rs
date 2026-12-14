@@ -23,7 +23,7 @@ use crate::mac::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIB
 use crate::mac::components::sheet;
 use crate::mac::data::consoles::{self, Console, State};
 use crate::mac::data::profile::{self, Profile};
-pub(in crate::mac)use summary::Summary;
+pub(in crate::mac) use summary::Summary;
 
 struct Library {
     window: HostWindow,
@@ -171,7 +171,7 @@ fn finish_welcome() {
 }
 
 /// Where the main window is (shown or hidden), for the game window to open on its display.
-pub(in crate::mac)fn frame() -> Option<objc2_core_foundation::CGRect> {
+pub(in crate::mac) fn frame() -> Option<objc2_core_foundation::CGRect> {
     with(|l| l.window.window.frame())
 }
 
@@ -203,14 +203,14 @@ fn quit_with(window: &objc2_app_kit::NSWindow) {
 /// Centred where the game window, at `game`, was, before it comes back (Settings › Center
 /// Windows on the Main Window, on by default): the two share a middle, as the game window
 /// opened on the main window's, wherever it was dragged since, another display too.
-pub(in crate::mac)fn follow(mtm: MainThreadMarker, game: objc2_core_foundation::CGRect) {
+pub(in crate::mac) fn follow(mtm: MainThreadMarker, game: objc2_core_foundation::CGRect) {
     if settings::bool(settings::CENTER_ON_MAIN_WINDOW, true) {
         with(|l| crate::mac::host::center_on(mtm, &l.window.window, game));
     }
 }
 
 /// A game ended: the library comes back if it is there (`showLibraryWindow`), and looks again.
-pub(in crate::mac)fn show() -> bool {
+pub(in crate::mac) fn show() -> bool {
     let shown = with(|l| l.window.show()).is_some();
     if shown {
         scan();
@@ -564,7 +564,7 @@ fn act(a: Act) {
 
 /// A game on the console at `address` ended: its summary for the console's page, when it ran
 /// long enough to say something, and its verdict either way.
-pub(in crate::mac)fn remember(address: &str, game: Summary) {
+pub(in crate::mac) fn remember(address: &str, game: Summary) {
     with(|l| {
         let Some(id) = l.consoles.iter().find(|c| c.address == address).map(|c| c.id.clone()) else { return };
         if game.worth_showing() || game.net_check.is_some() {
@@ -580,25 +580,26 @@ fn open_local_network_settings() {
     let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
 }
 
-/// Draws the library again: the account changed outside a frame (Set Up's sign-in).
-fn redraw() {
+/// Draws the library again: the account changed outside a frame (Set Up's sign-in), or the
+/// background (Settings).
+pub(in crate::mac) fn redraw() {
     with(|l| l.window.redraw());
 }
 
 /// `Library.savedSecrets`: every saved console's name, id and address, for the report to cut.
-pub(in crate::mac)fn secrets() -> Vec<String> {
+pub(in crate::mac) fn secrets() -> Vec<String> {
     let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
     consoles.into_iter().flat_map(|c| [c.name, c.id, c.address]).collect()
 }
 
 /// The saved console at `address`: its model and system software, for the report.
-pub(in crate::mac)fn known(address: &str) -> Option<(&'static str, String)> {
+pub(in crate::mac) fn known(address: &str) -> Option<(&'static str, String)> {
     let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
     consoles.into_iter().find(|c| c.address == address).map(|c| (c.model(), c.firmware))
 }
 
 /// The consoles set up on this Mac, for Settings' account page: id, name and status line.
-pub(in crate::mac)fn paired() -> Vec<(String, String, String)> {
+pub(in crate::mac) fn paired() -> Vec<(String, String, String)> {
     let consoles = |l: &Library| l.consoles.iter().filter(|c| c.paired).map(|c| (c.id.clone(), c.name.clone(), l.status_line(c))).collect();
     with(|l| consoles(l)).unwrap_or_else(|| {
         let saved = consoles::decode(settings::data(CONSOLES).as_deref());
@@ -607,13 +608,13 @@ pub(in crate::mac)fn paired() -> Vec<(String, String, String)> {
 }
 
 /// Play from elsewhere (Settings): as the library's Play.
-pub(in crate::mac)fn play_from_settings(id: &str) {
+pub(in crate::mac) fn play_from_settings(id: &str) {
     play(id);
 }
 
 /// `quickPlay`, the pad's PS button with no game open: the selected console if it can play,
 /// else the only one that can. Waking it from rest mode is the session's.
-pub(in crate::mac)fn quick_play() {
+pub(in crate::mac) fn quick_play() {
     let can_play = |c: &Console| c.paired && c.state != State::Unreachable;
     let target = with(|l| {
         if let Some(c) = l.selected().filter(|c| can_play(c)) {

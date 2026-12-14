@@ -196,6 +196,10 @@ fn picked(id: &str) {
         } else if key == settings::QUALITY {
             settings::set_string(key, raw);
             changed(key);
+        } else if key == settings::BACKDROP {
+            // The main window's next frame takes it, fading in over the old.
+            settings::set_string(key, raw);
+            crate::mac::library::redraw();
         } else {
             crate::mac::stream::screen::store(key, raw);
             changed(key);

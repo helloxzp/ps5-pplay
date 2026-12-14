@@ -3,7 +3,8 @@
 //! moving; its highlights warm toward the console's state colour and it dims when the console
 //! can't be reached. Its own view and Metal layer under a window's egui, drawn 30 times a second
 //! while the app is in front and the window shows. The light follows the pointer over the window
-//! and a click sends a ring through it; a new scene fades in over the old one.
+//! and a click sends a ring through it; a new scene fades in over the old one. Three looks
+//! (Settings › Background): liquid, blades, and aurora, curtains of light over stars.
 //!
 //! The Mac's `Grain` overlay (grey noise, overlay blend at 14%) is folded into the shader.
 
@@ -44,7 +45,8 @@ struct Uniforms {
     /// The last press, in drawable pixels, and seconds since it.
     press: [f32; 2],
     press_age: f32,
-    _pad: f32,
+    /// Which look: 0 liquid, 1 blades, 2 aurora (`look`).
+    look: f32,
     /// Which way is down across the screen; zero on the Mac.
     tilt: [f32; 2],
 }
@@ -55,6 +57,7 @@ struct Scene {
     tint: [f32; 4],
     lit: f32,
     seed: [f32; 4],
+    look: f32,
 }
 
 impl Scene {
@@ -70,19 +73,35 @@ impl Scene {
         } else {
             1.0
         };
-        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed: seed(key) }
+        let seed = seed(key);
+        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed, look: look(seed[0]) }
     }
 
     fn apply(self, u: &mut Uniforms) {
         u.tint = self.tint;
         u.lit = self.lit;
         u.seed = self.seed;
+        u.look = self.look;
     }
 }
 
-/// `Gloss.seed(for:)`: which look and how it is shaped, from `key`, new each launch (the hasher's
-/// keys are drawn once a process). `COUCHJET_BACKDROP` (0...1) pins the look: under 0.8 liquid,
-/// then blades.
+/// Which look the shader draws: Settings › Background, or, on Automatic, one picked by the
+/// seed's first number (under 0.45 liquid, under 0.75 aurora, then blades).
+fn look(pick: f32) -> f32 {
+    use crate::mac::settings;
+    match settings::string(settings::BACKDROP, "auto").as_str() {
+        "liquid" => 0.0,
+        "blades" => 1.0,
+        "aurora" => 2.0,
+        _ if pick < 0.45 => 0.0,
+        _ if pick < 0.75 => 2.0,
+        _ => 1.0,
+    }
+}
+
+/// `Gloss.seed(for:)`: how the look is shaped, and which one on Automatic, from `key`, new each
+/// launch (the hasher's keys are drawn once a process). `COUCHJET_BACKDROP` (0...1) pins the
+/// first number, so the look (`look`).
 fn seed(key: &str) -> [f32; 4] {
     use std::hash::BuildHasher;
     thread_local! {
@@ -344,6 +363,7 @@ struct Uniforms {
     float scale;
     float2 press;
     float pressAge;
+    float look;
     float2 tilt;
 };
 
@@ -424,6 +444,69 @@ static float liquid(float2 p, constant Uniforms &u) {
     return body * 0.95 + gloss * 0.22 + 0.42 * exp(-dot(lamp, lamp) / 0.30) * (0.40 + 0.60 * v);
 }
 
+// Smooth noise along a line, and four octaves of it.
+static float noise1(float x) {
+    float i = floor(x);
+    float f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(hash(i), hash(i + 1.0), f);
+}
+static float fbm1(float x) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int k = 0; k < 4; k++) {
+        v += a * noise1(x);
+        x = x * 2.03 + 17.0;
+        a *= 0.5;
+    }
+    return v;
+}
+
+// Aurora: three curtains of light hung across the window, swaying and breathing, each
+// brightest along its lower hem with thin rays rising from it, which the reeded glass breaks
+// into its ribs. Stars twinkle in the dark between. The pointer draws the hems up to it.
+static float aurora(float2 p, float aspect, constant Uniforms &u) {
+    float2 t = clocks(u);
+    float2 hand = u.pointer / u.size.y;
+    float light = 0.0;
+    for (int k = 0; k < 3; k++) {
+        float fk = float(k);
+        float s = u.seed.y * 13.0 + u.seed.z * 7.0 + fk * 3.7;
+        // The hem: a long slow swell with a quicker wander on it.
+        float hem = 0.30 + 0.13 * fk + 0.05 * sin(s)
+            + 0.09 * sin(p.x * (1.1 + 0.3 * fk) + t.x * (0.07 + 0.02 * fk) + s)
+            + 0.07 * (fbm1(p.x * 2.4 + t.y * 0.05 + s * 5.0) - 0.47);
+        float near = exp(-pow((p.x - hand.x) / 0.35, 2.0));
+        hem = mix(hem, hand.y + 0.06, 0.55 * u.hold * near);
+        // Above the hem the curtain fades upward; below it, a soft glow, so no hard edge
+        // reads as a skyline.
+        float h = hem - p.y;
+        float tall = 0.20 + 0.10 * fk + 0.08 * fbm1(p.x * 1.3 + s);
+        float body = h > 0.0 ? exp(-h / tall) : exp(-h * h / 0.006);
+        // Rays: thin, uneven, drifting along the hem.
+        float rays = 0.45 + 0.55 * pow(noise1(p.x * 46.0 + s * 9.0 + t.x * 0.35 + 3.0 * fbm1(p.x * 3.0 + t.y * 0.04)), 1.6);
+        // Each curtain fades out toward its ends, the near one over the right two thirds.
+        float span = smoothstep(-0.2 + 0.25 * fk, 0.45 + 0.2 * fk, p.x) * smoothstep(aspect + 0.4, aspect - 0.2, p.x);
+        float breathe = 0.80 + 0.20 * sin(t.x * (0.21 + 0.05 * fk) + s * 2.0);
+        light += body * rays * span * breathe * (0.62 - 0.14 * fk);
+    }
+    // Stars, one in some cells of a grid, each twinkling at its own pace.
+    float cell = 0.045;
+    float2 c = floor(p / cell);
+    float r = hash(c.x * 57.0 + c.y * 113.0 + u.seed.x * 91.0);
+    float stars = 0.0;
+    if (r > 0.86) {
+        float2 at = (c + 0.5 + 0.6 * (float2(hash(r * 31.0), hash(r * 47.0)) - 0.5)) * cell;
+        float2 d = (p - at) * u.size.y / u.scale;
+        float twinkle = 0.55 + 0.45 * sin(u.time * (0.8 + 1.6 * hash(r * 13.0)) + r * 60.0);
+        stars = exp(-dot(d, d) / 3.0) * twinkle * (0.6 + 0.4 * hash(r * 7.0));
+    }
+    // A low glow behind the curtains, so the sky is never flat black.
+    float2 lamp = p - float2(aspect * 0.66, 0.42) + slide(u);
+    float glow = 0.22 * exp(-dot(lamp, lamp) / 0.35);
+    return light + glow + stars * 0.9 * (1.0 - min(light, 1.0));
+}
+
 // The lower left stays dark for the title and the status rows.
 static float shade(float2 uv) {
     return 1.0 - 0.88 * smoothstep(0.34, 0.70, uv.y) * smoothstep(0.90, 0.38, uv.x);
@@ -468,11 +551,13 @@ static float3 surface(float4 position, constant Uniforms &u) {
         behind += d / max(dist, 1.0) * wave * fade * fade * 14.0 * pt;
     }
     float lum;
-    if (u.seed.x < 0.8) {
+    if (u.look < 0.5) {
         float2 off = (behind - u.pointer) / u.size.y;
         lum = liquid(behind / u.size.y, u) * (0.50 + 0.20 * u.hold * exp(-dot(off, off) / 0.06));
-    } else {
+    } else if (u.look < 1.5) {
         lum = pleats(behind / u.size.y, aspect, u);
+    } else {
+        lum = aurora(behind / u.size.y, aspect, u);
     }
     // Light runs down one side of each rib and the seam between two stays dark.
     float seam = exp(-pow(f * rib / u.scale / 1.1, 2.0));

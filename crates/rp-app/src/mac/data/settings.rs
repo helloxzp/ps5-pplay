@@ -47,6 +47,9 @@ pub const H264: &str = "stream.h264";
 pub const PICTURE_IN_PICTURE: &str = "picture.pip";
 pub const AUTO_FULL_SCREEN: &str = "stream.autoFullScreen";
 pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
+/// Settings › Background: the main window's moving backdrop, `auto` (one of them, new each
+/// launch), `liquid`, `blades` or `aurora`.
+pub const BACKDROP: &str = "appearance.backdrop";
 /// Settings › Quit When the Main Window Closes: the app ends with it, no game open.
 pub const QUIT_WITH_MAIN_WINDOW: &str = "app.quitWithMainWindow";
 /// Settings › Center the Game Window on the Main Window: the game window opens centred on it, and it

@@ -207,6 +207,19 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             false,
         );
     });
+    // Not in the SwiftUI app's catalog: worded here.
+    section(ui, None, None, popup, |rows| {
+        use crate::tr::system;
+        let looks = [
+            ("auto", system("Automatic", "自动")),
+            ("liquid", system("Liquid", "液态")),
+            ("blades", system("Blades", "百叶")),
+            ("aurora", system("Aurora", "极光")),
+        ];
+        let note = system("The main window's moving background. Automatic picks one each time PPLAY opens.", "主窗口的动态背景。“自动”每次打开 PPLAY 时随机选一种。");
+        let chosen = s::string(s::BACKDROP, "auto");
+        rows.picker(&system("Background", "背景"), Some(&note), s::BACKDROP, &chosen, &plain(&looks));
+    });
     section(ui, Some(&tr("Game Window")), None, popup, |rows| {
         switch(rows, "Quick Launch", "With a default console, PPlayer opens straight into its game. The main window shows when the game closes.", s::QUICK_LAUNCH, true);
         switch(rows, "Start in Full Screen", "The game fills the screen as soon as its picture arrives.", s::AUTO_FULL_SCREEN, false);

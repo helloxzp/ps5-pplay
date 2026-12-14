@@ -40,7 +40,7 @@ fn render(name: &str) -> Option<crate::overlay::link::Image> {
 /// `name` at `points` and `weight` (an `NSFontWeight`) in white, as `render`. `wifi@0.66` is
 /// `wifi` with its variable value at 0.66 (`Image(systemName:variableValue:)`): the bars past
 /// it drawn faint.
-pub(in crate::mac)fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
+pub(in crate::mac) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
     let (name, value) = match name.split_once('@') {
         Some((n, v)) => (n, v.parse::<f64>().ok()),
         None => (name, None),
