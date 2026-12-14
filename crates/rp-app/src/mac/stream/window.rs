@@ -64,13 +64,15 @@ impl Press {
 thread_local! {
     /// Where the window's events go (main thread).
     static HANDLER: Cell<Option<fn(Event)>> = const { Cell::new(None) };
-    /// Draws the picture while the window is resized live (`viewWillStartLiveResize`).
+    /// Draws the picture while the window changes size (`follow_window`).
     static RESIZE_TIMER: Cell<Option<Retained<NSTimer>>> = const { Cell::new(None) };
     /// A press in the drag strip still held as the window drag returned (`mouseDown:`).
     static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
     /// Growing into full screen: the drawables keep their size and are fitted to the view,
     /// made anew only at the end. Made anew at every step, ever larger, the growth went by fits.
     static GROWING: Cell<bool> = const { Cell::new(false) };
+    /// The picture goes with the window's size changes, see `follow_window`.
+    static FOLLOWING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Hands `event` to the app on the next turn of the main loop, never from inside the AppKit
@@ -194,7 +196,7 @@ define_class!(
             // The last frame at the new size, presented with this step of the drag so it lands
             // with the window's frame; stretched until the next picture, the content shook as
             // the edge was dragged (2026-12-13).
-            if !(self.inLiveResize() && rp_media::apple::overlay::draw_now()) {
+            if !(FOLLOWING.get() && rp_media::apple::overlay::draw_now()) {
                 rp_media::apple::overlay::changed();
             }
         }
@@ -203,36 +205,42 @@ define_class!(
         fn will_start_live_resize(&self) {
             // SAFETY: NSView's own.
             let _: () = unsafe { msg_send![super(self), viewWillStartLiveResize] };
-            // Every picture of the drag from here, with the drag's transactions: the pace
-            // thread's own presents landed between the window's steps. The timer keeps the
-            // picture moving while the edge is held still; it runs in the resize's own mode.
-            rp_media::apple::overlay::set_resizing(true);
-            let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSTimer>| {
-                rp_media::apple::overlay::draw_now();
-            });
-            // SAFETY: a repeating timer on the main run loop, in its common modes (the tracking
-            // mode of a live resize among them); invalidated as the drag ends.
-            let timer = unsafe {
-                let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block);
-                NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
-                timer
-            };
-            if let Some(old) = RESIZE_TIMER.replace(Some(timer)) {
-                old.invalidate();
-            }
+            follow_window(true);
         }
 
         #[unsafe(method(viewDidEndLiveResize))]
         fn did_end_live_resize(&self) {
             // SAFETY: NSView's own.
             let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
-            if let Some(timer) = RESIZE_TIMER.take() {
-                timer.invalidate();
-            }
-            rp_media::apple::overlay::set_resizing(false);
+            follow_window(false);
         }
     }
 );
+
+/// While the window changes size (a drag on its edge, full screen's way in or out), every
+/// picture goes with the window's own transactions: the pace thread's own presents landed
+/// between the window's steps, and the picture flickered against the window. The timer keeps
+/// the picture moving while the size holds still; it runs in every mode of the run loop (the
+/// tracking mode of a drag among them).
+fn follow_window(on: bool) {
+    FOLLOWING.set(on);
+    rp_media::apple::overlay::set_resizing(on);
+    let timer = on.then(|| {
+        let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSTimer>| {
+            rp_media::apple::overlay::draw_now();
+        });
+        // SAFETY: a repeating timer on the main run loop, in its common modes; invalidated when
+        // the change ends.
+        unsafe {
+            let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block);
+            NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+            timer
+        }
+    });
+    if let Some(old) = RESIZE_TIMER.replace(timer) {
+        old.invalidate();
+    }
+}
 
 impl PictureView {
     /// VideoLayer.swift `place()`: the drawable's size and the part of it shown, for the view's
@@ -432,6 +440,7 @@ define_class!(
         fn animate_enter(&self, window: &NSWindow, duration: f64) {
             let Some(screen) = window.screen() else { return };
             GROWING.set(true);
+            follow_window(true);
             let start = window.frame();
             window.setStyleMask(window.styleMask() | NSWindowStyleMask::FullScreen);
             // Back where it was, now in the full-screen space, so the growth starts from there
@@ -447,6 +456,7 @@ define_class!(
 
         #[unsafe(method(window:startCustomAnimationToExitFullScreenWithDuration:))]
         fn animate_exit(&self, window: &NSWindow, duration: f64) {
+            follow_window(true);
             window.setStyleMask(window.styleMask() - NSWindowStyleMask::FullScreen);
             animate_frame(window, self.ivars().windowed.get(), duration);
         }
@@ -454,6 +464,7 @@ define_class!(
         #[unsafe(method(windowDidEnterFullScreen:))]
         fn did_enter(&self, n: &NSNotification) {
             GROWING.set(false);
+            follow_window(false);
             if let Some(view) = window_of(n).and_then(|w| picture_of(&w)) {
                 view.place();
             }
@@ -467,6 +478,7 @@ define_class!(
 
         #[unsafe(method(windowDidExitFullScreen:))]
         fn did_exit(&self, n: &NSNotification) {
+            follow_window(false);
             send(Event::FullScreenMoving(false));
             let window = window_of(n);
             hide_title_bar_strip(&window);
