@@ -105,7 +105,7 @@ pub fn current(known: Vec<String>) -> String {
     }
     let cut = |s: &str| redact(s, &secrets);
     let mut out = vec![
-        "PPlayer report".to_owned(),
+        "PPLAY report".to_owned(),
         format!("App: {}", device.0),
         format!("System: {}, {}", device.1, device.2),
         format!("Controllers: {}", if device.3.is_empty() { "none".into() } else { device.3.join(", ") }),
@@ -129,7 +129,7 @@ pub fn current(known: Vec<String>) -> String {
             out.push("(empty)".into());
         }
     } else {
-        out.push("No game has been played since PPlayer was opened.".into());
+        out.push("No game has been played since PPLAY was opened.".into());
     }
     let crash = crash();
     if let Some(crash) = &crash {

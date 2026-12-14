@@ -10,9 +10,13 @@ static CATALOG: &str = include_str!("../../../apps/apple/Sources/Localizable.xcs
 
 static TABLE: LazyLock<HashMap<String, String>> = LazyLock::new(|| table(CATALOG, &preferred()));
 
+/// The app's name. The catalog, shared with the SwiftUI app, still says "PPlayer".
+pub const APP_NAME: &str = "PPLAY";
+
 /// `key` in the person's language.
 pub fn tr(key: &str) -> String {
-    TABLE.get(key).cloned().unwrap_or_else(|| key.to_owned())
+    let s = TABLE.get(key).map_or(key, String::as_str);
+    s.replace("PPlayer", APP_NAME)
 }
 
 /// `key` with its `%@`, `%lld` (and `%1$@`) filled from `args`: `String(localized: "\(x) fps")`

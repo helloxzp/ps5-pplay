@@ -113,19 +113,19 @@ pub fn install(mtm: MainThreadMarker, hooks: Hooks) {
     // The app's menu. The bundle's name heads it.
     let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&system("Services", "服务")));
     let app_menu = menu(mtm, "", vec![
-        Row::action(&system("About PPlayer", "关于 PPlayer"), sel!(orderFrontStandardAboutPanel:)),
+        Row::action(&system("About PPLAY", "关于 PPLAY"), sel!(orderFrontStandardAboutPanel:)),
         Row::off(&tr("Check for Updates…")),
         Row::Separator,
         Row::pick(&system("Settings…", "设置…"), "settings").key(",", cmd),
         Row::Separator,
         Row::Submenu(services.clone()),
         Row::Separator,
-        Row::action(&system("Hide PPlayer", "隐藏 PPlayer"), sel!(hide:)).key("h", cmd),
+        Row::action(&system("Hide PPLAY", "隐藏 PPLAY"), sel!(hide:)).key("h", cmd),
         Row::action(&system("Hide Others", "隐藏其他"), sel!(hideOtherApplications:)).key("h", cmd | opt),
         Row::action(&system("Show All", "全部显示"), sel!(unhideAllApplications:)),
         Row::Separator,
         // Ends the stream first, saying goodbye to the console; the app then quits.
-        Row::pick(&system("Quit PPlayer", "退出 PPlayer"), "end").key("q", cmd),
+        Row::pick(&system("Quit PPLAY", "退出 PPLAY"), "end").key("q", cmd),
     ], &target);
     app.setServicesMenu(Some(&services));
 
