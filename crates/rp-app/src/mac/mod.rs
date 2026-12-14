@@ -5,6 +5,7 @@
 //! thread forwards the session's events here (`run_on_main`), and the overlay's buttons report
 //! from the thread that draws.
 
+mod about;
 mod calibration;
 mod controller;
 mod gloss;
@@ -94,6 +95,7 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     menubar::install(mtm, menubar::Hooks {
         pick: |id| match id {
             "settings" => settings_window::open(MainThreadMarker::new().expect("menus run on the main thread")),
+            "about" => about::open(MainThreadMarker::new().expect("menus run on the main thread")),
             // Quit with no game open: nothing to say goodbye to.
             "end" if !playing() => std::process::exit(0),
             _ => with_app(|app| app.action(id)),

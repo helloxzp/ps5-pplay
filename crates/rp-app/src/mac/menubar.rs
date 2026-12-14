@@ -113,7 +113,7 @@ pub fn install(mtm: MainThreadMarker, hooks: Hooks) {
     // The app's menu. The bundle's name heads it.
     let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&system("Services", "服务")));
     let app_menu = menu(mtm, "", vec![
-        Row::action(&system("About PPLAY", "关于 PPLAY"), sel!(orderFrontStandardAboutPanel:)),
+        Row::pick(&system("About PPLAY", "关于 PPLAY"), "about"),
         Row::off(&tr("Check for Updates…")),
         Row::Separator,
         Row::pick(&system("Settings…", "设置…"), "settings").key(",", cmd),

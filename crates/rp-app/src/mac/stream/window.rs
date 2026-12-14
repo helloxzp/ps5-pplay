@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSApplicationPresentationOptions, NSBackingStoreType, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
     NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
@@ -68,6 +68,9 @@ thread_local! {
     static RESIZE_TIMER: Cell<Option<Retained<NSTimer>>> = const { Cell::new(None) };
     /// A press in the drag strip still held as the window drag returned (`mouseDown:`).
     static PRESS: Cell<Option<Press>> = const { Cell::new(None) };
+    /// Growing into full screen: the drawables keep their size and are fitted to the view,
+    /// made anew only at the end. Made anew at every step, ever larger, the growth went by fits.
+    static GROWING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Hands `event` to the app on the next turn of the main loop, never from inside the AppKit
@@ -259,9 +262,11 @@ impl PictureView {
         objc2_quartz_core::CATransaction::setDisableActions(true);
         // Fit's drawable has the view's shape and is stretched to it (fitted, it left black
         // edges as the window widened); a fixed shape is narrower than the view and stays fitted.
+        // Growing into full screen, the window's drawable is kept fitted too: stretched to the
+        // screen's shape, it jumped back to its own as full screen's drawable came.
         // SAFETY: Core Animation's constants.
         let gravity = unsafe {
-            if fit == crate::picture::Fit::Fit {
+            if fit == crate::picture::Fit::Fit && !GROWING.get() {
                 objc2_quartz_core::kCAGravityResize
             } else {
                 objc2_quartz_core::kCAGravityResizeAspect
@@ -271,7 +276,7 @@ impl PictureView {
             layer.setContentsGravity(gravity);
         }
         // Only on a real change: layout runs far more often than the size changes.
-        if layer.drawableSize() != CGSize::new(w, h) {
+        if layer.drawableSize() != CGSize::new(w, h) && !GROWING.get() {
             layer.setDrawableSize(CGSize::new(w, h));
         }
         let shown = CGRect::new(CGPoint::new(x, y), CGSize::new(cw, ch));
@@ -332,7 +337,38 @@ impl PictureView {
 }
 
 #[derive(Default)]
-struct DelegateIvars {}
+struct DelegateIvars {
+    /// The window's frame before full screen, to go back to.
+    windowed: Cell<CGRect>,
+}
+
+/// The window grown or shrunk to `to`, live: the picture is redrawn at each size, not AppKit's
+/// snapshots of before and after faded into each other (they showed two pictures at once, and
+/// black where the snapshot didn't reach).
+fn animate_frame(window: &NSWindow, to: CGRect, duration: f64) {
+    /// Quicker than AppKit allows (0.5 s, which felt slow): within it, it's ours to time.
+    const SPEED: f64 = 0.6;
+    let window = window.retain();
+    let change = block2::RcBlock::new(move |context: std::ptr::NonNull<objc2_app_kit::NSAnimationContext>| {
+        // SAFETY: AppKit passes the group's context, valid for the call.
+        let context = unsafe { context.as_ref() };
+        context.setDuration(duration * SPEED);
+        // Eased in and out, as AppKit's own: at an even pace it started and stopped with a jolt.
+        // SAFETY: Core Animation's constant.
+        let ease = unsafe { objc2_quartz_core::kCAMediaTimingFunctionEaseInEaseOut };
+        context.setTimingFunction(Some(&objc2_quartz_core::CAMediaTimingFunction::functionWithName(ease)));
+        // SAFETY: `animator` is the window's own proxy, which takes NSWindow's messages.
+        let animator: Retained<NSWindow> =
+            unsafe { Retained::cast_unchecked(objc2_app_kit::NSAnimatablePropertyContainer::animator(&*window)) };
+        animator.setFrame_display(to, true);
+    });
+    objc2_app_kit::NSAnimationContext::runAnimationGroup_completionHandler(&change, None);
+}
+
+/// The picture view, the window's content's first subview.
+fn picture_of(window: &NSWindow) -> Option<Retained<PictureView>> {
+    window.contentView()?.subviews().firstObject()?.downcast::<PictureView>().ok()
+}
 
 /// The smallest the window goes, at 16:9.
 const MIN_SIZE: CGSize = CGSize { width: 1280.0, height: 720.0 };
@@ -347,6 +383,20 @@ define_class!(
 
     // SAFETY: no requirements.
     unsafe impl NSObjectProtocol for Delegate {}
+
+    impl Delegate {
+        /// After leaving full screen, once AppKit is done (see `did_exit`): no strip over the
+        /// bar, the window key, the picture and the bar laid out for the window's size.
+        #[unsafe(method(settle:))]
+        fn settle(&self, window: &NSWindow) {
+            hide_title_bar_strip(&Some(window.retain()));
+            window.makeKeyAndOrderFront(None);
+            if let Some(view) = picture_of(window) {
+                view.place();
+            }
+            rp_media::apple::overlay::changed();
+        }
+    }
 
     // SAFETY: the signatures match NSWindowDelegate's.
     unsafe impl NSWindowDelegate for Delegate {
@@ -365,12 +415,48 @@ define_class!(
         }
 
         #[unsafe(method(windowWillEnterFullScreen:))]
-        fn will_enter(&self, _n: &NSNotification) {
+        fn will_enter(&self, n: &NSNotification) {
+            if let Some(window) = window_of(n) {
+                self.ivars().windowed.set(window.frame());
+            }
             send(Event::FullScreenMoving(true));
         }
 
+        // Full screen's way in and out drawn by the window itself, see `animate_frame`.
+        #[unsafe(method_id(customWindowsToEnterFullScreenForWindow:))]
+        fn windows_to_enter(&self, window: &NSWindow) -> Option<Retained<objc2_foundation::NSArray<NSWindow>>> {
+            Some(objc2_foundation::NSArray::from_retained_slice(&[window.retain()]))
+        }
+
+        #[unsafe(method(window:startCustomAnimationToEnterFullScreenWithDuration:))]
+        fn animate_enter(&self, window: &NSWindow, duration: f64) {
+            let Some(screen) = window.screen() else { return };
+            GROWING.set(true);
+            let start = window.frame();
+            window.setStyleMask(window.styleMask() | NSWindowStyleMask::FullScreen);
+            // Back where it was, now in the full-screen space, so the growth starts from there
+            // (Apple's custom full-screen sample): without it the window was full at once.
+            window.setFrame_display(start, true);
+            animate_frame(window, screen.frame(), duration);
+        }
+
+        #[unsafe(method_id(customWindowsToExitFullScreenForWindow:))]
+        fn windows_to_exit(&self, window: &NSWindow) -> Option<Retained<objc2_foundation::NSArray<NSWindow>>> {
+            Some(objc2_foundation::NSArray::from_retained_slice(&[window.retain()]))
+        }
+
+        #[unsafe(method(window:startCustomAnimationToExitFullScreenWithDuration:))]
+        fn animate_exit(&self, window: &NSWindow, duration: f64) {
+            window.setStyleMask(window.styleMask() - NSWindowStyleMask::FullScreen);
+            animate_frame(window, self.ivars().windowed.get(), duration);
+        }
+
         #[unsafe(method(windowDidEnterFullScreen:))]
-        fn did_enter(&self, _n: &NSNotification) {
+        fn did_enter(&self, n: &NSNotification) {
+            GROWING.set(false);
+            if let Some(view) = window_of(n).and_then(|w| picture_of(&w)) {
+                view.place();
+            }
             send(Event::FullScreenMoving(false));
         }
 
@@ -382,7 +468,16 @@ define_class!(
         #[unsafe(method(windowDidExitFullScreen:))]
         fn did_exit(&self, n: &NSNotification) {
             send(Event::FullScreenMoving(false));
-            hide_title_bar_strip(&window_of(n));
+            let window = window_of(n);
+            hide_title_bar_strip(&window);
+            // Once more after AppKit is done: it puts a title bar strip back over the picture
+            // after this, and the window wasn't key, so the first click on the bar's buttons
+            // went nowhere until the window was left and come back to.
+            let Some(window) = window else { return };
+            // SAFETY: our own `settle:`, taking the window; called on the main run loop.
+            unsafe {
+                let _: () = msg_send![self, performSelector: objc2::sel!(settle:), withObject: &*window, afterDelay: 0.0f64];
+            }
         }
 
         // When AppKit may have brought the title bar back (`TitleBarMoments`): the window coming

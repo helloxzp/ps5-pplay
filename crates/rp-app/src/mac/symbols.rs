@@ -45,19 +45,30 @@ pub(super) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overl
         Some((n, v)) => (n, v.parse::<f64>().ok()),
         None => (name, None),
     };
-    // SAFETY: plain AppKit calls with valid arguments, on the main thread.
+    let symbol = match value {
+        Some(v) => NSImage::imageWithSystemSymbolName_variableValue_accessibilityDescription(&NSString::from_str(name), v, None)?,
+        None => NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?,
+    };
+    let white = NSColor::whiteColor();
+    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, weight).configurationByApplyingConfiguration(
+        &NSImageSymbolConfiguration::configurationWithPaletteColors(&NSArray::from_retained_slice(&[white])),
+    );
+    let symbol = symbol.imageWithSymbolConfiguration(&config)?;
+    let size = symbol.size();
+    raster(&symbol, size)
+}
+
+/// The app's icon, `points` square.
+pub(super) fn app_icon(points: f64) -> Option<crate::overlay::link::Image> {
+    let mtm = objc2::MainThreadMarker::new()?;
+    let icon = objc2_app_kit::NSApplication::sharedApplication(mtm).applicationIconImage()?;
+    raster(&icon, CGSize::new(points, points))
+}
+
+/// `image` drawn `size` points large, at [`SCALE`] pixels a point.
+fn raster(symbol: &NSImage, size: CGSize) -> Option<crate::overlay::link::Image> {
+    // SAFETY: plain CoreGraphics and AppKit calls with valid arguments, on the main thread.
     unsafe {
-        let symbol = match value {
-            Some(v) => NSImage::imageWithSystemSymbolName_variableValue_accessibilityDescription(&NSString::from_str(name), v, None)?,
-            None => NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)?,
-        };
-        let white = NSColor::whiteColor();
-        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, weight)
-            .configurationByApplyingConfiguration(&NSImageSymbolConfiguration::configurationWithPaletteColors(
-                &NSArray::from_retained_slice(&[white]),
-            ));
-        let symbol = symbol.imageWithSymbolConfiguration(&config)?;
-        let size = symbol.size();
         let (width, height) = ((size.width * SCALE).ceil() as usize, (size.height * SCALE).ceil() as usize);
         if width == 0 || height == 0 {
             return None;
