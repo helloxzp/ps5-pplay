@@ -37,6 +37,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <!-- A game, with Game Mode, as the SwiftUI app's: in full screen the system gives it the CPU
+       and GPU first and polls Bluetooth controllers twice as often. -->
+  <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+  <key>LSSupportsGameMode</key><true/>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>

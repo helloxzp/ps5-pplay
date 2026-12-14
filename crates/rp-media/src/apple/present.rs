@@ -668,9 +668,13 @@ impl Presenter {
         // 1080p60, drawable to glass (2026-12-12, tmp/lat): full screen 6 ms and no frame
         // dropped in 30 s, where the drawable covers the screen and the compositor steps aside;
         // in a window 22 ms, against 28 ms and as many drops unsynced. Unsynced full screen
-        // reports no presented time at all, and may tear.
+        // reports no presented time at all, and may tear. The layer's owner may choose
+        // otherwise (PPLAY: unsynced in a window, where it measured ~19 against ~34 ms with the
+        // refresh pacing off, 2026-12-14), so it is set here only when forced; a new layer syncs.
         #[cfg(target_os = "macos")]
-        layer.setDisplaySyncEnabled(env_parse::<u8>(DISPLAY_SYNC_ENV) != Some(0));
+        if let Some(sync) = env_parse::<u8>(DISPLAY_SYNC_ENV) {
+            layer.setDisplaySyncEnabled(sync != 0);
+        }
         CATransaction::commit();
         CATransaction::flush();
 
@@ -1243,7 +1247,7 @@ impl Flight {
     /// - With a playback buffer asked for (`rpBuffer`, milliseconds,
     ///   [`crate::pace::Playout`]), its turn in the buffer, on any screen; [`Pace::Drop`] for a
     ///   frame the buffer has no room for.
-    /// - On a fast screen, that time moved onto the screen's refreshes
+    /// - With a buffer asked for, on a fast screen, that time moved onto the screen's refreshes
     ///   ([`crate::pace::RefreshPacer`]). A screen of under [`PACE_MIN_REFRESH`] keeps a 60 fps
     ///   stream's beat by its own refresh.
     ///
@@ -1265,10 +1269,11 @@ impl Flight {
             }
         }
         let refresh = self.refresh_hz();
-        // Kept with no buffer too: it holds each frame 10 ms on average (decode to glass 32
-        // against 23 ms in a window on a 120 Hz screen, rp, 2026-12-13), but without it the
-        // picture went 55 to 65 fps by turns (seen in the app the same day).
-        let fast = refresh.is_some_and(|hz| hz >= PACE_MIN_REFRESH);
+        // Only with a buffer asked for: it holds each frame 10 ms on average (decode to glass
+        // 35 against 25 ms in a window on a 120 Hz screen, PPLAY, 2026-12-14), and Lowest
+        // Latency, the default, is for the picture straight out. Without it the picture goes 55
+        // to 65 fps by turns (seen 2026-12-13); Balanced and Smoothest keep it even.
+        let fast = depth != Some(0.0) && refresh.is_some_and(|hz| hz >= PACE_MIN_REFRESH);
         if env_parse::<u8>(PACE_ENV).map_or(fast, |v| v != 0) {
             at = lock(&self.pacer).slot(free, at, self.last_shown(), refresh.unwrap_or(120.0));
         }

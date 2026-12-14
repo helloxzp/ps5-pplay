@@ -268,6 +268,13 @@ impl PictureView {
         };
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
+        // Synced to the refresh in full screen only, where the picture goes straight to the
+        // display. A window always goes through the compositor, and synced it waited a refresh
+        // or two more there: decode to glass ~34 against ~19 ms unsynced (2026-12-14).
+        let full = self.window().is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen));
+        if layer.displaySyncEnabled() != full {
+            layer.setDisplaySyncEnabled(full);
+        }
         // Fit's drawable has the view's shape and is stretched to it (fitted, it left black
         // edges as the window widened); a fixed shape is narrower than the view and stays fitted.
         // Growing into full screen, the window's drawable is kept fitted too: stretched to the
