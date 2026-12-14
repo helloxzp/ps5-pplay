@@ -97,7 +97,7 @@ pub(super) struct Span {
 }
 
 /// The arrow's height, and its width at the panel.
-const ARROW: Vec2 = vec2(30.0, 10.0);
+const ARROW: Vec2 = vec2(22.0, 8.0);
 const RADIUS: u8 = 12;
 /// The panel's material over its blurred backdrop: the regular one, as near as matched.
 const MATERIAL: Color32 = super::ui::REGULAR;
@@ -521,10 +521,10 @@ mod tests {
         let view = vec2(1000.0, 600.0);
         let anchor = Rect::from_min_size(pos2(400.0, 12.0), vec2(200.0, 40.0));
         let (rect, arrow) = frame(anchor, vec2(320.0, 300.0), view, Edge::Below);
-        assert_eq!((rect.center().x, rect.top(), arrow), (500.0, 62.0, 500.0));
+        assert_eq!((rect.center().x, rect.top(), arrow), (500.0, anchor.bottom() + ARROW.y, 500.0));
         // Above: its bottom an arrow's height over the anchor.
         let (rect, _) = frame(anchor, vec2(320.0, 300.0), view, Edge::Above);
-        assert_eq!(rect.bottom(), 2.0);
+        assert_eq!(rect.bottom(), anchor.top() - ARROW.y);
         // Near the right edge: moved in, the arrow still under the anchor's middle.
         let (rect, arrow) = frame(Rect::from_min_size(pos2(940.0, 12.0), vec2(32.0, 40.0)), vec2(320.0, 300.0), view, Edge::Below);
         assert_eq!((rect.right(), arrow), (992.0, 956.0));

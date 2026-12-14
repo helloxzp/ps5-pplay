@@ -436,7 +436,7 @@ mod tests {
         pass(&ctx, 0.0, vec![], draw);
         pass(&ctx, 0.02, vec![], draw);
         let area = ctx.memory(|m| m.area_rect(id)).expect("the menu");
-        assert!(area.bottom() <= anchor.top() - 9.0, "above the pill: {area:?}");
+        assert!(area.bottom() <= anchor.top() - 7.0, "above the pill: {area:?}");
 
         // The pointer on the first row: its submenu opens on the right, level with it.
         let row = pos2(area.center().x, area.top() + PAD + ROW / 2.0);
