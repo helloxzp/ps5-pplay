@@ -121,7 +121,8 @@ pub(super) fn open(mtm: MainThreadMarker) {
         empty_searches: 0,
         rtt: HashMap::new(),
         testing: None,
-        sidebar: None,
+        // `RP_SIDEBAR=1` opens it at launch, for screenshots.
+        sidebar: std::env::var_os("RP_SIDEBAR").map(|_| true),
         // `RP_ADD=1` opens the sheet at launch, for screenshots.
         adding: std::env::var_os("RP_ADD").map(|_| add::Add::default()),
         setting_up,

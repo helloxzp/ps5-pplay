@@ -27,7 +27,7 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
     // One console or none doesn't need a list; it opens when a second one turns up. Toggled by
     // hand, it is the person's from then on.
     let shown = l.sidebar.unwrap_or(l.consoles.len() > 1);
-    let open = ui.ctx().animate_bool_with_time(egui::Id::unique("sidebar"), shown, 0.25);
+    let open = egui::emath::easing::cubic_in_out(ui.ctx().animate_bool_with_time(egui::Id::unique("sidebar"), shown, 0.3));
     let width = SIDEBAR * open;
     let detail = Rect::from_min_max(pos2(rect.left() + width, rect.top()), rect.max);
     match l.selected().cloned() {
@@ -98,7 +98,10 @@ fn toggle(ui: &mut egui::Ui, centre: Pos2) -> bool {
 }
 
 /// The window's `Gloss` under `rect`, or the flat one if it couldn't be made.
-fn backdrop(ui: &egui::Ui, l: &Library, rect: Rect, palette: Palette, key: &str, quiet: bool) {
+fn backdrop(ui: &egui::Ui, l: &Library, _page: Rect, palette: Palette, key: &str, quiet: bool) {
+    // The whole window, under the sidebar too: it shows through the sidebar, and the sidebar
+    // sliding doesn't resize (and redraw) the backdrop's view every frame.
+    let rect = ui.ctx().content_rect();
     match l.window.backdrop() {
         Some(gloss) => gloss.show(rect, palette, key, quiet),
         None => ui::backdrop(ui.painter(), rect, palette, quiet),
@@ -109,8 +112,8 @@ fn backdrop(ui: &egui::Ui, l: &Library, rect: Rect, palette: Palette, key: &str,
 
 fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     let painter = ui.painter().clone();
-    // No line or shadow down its edge: the page's backdrop meets it directly.
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(38, 38, 40));
+    // See-through, the backdrop under it, as a sidebar's material; no line or shadow down its edge.
+    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(24, 24, 26, 120));
     let header = ui::text(ui, &tr("PlayStations"), SUBHEADLINE, BOLD, SECONDARY, f32::INFINITY);
     let mut y = rect.top() + TOOLBAR + 4.0;
     painter.galley(pos2(rect.left() + 18.0, y), header.clone(), Color32::WHITE);
