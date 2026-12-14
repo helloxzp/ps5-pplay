@@ -170,6 +170,17 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             }
             switch(rows, "Smoother Skies and Shadows", "Smooths the stepped bands a compressed picture leaves in skies and shadows.", s::DEBAND, false);
             switch(rows, "Crisper Color Edges", "Filters the picture's color more finely, for crisper colored text and icons.", s::CHROMA, false);
+            // Not in the SwiftUI app's catalog: worded here.
+            let (title, note) = (
+                crate::tr::system("Vertical Sync", "垂直同步"),
+                crate::tr::system(
+                    "Each picture waits for the display's next refresh: no tearing, but about 8 ms later on a 120 Hz display.",
+                    "每帧画面等显示器下一次刷新再显示：不会撕裂，但在 120 Hz 显示器上大约晚 8 毫秒。",
+                ),
+            );
+            if rows.toggle(&title, &note, s::VSYNC, false) {
+                changed(s::VSYNC);
+            }
             option(rows, &tr("Super Resolution"), s::SUPER_RESOLUTION, SUPER_RESOLUTION, None);
             option(rows, &tr("Super Sampling"), s::SUPER_SAMPLING, SUPER_SAMPLING, None);
             // `GeneratedFramesReach`: macOS 26's frame interpolation, on a screen of 60 Hz or more.
@@ -200,13 +211,25 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         switch(rows, "Quick Launch", "With a default console, PPlayer opens straight into its game. The main window shows when the game closes.", s::QUICK_LAUNCH, true);
         switch(rows, "Start in Full Screen", "The game fills the screen as soon as its picture arrives.", s::AUTO_FULL_SCREEN, false);
         switch(rows, "Hide the Main Window While Playing", "It comes back when the game window closes.", s::HIDE_LIBRARY, true);
-        switch(
-            rows,
-            "Remember Window Position",
-            "The main window opens where you last left it, on the same display. If that display isn’t connected, it opens on the main one.",
-            s::REMEMBER_WINDOW_PLACE,
-            true,
+        // Not in the SwiftUI app's catalog: worded here.
+        let (title, note) = (
+            crate::tr::system("Open the Game on the Main Window’s Display", "在主窗口所在显示器打开游戏"),
+            crate::tr::system(
+                "The game window opens in the middle of the display the main window is on. Off, it opens on the display you are working on.",
+                "游戏窗口在主窗口所在显示器的中央打开。关闭后，在你当前操作的显示器上打开。",
+            ),
         );
+        if rows.toggle(&title, &note, s::GAME_ON_MAIN_DISPLAY, true) {
+            changed(s::GAME_ON_MAIN_DISPLAY);
+        }
+        // The game window too, here: worded here, the catalog's note says the main window only.
+        let note = crate::tr::system(
+            "The main window and the game window open where you last left them, on the same display. If that display isn’t connected, they open on the main one.",
+            "主窗口和游戏窗口都在上次离开的位置打开，包括所在的显示器。如果那台显示器没有连接，就在主显示器上打开。",
+        );
+        if rows.toggle(&tr("Remember Window Position"), &note, s::REMEMBER_WINDOW_PLACE, true) {
+            changed(s::REMEMBER_WINDOW_PLACE);
+        }
     });
     // ponytail: the Connection section's speed check isn't carried over yet.
 }

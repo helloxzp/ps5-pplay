@@ -624,9 +624,13 @@ impl App {
         self.stopping = true;
         if let Some(stream) = &self.stream {
             stream.stop();
-            // Cancelled while connecting: the library comes back at once. The session can take a
-            // few seconds to let go (a connect under way runs out first); its window closes then.
-            if self.playing_since.is_none() && crate::mac::library::show() {
+            // The library comes back at once, silent: the session takes a moment to let go (its
+            // goodbye to the console; a connect under way runs out first, a few seconds), and
+            // the window closes then. Waited for, the ended game hung on screen. A full-screen
+            // window stays: ordered out, it left its space empty.
+            stream.set_sound(true, 0.0);
+            let full = self.window.window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen);
+            if !full && crate::mac::library::show() {
                 self.window.window.orderOut(None);
             }
         } else {

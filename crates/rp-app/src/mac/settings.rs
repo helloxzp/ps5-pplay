@@ -22,6 +22,8 @@ pub const HDR: &str = "stream.hdr";
 pub const SHARPEN: &str = "picture.sharpen";
 pub const GENERATED_FRAMES: &str = "picture.generatedFrames";
 pub const DEBAND: &str = "picture.deband";
+/// Settings › Enhancement › Vertical Sync: the picture waits for the display's refresh.
+pub const VSYNC: &str = "picture.vsync";
 pub const CHROMA: &str = "picture.chroma";
 pub const LATENCY_MODE: &str = "stream.latencyMode";
 pub const COLOR_RANGE: &str = "picture.color.range";
@@ -45,6 +47,8 @@ pub const H264: &str = "stream.h264";
 pub const PICTURE_IN_PICTURE: &str = "picture.pip";
 pub const AUTO_FULL_SCREEN: &str = "stream.autoFullScreen";
 pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
+/// Settings › Open the Game on the Main Window's Display.
+pub const GAME_ON_MAIN_DISPLAY: &str = "stream.onMainWindowDisplay";
 pub const QUICK_LAUNCH: &str = "stream.quickLaunch";
 /// A short sound on connect and on disconnect.
 pub const CHIMES: &str = "sound.start";

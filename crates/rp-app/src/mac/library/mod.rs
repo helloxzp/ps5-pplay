@@ -166,6 +166,11 @@ fn finish_welcome() {
     with(|l| l.welcome = false);
 }
 
+/// Where the main window is (shown or hidden), for the game window to open on its display.
+pub(super) fn frame() -> Option<objc2_core_foundation::CGRect> {
+    with(|l| l.window.window.frame())
+}
+
 /// A game ended: the library comes back if it is there (`showLibraryWindow`), and looks again.
 pub(super) fn show() -> bool {
     let shown = with(|l| l.window.show()).is_some();

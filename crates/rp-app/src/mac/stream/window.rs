@@ -246,7 +246,7 @@ impl PictureView {
     /// VideoLayer.swift `place()`: the drawable's size and the part of it shown, for the view's
     /// size and the Picture Fit setting.
     fn place(&self) {
-        use crate::mac::settings::{self as s, int, string};
+        use crate::mac::settings::{self as s, bool, int, string};
         let Some(layer) = self.layer().and_then(|l| l.downcast::<CAMetalLayer>().ok()) else { return };
         self.apply_keys(&layer);
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
@@ -268,12 +268,12 @@ impl PictureView {
         };
         objc2_quartz_core::CATransaction::begin();
         objc2_quartz_core::CATransaction::setDisableActions(true);
-        // Synced to the refresh in full screen only, where the picture goes straight to the
-        // display. A window always goes through the compositor, and synced it waited a refresh
-        // or two more there: decode to glass ~34 against ~19 ms unsynced (2026-12-14).
-        let full = self.window().is_some_and(|w| w.styleMask().contains(NSWindowStyleMask::FullScreen));
-        if layer.displaySyncEnabled() != full {
-            layer.setDisplaySyncEnabled(full);
+        // Settings › Enhancement › Vertical Sync, off by default: synced, a frame the GPU had
+        // finished waited ~10 ms more for the display in full screen (decode to glass 12.5
+        // against 6.2 ms unsynced, 120 Hz, 2026-12-14). Unsynced it may tear.
+        let sync = bool(s::VSYNC, false);
+        if layer.displaySyncEnabled() != sync {
+            layer.setDisplaySyncEnabled(sync);
         }
         // Fit's drawable has the view's shape and is stretched to it (fitted, it left black
         // edges as the window widened); a fixed shape is narrower than the view and stays fitted.
@@ -693,7 +693,38 @@ impl StreamWindow {
         // snap to overshoot and spring back. Full screen keeps the screen's own shape.
         window.setContentAspectRatio(CGSize::new(16.0, 9.0));
         window.setContentMinSize(MIN_SIZE);
-        window.center();
+        // On the main window's display (Settings › Open the Game on the Main Window's Display,
+        // on by default): `center` alone put it on the display of whatever window was key, the
+        // person's other monitor among them. Off, or with no main window, that display.
+        let main = crate::mac::settings::bool(crate::mac::settings::GAME_ON_MAIN_DISPLAY, true)
+            .then(crate::mac::library::frame)
+            .flatten();
+        let screen = main.and_then(|f| {
+            let middle = CGPoint::new(f.origin.x + f.size.width / 2.0, f.origin.y + f.size.height / 2.0);
+            objc2_app_kit::NSScreen::screens(mtm).iter().find(|s| {
+                let r = s.frame();
+                (r.origin.x..r.origin.x + r.size.width).contains(&middle.x)
+                    && (r.origin.y..r.origin.y + r.size.height).contains(&middle.y)
+            })
+        });
+        match screen {
+            Some(screen) => {
+                let (area, size) = (screen.visibleFrame(), window.frame().size);
+                let origin = CGPoint::new(
+                    area.origin.x + (area.size.width - size.width) / 2.0,
+                    area.origin.y + (area.size.height - size.height) / 2.0,
+                );
+                window.setFrameOrigin(origin);
+            }
+            None => window.center(),
+        }
+        // Settings › Remember Window Position: where the game window was last left, before all
+        // the above; AppKit saves it as the window moves and brings it onto a connected display.
+        if crate::mac::settings::bool(crate::mac::settings::REMEMBER_WINDOW_PLACE, true) {
+            let name = NSString::from_str("game");
+            window.setFrameUsingName(&name);
+            window.setFrameAutosaveName(&name);
+        }
         window.makeKeyAndOrderFront(None);
         hide_title_bar_strip(&Some(window.clone()));
         Self { window, layer, _view: view, _delegate: delegate }
