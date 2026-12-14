@@ -56,7 +56,13 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
 /// The console's menu, as the stream bar's pop-up: its arrow at what opened it, the row under
 /// the pointer lit; a row chosen, a press outside or Escape closes it.
 fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
-    let Some((id, anchor)) = l.menu.clone() else { return };
+    let Some((id, at)) = l.menu.clone() else { return };
+    // Where that control is now: the layout moves it (a console coming online renames Play). Gone
+    // from the window, its menu goes too.
+    let Some(anchor) = ui.ctx().read_response(at).map(|r| r.rect) else {
+        l.menu = None;
+        return;
+    };
     let sections = super::menu_sections(l, &id);
     // Its SF Symbols at the bar's size, made once and kept by `ui::symbol`.
     let icons: std::collections::HashMap<String, (egui::TextureId, egui::Vec2)> = sections
@@ -146,7 +152,7 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
         }
         if response.secondary_clicked() {
             // Beside the card, its arrow at the card's middle, wherever the click was.
-            act(Act::Menu(console.id.clone(), row));
+            act(Act::Menu(console.id.clone(), response.id));
         }
         y += height + 2.0;
     }
@@ -299,7 +305,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     painter.circle_filled(more.center(), shown.height() / 2.0, fill);
     bouncing_symbol(ui, "more", "ellipsis", more.center(), Color32::WHITE, response.clicked());
     if response.clicked() {
-        act(Act::Menu(c.id.clone(), more));
+        act(Act::Menu(c.id.clone(), response.id));
     }
 
     // Connection and Controller: side by side when they fit, stacked when narrow.

@@ -58,8 +58,8 @@ struct Library {
     set_up_after_add: Option<String>,
     /// The default console was played this launch, or Quick Launch did it (`playedDefault`).
     played_default: bool,
-    /// The console whose menu is open, and what its arrow points at.
-    menu: Option<(String, egui::Rect)>,
+    /// The console whose menu is open, and the control its arrow points at (followed as it moves).
+    menu: Option<(String, egui::Id)>,
 }
 
 impl Library {
@@ -96,7 +96,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
     let menu = selected
         .filter(|_| sheet == "menu")
-        .map(|c| (c.id.clone(), egui::Rect::from_center_size(egui::pos2(300.0, 540.0), egui::vec2(1.0, 1.0))));
+        .map(|c| (c.id.clone(), egui::Id::unique("more")));
     // The first launch says what the console needs before anything touches the network.
     let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
     // Settings › Quick Launch, with a default console set up: the game opens straight away,
@@ -130,7 +130,8 @@ pub(super) fn open(mtm: MainThreadMarker) {
         denied: false,
         welcome,
         set_up_after_add: None,
-        played_default: quick.is_some(),
+        // A screenshot sheet asked for at launch plays nothing on its own either.
+        played_default: quick.is_some() || !sheet.is_empty() || std::env::var_os("RP_ADD").is_some(),
         // `RP_SHEET=menu`: the console's menu, for screenshots.
         menu,
     }));
@@ -300,8 +301,8 @@ fn wired() -> bool {
 enum Act {
     Select(String),
     Play(String),
-    /// The console's menu, its arrow at this part of the window (`ConsoleActions`).
-    Menu(String, egui::Rect),
+    /// The console's menu, its arrow at this control (`ConsoleActions`).
+    Menu(String, egui::Id),
     ToggleDefault(String),
     Remove(String),
     SearchAgain,
@@ -340,7 +341,7 @@ fn choose(what: &str, at: (f64, f64)) {
 }
 
 /// The console's menu, drawn as the stream bar's pop-up menu (`view::menu`).
-fn menu(id: String, anchor: egui::Rect) {
+fn menu(id: String, anchor: egui::Id) {
     with(|l| {
         l.menu = Some((id, anchor));
         l.window.redraw();

@@ -97,15 +97,16 @@ pub(super) struct Span {
 }
 
 /// The arrow's height, and its width at the panel.
-const ARROW: Vec2 = vec2(22.0, 10.0);
+const ARROW: Vec2 = vec2(30.0, 10.0);
 const RADIUS: u8 = 12;
 /// The panel's material over its blurred backdrop: the regular one, as near as matched.
 const MATERIAL: Color32 = super::ui::REGULAR;
 /// A dark popover's edge, as AppKit draws it: a dark rim outside, a faint light line just inside.
 const RIM: Color32 = Color32::from_black_alpha(150);
 const BORDER: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
-/// Its drop shadow: soft, mostly below.
-const SHADOW: egui::epaint::Shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(110) };
+/// Its shadow: a tight halo, barely lower. The panel is see-through, so a shadow offset far
+/// below would show through it and darken its lower half.
+const SHADOW: egui::epaint::Shadow = egui::epaint::Shadow { offset: [0, 2], blur: 16, spread: 0, color: Color32::from_black_alpha(70) };
 /// The system's accent, blue.
 pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 /// `.tertiary` on white in the dark.
@@ -216,11 +217,14 @@ fn outline_below(rect: Rect, arrow_x: Option<f32>) -> Vec<Pos2> {
     };
     let mut points: Vec<Pos2> = corner(pos2(rect.left() + r, rect.top() + r), 180.0).collect();
     if let Some(arrow_x) = arrow_x {
-        points.extend([
-            pos2(arrow_x - ARROW.x / 2.0, rect.top()),
-            pos2(arrow_x, rect.top() - ARROW.y),
-            pos2(arrow_x + ARROW.x / 2.0, rect.top()),
-        ]);
+        // A bell, not a triangle, as AppKit draws it: it leaves the edge in a curve and its tip
+        // is round. Height (1 + cos πu) / 2 across u in -1…1.
+        const STEPS: usize = 16;
+        points.extend((0..=STEPS).map(|i| {
+            let u = -1.0 + 2.0 * i as f32 / STEPS as f32;
+            let lift = (1.0 + (std::f32::consts::PI * u).cos()) / 2.0;
+            pos2(arrow_x + u * ARROW.x / 2.0, rect.top() - ARROW.y * lift)
+        }));
     }
     points.extend(corner(pos2(rect.right() - r, rect.top() + r), 270.0));
     points.extend(corner(pos2(rect.right() - r, rect.bottom() - r), 0.0));
