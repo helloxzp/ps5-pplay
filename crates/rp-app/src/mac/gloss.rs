@@ -152,7 +152,11 @@ impl Gloss {
         layer.setDevice(Some(&device));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
         layer.setOpaque(true);
-        let view = NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0)));
+        // `Color.ink` until its first frame is drawn: before that the layer has no contents and
+        // would show what is under it, the window's see-through sidebar material (the desktop).
+        let ink = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(3.0 / 255.0, 5.0 / 255.0, 9.0 / 255.0, 1.0);
+        layer.setBackgroundColor(Some(&ink.CGColor()));
+        let view =NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0)));
         let as_layer: &CALayer = &layer;
         view.setLayer(Some(as_layer));
         view.setWantsLayer(true);
