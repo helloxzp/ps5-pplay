@@ -444,7 +444,7 @@ impl App {
     }
 
     /// The linger is over: not from under a pointer resting on it. The bar goes even under the
-    /// quick menu; closing the menu brings it back.
+    /// quick menu, and closing the menu leaves it away.
     fn hide_chrome(&mut self, task: u64) {
         if task != self.hide_task {
             return;
@@ -469,9 +469,14 @@ impl App {
     }
 
     pub fn toggle_quick_menu(&mut self) {
+        // Closing it is all the click is for: the bar stays away (unless pinned).
         if self.quick_open {
             self.quick_open = false;
-            return self.reveal_chrome();
+            self.hide_task += 1;
+            if !self.pinned() {
+                self.chrome_visible = false;
+            }
+            return self.publish();
         }
         if self.playing_since.is_none() {
             return;

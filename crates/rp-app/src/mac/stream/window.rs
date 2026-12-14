@@ -158,7 +158,12 @@ define_class!(
         }
 
         #[unsafe(method(rightMouseDown:))]
-        fn right_mouse_down(&self, _event: &NSEvent) {
+        fn right_mouse_down(&self, event: &NSEvent) {
+            // Where the pointer is, for the overlay: the quick menu this opens then knows it is
+            // under it, and the next left click (the pointer hidden and unmoved while playing)
+            // only closes the menu, not also toggling the bar.
+            let (x, y) = self.point(event);
+            overlay(crate::overlay::link::Input::Moved { x, y });
             send(Event::RightClick);
         }
 

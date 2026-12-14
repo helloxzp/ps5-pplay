@@ -453,6 +453,8 @@ impl rp_core::EventSink for Events {
 fn on_window(event: Event) {
     with_app(|app| match event {
         // A click on the game shows or hides the bar, unless keys and the mouse play.
+        // Over the quick menu it only closes the menu.
+        Event::Click if app.quick_open => app.toggle_quick_menu(),
         Event::Click => {
             if !settings::bool(settings::KEYBOARD_MOUSE, false) {
                 app.toggle_chrome();
