@@ -6,8 +6,8 @@
 //! - [`mac`]: the Mac's stream window, AppKit through objc2, owned whole: no title bar of its
 //!   own, full screen, resizing (held at 16:9), the pointer.
 
-pub mod picture;
-pub mod tr;
+pub mod util;
+pub use util::{picture, tr};
 
 #[cfg(target_vendor = "apple")]
 pub mod overlay;

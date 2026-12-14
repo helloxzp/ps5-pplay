@@ -5,11 +5,8 @@
 //! and play over the internet.
 
 mod add;
-mod consoles;
 mod edit;
 mod setup;
-mod profile;
-mod sheet;
 mod summary;
 mod transfer;
 mod view;
@@ -21,11 +18,12 @@ use std::time::{Duration, Instant};
 use objc2::MainThreadMarker;
 use rp_media::apple::window::run_on_main;
 
-use super::host::HostWindow;
-use super::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
-use consoles::{Console, State};
-pub use profile::Profile;
-pub(super) use summary::Summary;
+use crate::mac::host::{HostWindow, Placement, WindowSpec};
+use crate::mac::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
+use crate::mac::components::sheet;
+use crate::mac::data::consoles::{self, Console, State};
+use crate::mac::data::profile::{self, Profile};
+pub(in crate::mac)use summary::Summary;
 
 struct Library {
     window: HostWindow,
@@ -75,16 +73,22 @@ thread_local! {
 
 /// `f` on the library, if there is one and it isn't in use (a frame being drawn).
 fn with<R>(f: impl FnOnce(&mut Library) -> R) -> Option<R> {
-    LIBRARY.with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.as_mut().map(f)))
+    super::with(&LIBRARY, f)
 }
 
 /// Opens the library window and searches this network.
-pub(super) fn open(mtm: MainThreadMarker) {
-    let draw = Box::new(|ui: &mut egui::Ui| {
-        // Skipped while the library is in use; it asks for the frame again when done.
-        with(|l| view::draw(ui, l));
-    });
-    let Some(window) = HostWindow::open(mtm, crate::tr::APP_NAME, (1120.0, 740.0), (860.0, 600.0), true, true, draw) else { return };
+pub fn open(mtm: MainThreadMarker) {
+    let draw = super::drawer(&LIBRARY, view::draw);
+    let spec = WindowSpec {
+        title: crate::tr::APP_NAME,
+        size: (1120.0, 740.0),
+        min: (860.0, 600.0),
+        max: None,
+        toolbar: true,
+        placement: Placement::Remembered("main"),
+    };
+    let Some(window) = HostWindow::open(mtm, spec, true, draw) else { return };
+    quit_with(&window.window);
     let consoles = consoles::decode(settings::data(CONSOLES).as_deref());
     let saved = settings::string(SELECTION, "");
     let selection = consoles.iter().find(|c| c.id == saved).or(consoles.first()).map(|c| c.id.clone());
@@ -167,12 +171,46 @@ fn finish_welcome() {
 }
 
 /// Where the main window is (shown or hidden), for the game window to open on its display.
-pub(super) fn frame() -> Option<objc2_core_foundation::CGRect> {
+pub(in crate::mac)fn frame() -> Option<objc2_core_foundation::CGRect> {
     with(|l| l.window.window.frame())
 }
 
+/// The app ends as `window`, the main window, is closed by the person (Settings › Quit When
+/// the Main Window Closes, on by default), no game open. Its own close only: the app's "after
+/// the last window" would end it as a game closed, before the library came back.
+fn quit_with(window: &objc2_app_kit::NSWindow) {
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+        if settings::bool(settings::QUIT_WITH_MAIN_WINDOW, true)
+            && !crate::mac::playing()
+            && let Some(mtm) = MainThreadMarker::new()
+        {
+            objc2_app_kit::NSApplication::sharedApplication(mtm).terminate(None);
+        }
+    });
+    // SAFETY: a valid block with the signature the centre expects, run on the main queue (the
+    // window closes there). The main window lives as long as the app: the observer is kept.
+    let observer = unsafe {
+        objc2_foundation::NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(objc2_app_kit::NSWindowWillCloseNotification),
+            Some(window),
+            Some(&objc2_foundation::NSOperationQueue::mainQueue()),
+            &block,
+        )
+    };
+    std::mem::forget(observer);
+}
+
+/// Centred where the game window, at `game`, was, before it comes back (Settings › Center
+/// Windows on the Main Window, on by default): the two share a middle, as the game window
+/// opened on the main window's, wherever it was dragged since, another display too.
+pub(in crate::mac)fn follow(mtm: MainThreadMarker, game: objc2_core_foundation::CGRect) {
+    if settings::bool(settings::CENTER_ON_MAIN_WINDOW, true) {
+        with(|l| crate::mac::host::center_on(mtm, &l.window.window, game));
+    }
+}
+
 /// A game ended: the library comes back if it is there (`showLibraryWindow`), and looks again.
-pub(super) fn show() -> bool {
+pub(in crate::mac)fn show() -> bool {
     let shown = with(|l| l.window.show()).is_some();
     if shown {
         scan();
@@ -455,7 +493,7 @@ fn act(a: Act) {
         Act::SignIn => {
             let Some(mtm) = MainThreadMarker::new() else { return };
             if let Some(window) = with(|l| l.window.window.clone()) {
-                super::psn::sign_in(mtm, &window, redraw);
+                crate::mac::psn::sign_in(mtm, &window, redraw);
             }
         }
         Act::Pair(id, address, code) => {
@@ -526,7 +564,7 @@ fn act(a: Act) {
 
 /// A game on the console at `address` ended: its summary for the console's page, when it ran
 /// long enough to say something, and its verdict either way.
-pub(super) fn remember(address: &str, game: Summary) {
+pub(in crate::mac)fn remember(address: &str, game: Summary) {
     with(|l| {
         let Some(id) = l.consoles.iter().find(|c| c.address == address).map(|c| c.id.clone()) else { return };
         if game.worth_showing() || game.net_check.is_some() {
@@ -548,19 +586,19 @@ fn redraw() {
 }
 
 /// `Library.savedSecrets`: every saved console's name, id and address, for the report to cut.
-pub(super) fn secrets() -> Vec<String> {
+pub(in crate::mac)fn secrets() -> Vec<String> {
     let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
     consoles.into_iter().flat_map(|c| [c.name, c.id, c.address]).collect()
 }
 
 /// The saved console at `address`: its model and system software, for the report.
-pub(super) fn known(address: &str) -> Option<(&'static str, String)> {
+pub(in crate::mac)fn known(address: &str) -> Option<(&'static str, String)> {
     let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
     consoles.into_iter().find(|c| c.address == address).map(|c| (c.model(), c.firmware))
 }
 
 /// The consoles set up on this Mac, for Settings' account page: id, name and status line.
-pub(super) fn paired() -> Vec<(String, String, String)> {
+pub(in crate::mac)fn paired() -> Vec<(String, String, String)> {
     let consoles = |l: &Library| l.consoles.iter().filter(|c| c.paired).map(|c| (c.id.clone(), c.name.clone(), l.status_line(c))).collect();
     with(|l| consoles(l)).unwrap_or_else(|| {
         let saved = consoles::decode(settings::data(CONSOLES).as_deref());
@@ -569,13 +607,13 @@ pub(super) fn paired() -> Vec<(String, String, String)> {
 }
 
 /// Play from elsewhere (Settings): as the library's Play.
-pub(super) fn play_from_settings(id: &str) {
+pub(in crate::mac)fn play_from_settings(id: &str) {
     play(id);
 }
 
 /// `quickPlay`, the pad's PS button with no game open: the selected console if it can play,
 /// else the only one that can. Waking it from rest mode is the session's.
-pub(super) fn quick_play() {
+pub(in crate::mac)fn quick_play() {
     let can_play = |c: &Console| c.paired && c.state != State::Unreachable;
     let target = with(|l| {
         if let Some(c) = l.selected().filter(|c| can_play(c)) {
@@ -593,7 +631,7 @@ pub(super) fn quick_play() {
 /// `requestPlay`: a set-up console opens in a game window, the library out of the way.
 fn play(id: &str) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    if super::playing() {
+    if crate::mac::playing() {
         return;
     }
     let Some(console) = with(|l| {
@@ -609,12 +647,12 @@ fn play(id: &str) {
         return;
     };
     let Ok(host) = console.address.parse() else { return };
-    let target = super::Target {
-        source: super::Source::Console { host, regist },
+    let target = crate::mac::Target {
+        source: crate::mac::Source::Console { host, regist },
         name: console.name.clone(),
         profile: Profile::load(&console.id),
     };
-    if let Err(e) = super::play(mtm, target) {
+    if let Err(e) = crate::mac::play(mtm, target) {
         eprintln!("play: {e}");
         return;
     }

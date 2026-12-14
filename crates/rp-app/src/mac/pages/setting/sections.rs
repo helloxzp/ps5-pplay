@@ -213,22 +213,31 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         switch(rows, "Hide the Main Window While Playing", "It comes back when the game window closes.", s::HIDE_LIBRARY, true);
         // Not in the SwiftUI app's catalog: worded here.
         let (title, note) = (
-            crate::tr::system("Open the Game on the Main Window’s Display", "在主窗口所在显示器打开游戏"),
+            crate::tr::system("Center the Game Window on the Main Window", "游戏窗口与主窗口居中对齐"),
             crate::tr::system(
-                "The game window opens in the middle of the display the main window is on. Off, it opens on the display you are working on.",
-                "游戏窗口在主窗口所在显示器的中央打开。关闭后，在你当前操作的显示器上打开。",
+                "The game window opens centered on the main window, and when the game closes the main window comes back centered where the game window was. Off, the game window opens in the middle of the display you are working on.",
+                "游戏窗口以主窗口为中心打开；关闭游戏时，主窗口回到游戏窗口的中心位置。关闭此项后，游戏窗口在你当前操作的显示器中央打开。",
             ),
         );
-        if rows.toggle(&title, &note, s::GAME_ON_MAIN_DISPLAY, true) {
-            changed(s::GAME_ON_MAIN_DISPLAY);
+        if rows.toggle(&title, &note, s::CENTER_ON_MAIN_WINDOW, true) {
+            changed(s::CENTER_ON_MAIN_WINDOW);
         }
-        // The game window too, here: worded here, the catalog's note says the main window only.
-        let note = crate::tr::system(
-            "The main window and the game window open where you last left them, on the same display. If that display isn’t connected, they open on the main one.",
-            "主窗口和游戏窗口都在上次离开的位置打开，包括所在的显示器。如果那台显示器没有连接，就在主显示器上打开。",
+        switch(
+            rows,
+            "Remember Window Position",
+            "The main window opens where you last left it, on the same display. If that display isn’t connected, it opens on the main one.",
+            s::REMEMBER_WINDOW_PLACE,
+            true,
         );
-        if rows.toggle(&tr("Remember Window Position"), &note, s::REMEMBER_WINDOW_PLACE, true) {
-            changed(s::REMEMBER_WINDOW_PLACE);
+        let (title, note) = (
+            crate::tr::system("Quit When the Main Window Closes", "关闭主窗口时退出应用"),
+            crate::tr::system(
+                "PPLAY quits instead of staying open in the Dock. Not while a game is open.",
+                "PPLAY 直接退出，不在程序坞中驻留。游戏进行中时不会退出。",
+            ),
+        );
+        if rows.toggle(&title, &note, s::QUIT_WITH_MAIN_WINDOW, true) {
+            changed(s::QUIT_WITH_MAIN_WINDOW);
         }
     });
     // ponytail: the Connection section's speed check isn't carried over yet.
@@ -691,7 +700,7 @@ struct License {
 fn entries() -> &'static [License] {
     static ALL: OnceLock<Vec<License>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let all: Vec<License> = serde_json::from_str(include_str!("../../../../../apps/licenses/licenses.json")).unwrap_or_default();
+        let all: Vec<License> = serde_json::from_str(include_str!("../../../../../../apps/licenses/licenses.json")).unwrap_or_default();
         all.into_iter().filter(|l| l.platforms.iter().any(|p| p == "mac")).collect()
     })
 }

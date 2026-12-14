@@ -12,8 +12,8 @@ use objc2::rc::Retained;
 use objc2_game_controller::{GCController, GCMotion};
 use rp_media::apple::window::run_on_main;
 
-use super::host::HostWindow;
-use super::ui::{self, CALLOUT, SECONDARY, TITLE3};
+use crate::mac::host::{HostWindow, Placement, WindowSpec};
+use crate::mac::ui::{self, CALLOUT, PANEL, SECONDARY, TITLE3};
 use crate::tr::tr;
 
 const SECONDS: f64 = 2.0;
@@ -44,23 +44,14 @@ fn motion() -> Option<(Retained<GCController>, Retained<GCMotion>)> {
 }
 
 /// Opens Gyroscope Calibration, or brings it to the front.
-pub(super) fn open(mtm: MainThreadMarker) {
-    if CALIBRATION.with_borrow(|c| c.as_ref().map(|c| c.window.show()).is_some()) {
+pub fn open(mtm: MainThreadMarker) {
+    if super::with(&CALIBRATION, |c| c.window.show()).is_some() {
         return;
     }
-    let draw = Box::new(|ui: &mut egui::Ui| {
-        CALIBRATION.with(|c| {
-            if let Ok(mut c) = c.try_borrow_mut()
-                && let Some(c) = c.as_mut()
-            {
-                draw(ui, c);
-            }
-        });
-    });
-    let Some(window) = HostWindow::open(mtm, &tr("Gyroscope Calibration"), (420.0, 260.0), (420.0, 260.0), false, false, draw) else {
-        return;
-    };
-    window.window.setContentMaxSize(objc2_core_foundation::CGSize::new(420.0, 260.0));
+    let title = tr("Gyroscope Calibration");
+    const SIZE: (f64, f64) = (420.0, 260.0);
+    let spec = WindowSpec { title: &title, size: SIZE, min: SIZE, max: Some(SIZE), toolbar: false, placement: Placement::Middle };
+    let Some(window) = HostWindow::open(mtm, spec, false, super::drawer(&CALIBRATION, draw)) else { return };
     window.show();
     CALIBRATION.set(Some(Calibration { window, running: false, result: None, sum: [0.0; 3], count: 0 }));
 }
@@ -68,7 +59,7 @@ pub(super) fn open(mtm: MainThreadMarker) {
 fn draw(ui: &mut egui::Ui, c: &mut Calibration) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(30, 30, 30));
+    painter.rect_filled(rect, 0.0, PANEL);
     let x = rect.center().x;
     // SAFETY: GameController on the main thread.
     let name = motion()
@@ -143,9 +134,9 @@ fn finish(was_active: bool) {
             c.result = Some(tr("The gyroscope didn't answer. Try again."));
         } else {
             let n = f64::from(c.count);
-            super::settings::set_floats(GYRO_BIAS, &c.sum.map(|s| (s / n) as f32));
-            super::settings::set_string(super::pad::GYRO, "corrected");
-            super::pad::reload_options();
+            crate::mac::settings::set_floats(GYRO_BIAS, &c.sum.map(|s| (s / n) as f32));
+            crate::mac::settings::set_string(crate::mac::pad::GYRO, "corrected");
+            crate::mac::pad::reload_options();
             c.result = Some(tr("Gyroscope calibrated. Corrected motion is on."));
         }
         c.window.redraw();

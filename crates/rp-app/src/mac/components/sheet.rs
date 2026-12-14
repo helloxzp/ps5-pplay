@@ -9,11 +9,11 @@ use crate::mac::ui::{self, BODY, BOLD, CALLOUT, SECONDARY};
 const IN: f64 = 0.24;
 const OUT: f64 = 0.16;
 const INSET: f32 = 28.0;
-pub(super) const RED: Color32 = Color32::from_rgb(255, 69, 58);
+pub(in crate::mac)const RED: Color32 = Color32::from_rgb(255, 69, 58);
 
 /// A sheet's coming and going, on egui's clock.
 #[derive(Default)]
-pub(super) struct Fade {
+pub(in crate::mac)struct Fade {
     opened: Option<f64>,
     closing: Option<f64>,
     /// Asked to close outside a frame (no clock there): closes on the next.
@@ -22,11 +22,11 @@ pub(super) struct Fade {
 
 impl Fade {
     /// Fades out from the next frame.
-    pub(super) fn close(&mut self) {
+    pub(in crate::mac)fn close(&mut self) {
         self.close_soon = true;
     }
 
-    pub(super) fn closing(&self) -> bool {
+    pub(in crate::mac)fn closing(&self) -> bool {
         self.closing.is_some() || self.close_soon
     }
 }
@@ -34,7 +34,7 @@ impl Fade {
 /// The sheet `width` wide over `rect`, drawn by `content`, which is handed the fade to close it
 /// (and to see that it is closing, when it should take nothing). False once it has faded out:
 /// the caller lets it go.
-pub(super) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &mut Fade, content: impl FnOnce(&mut egui::Ui, &mut Fade)) -> bool {
+pub(in crate::mac)fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &mut Fade, content: impl FnOnce(&mut egui::Ui, &mut Fade)) -> bool {
     let now = ui.input(|i| i.time);
     if std::mem::take(&mut fade.close_soon) {
         fade.closing.get_or_insert(now);
@@ -78,25 +78,25 @@ pub(super) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &m
 }
 
 /// The sheet's title, bold.
-pub(super) fn title(ui: &mut egui::Ui, s: &str) {
+pub(in crate::mac)fn title(ui: &mut egui::Ui, s: &str) {
     let g = ui::text(ui, s, 17.0, BOLD, Color32::WHITE, ui.available_width());
     put(ui, g);
 }
 
 /// Words in `color`, the sheet's width.
-pub(super) fn words(ui: &mut egui::Ui, s: &str, size: f32, color: Color32) {
+pub(in crate::mac)fn words(ui: &mut egui::Ui, s: &str, size: f32, color: Color32) {
     let g = ui::text(ui, s, size, 400.0, color, ui.available_width());
     put(ui, g);
 }
 
 /// The body's instructions, secondary.
-pub(super) fn how(ui: &mut egui::Ui, s: &str) {
+pub(in crate::mac)fn how(ui: &mut egui::Ui, s: &str) {
     words(ui, s, BODY, SECONDARY);
 }
 
 /// A line under a field: an error in red, else a note; one empty line when neither, so the
 /// sheet keeps its height.
-pub(super) fn message(ui: &mut egui::Ui, error: Option<&str>, note: Option<&str>) {
+pub(in crate::mac)fn message(ui: &mut egui::Ui, error: Option<&str>, note: Option<&str>) {
     match (error, note) {
         (Some(e), _) => words(ui, e, CALLOUT, RED),
         (None, Some(n)) => words(ui, n, CALLOUT, SECONDARY),
@@ -111,7 +111,7 @@ fn put(ui: &mut egui::Ui, g: std::sync::Arc<egui::Galley>) {
 
 /// A macOS text field the sheet's width: a dark well, a hairline edge, the accent ring while it
 /// has the keys. `size` and `mono` set its type; `centred` its alignment.
-pub(super) struct Field<'a> {
+pub(in crate::mac)struct Field<'a> {
     pub text: &'a mut String,
     pub hint: &'a str,
     pub size: f32,
@@ -120,7 +120,7 @@ pub(super) struct Field<'a> {
     pub enabled: bool,
 }
 
-pub(super) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
+pub(in crate::mac)fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
     let height = (f.size * 1.3 + 14.0).max(30.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let font = if f.mono { egui::FontId::monospace(f.size) } else { egui::FontId::proportional(f.size) };
@@ -159,13 +159,13 @@ pub(super) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
 }
 
 /// A label over a field, as a form row's title.
-pub(super) fn label(ui: &mut egui::Ui, s: &str) {
+pub(in crate::mac)fn label(ui: &mut egui::Ui, s: &str) {
     words(ui, s, CALLOUT, SECONDARY);
     ui.add_space(4.0);
 }
 
 /// Two or more choices side by side (`.segmented`): the one clicked.
-pub(super) fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], chosen: usize, enabled: bool) -> Option<usize> {
+pub(in crate::mac)fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], chosen: usize, enabled: bool) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 7.0, Color32::from_black_alpha(70));
@@ -187,7 +187,7 @@ pub(super) fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], chosen: u
 }
 
 /// A group's heading in the form, as `Section("Stream")`.
-pub(super) fn heading(ui: &mut egui::Ui, s: &str) {
+pub(in crate::mac)fn heading(ui: &mut egui::Ui, s: &str) {
     let g = ui::text(ui, s, CALLOUT, 600.0, SECONDARY, ui.available_width());
     put(ui, g);
     ui.add_space(6.0);
@@ -195,7 +195,7 @@ pub(super) fn heading(ui: &mut egui::Ui, s: &str) {
 
 /// A `Picker` row: `title` on the left, `value` and a chevron on the right in a well. When
 /// clicked, where its menu should come up (the well's bottom left).
-pub(super) fn picker(ui: &mut egui::Ui, title: &str, value: &str, enabled: bool) -> Option<(f64, f64)> {
+pub(in crate::mac)fn picker(ui: &mut egui::Ui, title: &str, value: &str, enabled: bool) -> Option<(f64, f64)> {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
     let label = ui::text(ui, title, BODY, 400.0, Color32::WHITE, row.width() / 2.0);
     ui.painter().galley(pos2(row.left(), row.center().y - label.size().y / 2.0), label, Color32::WHITE);
@@ -210,7 +210,7 @@ pub(super) fn picker(ui: &mut egui::Ui, title: &str, value: &str, enabled: bool)
 }
 
 /// A link-styled line, centred: true when clicked.
-pub(super) fn link(ui: &mut egui::Ui, s: &str, enabled: bool) -> bool {
+pub(in crate::mac)fn link(ui: &mut egui::Ui, s: &str, enabled: bool) -> bool {
     let tint = if enabled { ui::ACCENT } else { SECONDARY };
     let g = ui::text(ui, s, CALLOUT, 400.0, tint, ui.available_width());
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
@@ -226,7 +226,7 @@ pub(super) fn link(ui: &mut egui::Ui, s: &str, enabled: bool) -> bool {
 
 /// Cancel and the action, as the game window's capsules, centred side by side; `busy` puts a
 /// spinner in the action. (cancel, action): Escape and Return count as clicks.
-pub(super) fn buttons(ui: &mut egui::Ui, action: &str, can: bool, busy: bool) -> (bool, bool) {
+pub(in crate::mac)fn buttons(ui: &mut egui::Ui, action: &str, can: bool, busy: bool) -> (bool, bool) {
     let cancel_title = crate::tr::tr("Cancel");
     let size = ui::button_size(ui, &[action, &cancel_title]);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());

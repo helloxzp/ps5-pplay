@@ -630,6 +630,9 @@ impl App {
             // window stays: ordered out, it left its space empty.
             stream.set_sound(true, 0.0);
             let full = self.window.window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::FullScreen);
+            if !full && let Some(mtm) = objc2::MainThreadMarker::new() {
+                crate::mac::library::follow(mtm, self.window.window.frame());
+            }
             if !full && crate::mac::library::show() {
                 self.window.window.orderOut(None);
             }

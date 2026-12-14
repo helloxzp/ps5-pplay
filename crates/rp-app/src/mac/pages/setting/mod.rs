@@ -5,8 +5,9 @@
 //! ponytail: PlayStation Network isn't carried over yet; its row is listed, greyed. No pad
 //! focus.
 
-mod form;
-mod pages;
+mod sections;
+
+use crate::mac::components::form;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -15,9 +16,9 @@ use egui::{Color32, Rect, Sense, pos2, vec2};
 use objc2::MainThreadMarker;
 use rp_media::apple::window::run_on_main;
 
-use super::host::HostWindow;
-use super::settings;
-use super::ui::{self, BODY, SECONDARY, SEMIBOLD, SUBHEADLINE};
+use crate::mac::host::{HostWindow, Placement, WindowSpec};
+use crate::mac::settings;
+use crate::mac::ui::{self, BODY, PANEL, SECONDARY, SEMIBOLD, SUBHEADLINE};
 use crate::tr::{system, tr};
 
 /// `SettingsPage`.
@@ -109,23 +110,21 @@ thread_local! {
 }
 
 /// Opens Settings, or brings it to the front.
-pub(super) fn open(mtm: MainThreadMarker) {
-    let shown = SETTINGS.with_borrow(|s| s.as_ref().map(|s| s.window.show()).is_some());
-    if shown {
+pub fn open(mtm: MainThreadMarker) {
+    if super::with(&SETTINGS, |s| s.window.show()).is_some() {
         return;
     }
-    let draw = Box::new(|ui: &mut egui::Ui| {
-        SETTINGS.with(|s| {
-            if let Ok(mut s) = s.try_borrow_mut()
-                && let Some(s) = s.as_mut()
-            {
-                draw(ui, s);
-            }
-        });
-    });
     // Fixed width as System Settings has; the height is the person's, pages scroll.
-    let Some(window) = HostWindow::open(mtm, &system("Settings", "设置"), (720.0, 560.0), (720.0, 440.0), false, false, draw) else { return };
-    window.window.setContentMaxSize(objc2_core_foundation::CGSize::new(720.0, 10_000.0));
+    let title = system("Settings", "设置");
+    let spec = WindowSpec {
+        title: &title,
+        size: (720.0, 560.0),
+        min: (720.0, 440.0),
+        max: Some((720.0, 10_000.0)),
+        toolbar: false,
+        placement: Placement::Middle,
+    };
+    let Some(window) = HostWindow::open(mtm, spec, false, super::drawer(&SETTINGS, draw)) else { return };
     // Software Update has no row anymore: a window last left on it opens on Picture.
     let saved = settings::string(settings::SETTINGS_PAGE, "picture");
     let page = Page::ALL.into_iter().find(|p| p.raw() == saved && p.ready()).unwrap_or(Page::Picture);
@@ -170,7 +169,7 @@ fn changed(key: &str) {
         crate::mac::controller::pad::reload_options();
     }
     let key = key.to_owned();
-    run_on_main(move || super::with_app(|app| app.setting_changed(&key)));
+    run_on_main(move || crate::mac::with_app(|app| app.setting_changed(&key)));
 }
 
 /// A pop-up's choice: `set:<key>:<raw>`, or the Streaming Codec's `codec:<name>`.
@@ -198,7 +197,7 @@ fn picked(id: &str) {
             settings::set_string(key, raw);
             changed(key);
         } else {
-            super::screen::store(key, raw);
+            crate::mac::stream::screen::store(key, raw);
             changed(key);
         }
     }
@@ -216,7 +215,7 @@ const TITLE_BAR: f32 = 28.0;
 fn draw(ui: &mut egui::Ui, s: &mut Settings) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(30, 30, 30));
+    painter.rect_filled(rect, 0.0, PANEL);
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR, rect.bottom()));
     // No dark line down its edge: the two greys meet directly.
     painter.rect_filled(side, 0.0, Color32::from_rgb(40, 40, 42));
@@ -231,7 +230,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Settings) {
             let inner = Rect::from_min_size(pos2(ui.max_rect().left() + 20.0, ui.cursor().top()), vec2(ui.available_width() - 40.0, 0.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_max(inner.min, pos2(inner.right(), f32::INFINITY))), |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                pages::show(ui, s, &mut popup);
+                sections::show(ui, s, &mut popup);
             });
         });
     });
@@ -240,7 +239,7 @@ fn draw(ui: &mut egui::Ui, s: &mut Settings) {
         run_on_main(move || {
             let view = SETTINGS.with_borrow(|s| s.as_ref().and_then(|s| s.window.window.contentView()));
             if let Some(view) = view {
-                super::menubar::pop_up(&view, at, &rows, picked);
+                crate::mac::menubar::pop_up(&view, at, &rows, picked);
             }
         });
     }

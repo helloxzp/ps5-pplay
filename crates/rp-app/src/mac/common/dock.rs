@@ -1,6 +1,6 @@
 //! The app's delegate (`AppDelegate` in CouchjetApp.swift): a click on the Dock icon brings the
-//! game forward while one is live, else the library back; closing the library leaves the app
-//! running, as a Mac app does.
+//! game forward while one is live, else the library back. Closing the library ends the app
+//! (library `quit_with`), unless Settings says to keep it running, as a Mac app does.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -23,10 +23,10 @@ define_class!(
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
             let mtm = self.mtm();
-            if super::playing() {
-                super::with_app(|app| app.window.window.makeKeyAndOrderFront(None));
-            } else if !super::library::show() {
-                super::library::open(mtm);
+            if crate::mac::playing() {
+                crate::mac::with_app(|app| app.window.window.makeKeyAndOrderFront(None));
+            } else if !crate::mac::library::show() {
+                crate::mac::library::open(mtm);
             }
             false
         }

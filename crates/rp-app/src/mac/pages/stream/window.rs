@@ -9,9 +9,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplicationPresentationOptions, NSBackingStoreType, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSApplicationPresentationOptions, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
     NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
-    NSWindowTitleVisibility,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -19,6 +18,8 @@ use objc2_foundation::{
     NSTimer,
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
+
+use crate::mac::host::{Placement, WindowSpec, new_window};
 
 /// What the window reports to the app, on the main thread.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -620,31 +621,20 @@ impl StreamWindow {
     /// Opens a `width` × `height` point window titled `title`; its events go to `handler`.
     pub fn open(mtm: MainThreadMarker, title: &str, width: f64, height: f64, handler: fn(Event)) -> Self {
         HANDLER.set(Some(handler));
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable
-            | NSWindowStyleMask::FullSizeContentView;
-        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width.max(MIN_SIZE.width), height.max(MIN_SIZE.height)));
-        // SAFETY: plain initialiser with valid arguments, on the main thread.
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                rect,
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            )
-        };
-        // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(&NSString::from_str(title));
-        // Appears and closes as a document window does (`HostWindow`'s too).
-        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow);
-        window.setTitlebarAppearsTransparent(true);
+        let window = new_window(mtm, WindowSpec {
+            title,
+            size: (width, height),
+            min: (MIN_SIZE.width, MIN_SIZE.height),
+            max: None,
+            toolbar: false,
+            // Centred on the main window, never a place of its own: one place to go by, kept
+            // by the main window, which comes back centred where this one was (`library::follow`).
+            // Remembered too, it opened where it was last left, off the main window's middle.
+            placement: Placement::Middle,
+        });
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), window.contentRectForFrameRect(window.frame()).size);
         // Black until the first picture, not the window's light grey.
         window.setBackgroundColor(Some(&objc2_app_kit::NSColor::blackColor()));
-        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenPrimary);
         for button in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
             if let Some(b) = window.standardWindowButton(button) {
@@ -692,39 +682,6 @@ impl StreamWindow {
         // Always 16:9, held by AppKit as the person drags: the picture spans the width, with no
         // snap to overshoot and spring back. Full screen keeps the screen's own shape.
         window.setContentAspectRatio(CGSize::new(16.0, 9.0));
-        window.setContentMinSize(MIN_SIZE);
-        // On the main window's display (Settings › Open the Game on the Main Window's Display,
-        // on by default): `center` alone put it on the display of whatever window was key, the
-        // person's other monitor among them. Off, or with no main window, that display.
-        let main = crate::mac::settings::bool(crate::mac::settings::GAME_ON_MAIN_DISPLAY, true)
-            .then(crate::mac::library::frame)
-            .flatten();
-        let screen = main.and_then(|f| {
-            let middle = CGPoint::new(f.origin.x + f.size.width / 2.0, f.origin.y + f.size.height / 2.0);
-            objc2_app_kit::NSScreen::screens(mtm).iter().find(|s| {
-                let r = s.frame();
-                (r.origin.x..r.origin.x + r.size.width).contains(&middle.x)
-                    && (r.origin.y..r.origin.y + r.size.height).contains(&middle.y)
-            })
-        });
-        match screen {
-            Some(screen) => {
-                let (area, size) = (screen.visibleFrame(), window.frame().size);
-                let origin = CGPoint::new(
-                    area.origin.x + (area.size.width - size.width) / 2.0,
-                    area.origin.y + (area.size.height - size.height) / 2.0,
-                );
-                window.setFrameOrigin(origin);
-            }
-            None => window.center(),
-        }
-        // Settings › Remember Window Position: where the game window was last left, before all
-        // the above; AppKit saves it as the window moves and brings it onto a connected display.
-        if crate::mac::settings::bool(crate::mac::settings::REMEMBER_WINDOW_PLACE, true) {
-            let name = NSString::from_str("game");
-            window.setFrameUsingName(&name);
-            window.setFrameAutosaveName(&name);
-        }
         window.makeKeyAndOrderFront(None);
         hide_title_bar_strip(&Some(window.clone()));
         Self { window, layer, _view: view, _delegate: delegate }

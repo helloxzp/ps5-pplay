@@ -120,7 +120,9 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
             open.clear();
         }
     }
-    if open != was {
+    // A row chosen or a press outside: the caller closes the menu, drawn already this frame;
+    // the next frame, without it, is asked for here (none came until the pointer moved).
+    if open != was || outcome.dismissed || outcome.chosen.is_some() {
         ctx.request_repaint();
     }
     ctx.data_mut(|d| d.insert_temp(open_id, open));

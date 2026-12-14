@@ -14,6 +14,8 @@ pub const SECONDARY: Color32 = crate::overlay::ui::SECONDARY;
 pub const SEMIBOLD: f32 = crate::overlay::ui::SEMIBOLD;
 pub const MEDIUM: f32 = 510.0;
 pub const BOLD: f32 = 700.0;
+/// The ground of the small windows (Settings, About, Gyroscope Calibration).
+pub const PANEL: Color32 = Color32::from_rgb(30, 30, 30);
 /// The accent colour, as the prominent capsule fills.
 pub const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 /// The Mac's text styles: `.title3`, `.headline` (semibold), `.body`, `.callout`, `.subheadline`.
@@ -156,7 +158,7 @@ pub fn symbol(ctx: &egui::Context, name: &str, points: f32, weight: f64) -> Opti
     if let Some(found) = ctx.data(|d| d.get_temp::<Option<(egui::TextureHandle, Vec2)>>(id)) {
         return found.map(|(t, s)| (t.id(), s));
     }
-    let made = super::symbols::sized(name, f64::from(points), weight).map(|image| {
+    let made = crate::mac::symbols::sized(name, f64::from(points), weight).map(|image| {
         let color = egui::ColorImage::from_rgba_premultiplied(image.size, &image.rgba);
         let texture = ctx.load_texture(name, color, egui::TextureOptions::LINEAR);
         (texture, vec2(image.size[0] as f32, image.size[1] as f32) / image.scale)

@@ -47,8 +47,11 @@ pub const H264: &str = "stream.h264";
 pub const PICTURE_IN_PICTURE: &str = "picture.pip";
 pub const AUTO_FULL_SCREEN: &str = "stream.autoFullScreen";
 pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
-/// Settings › Open the Game on the Main Window's Display.
-pub const GAME_ON_MAIN_DISPLAY: &str = "stream.onMainWindowDisplay";
+/// Settings › Quit When the Main Window Closes: the app ends with it, no game open.
+pub const QUIT_WITH_MAIN_WINDOW: &str = "app.quitWithMainWindow";
+/// Settings › Center the Game Window on the Main Window: the game window opens centred on it, and it
+/// comes back centred where the game window was.
+pub const CENTER_ON_MAIN_WINDOW: &str = "window.centerOnMain";
 pub const QUICK_LAUNCH: &str = "stream.quickLaunch";
 /// A short sound on connect and on disconnect.
 pub const CHIMES: &str = "sound.start";

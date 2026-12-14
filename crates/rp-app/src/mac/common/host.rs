@@ -25,6 +25,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
 
+use crate::mac::settings;
 use crate::overlay::paint::{Painter, Place};
 
 /// Lays out and paints a frame.
@@ -421,51 +422,116 @@ impl Drop for Host {
     }
 }
 
+/// Where a window of the app goes as it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Centred on the main window (Settings › Center the Game Window on the Main Window, on by
+    /// default), or in the middle of the display in use.
+    Middle,
+    /// Where it was last left, on the same display (Settings › Remember Window Position, on by
+    /// default), saved under this name as it moves; `Middle` the first time.
+    Remembered(&'static str),
+}
+
+/// What a window of the app is like, before its content.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowSpec<'a> {
+    pub title: &'a str,
+    /// Points, its content.
+    pub size: (f64, f64),
+    pub min: (f64, f64),
+    /// Points, its content at most; none, as large as the person makes it.
+    pub max: Option<(f64, f64)>,
+    /// The taller title bar of a window with a unified toolbar, as SwiftUI's library.
+    pub toolbar: bool,
+    pub placement: Placement,
+}
+
+/// Every window of the app: titled, closable, resizable, its content under a transparent title
+/// bar with no title, no smaller than `min` points, in its place. `HostWindow` (egui) and the
+/// game window (`StreamWindow`, the picture) are this with content of their own.
+pub fn new_window(mtm: MainThreadMarker, spec: WindowSpec) -> Retained<NSWindow> {
+    let WindowSpec { title, size: (width, height), min, max, toolbar, placement } = spec;
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width.max(min.0), height.max(min.1)));
+    // SAFETY: plain initialiser with valid arguments, on the main thread.
+    let window =
+        unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false) };
+    // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitle(&NSString::from_str(title));
+    // A document window's own appearing and closing: it grows into place, and shrinks and
+    // fades away, as Finder's and Safari's do.
+    window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow);
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    if toolbar {
+        window.setToolbar(Some(&NSToolbar::new(mtm)));
+        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    }
+    window.setContentMinSize(CGSize::new(min.0, min.1));
+    if let Some((w, h)) = max {
+        window.setContentMaxSize(CGSize::new(w, h));
+    }
+    middle(mtm, &window);
+    if let Placement::Remembered(name) = placement
+        && settings::bool(settings::REMEMBER_WINDOW_PLACE, true)
+    {
+        // AppKit keeps it on a connected display, and saves each move from here.
+        let name = NSString::from_str(name);
+        window.setFrameUsingName(&name);
+        window.setFrameAutosaveName(&name);
+    }
+    window
+}
+
+/// `window` centred on the main window (Settings › Center the Game Window on the Main Window, on by
+/// default), or, with that setting off or no main window, on the display in use (`center`,
+/// which took the key window's: the person's other monitor, at times).
+fn middle(mtm: MainThreadMarker, window: &NSWindow) {
+    let main = settings::bool(settings::CENTER_ON_MAIN_WINDOW, true).then(crate::mac::library::frame).flatten();
+    if !main.is_some_and(|f| center_on(mtm, window, f)) {
+        window.center();
+    }
+}
+
+/// `window` with its middle on `other`'s, kept inside the visible part (clear of the menu bar
+/// and the Dock) of the display under `other`'s middle. False with no display there.
+pub fn center_on(mtm: MainThreadMarker, window: &NSWindow, other: CGRect) -> bool {
+    let (x, y) = (other.origin.x + other.size.width / 2.0, other.origin.y + other.size.height / 2.0);
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    let Some(screen) = screens.iter().find(|s| {
+        let r = s.frame();
+        (r.origin.x..r.origin.x + r.size.width).contains(&x) && (r.origin.y..r.origin.y + r.size.height).contains(&y)
+    }) else {
+        return false;
+    };
+    let (area, size) = (screen.visibleFrame(), window.frame().size);
+    // Inside the area, the left and top edges winning when the window is the larger.
+    let left = (x - size.width / 2.0).min(area.origin.x + area.size.width - size.width).max(area.origin.x);
+    let bottom = (y - size.height / 2.0).max(area.origin.y).min(area.origin.y + area.size.height - size.height);
+    window.setFrameOrigin(CGPoint::new(left, bottom));
+    true
+}
+
 /// A window of egui content.
 pub struct HostWindow {
     pub window: Retained<NSWindow>,
     host: Host,
-    backdrop: Option<super::gloss::Gloss>,
+    backdrop: Option<crate::mac::gloss::Gloss>,
 }
 
 impl HostWindow {
-    /// A `width` × `height` point window titled `title`, no smaller than `min`, drawn by `draw`
-    /// under a transparent title bar. `toolbar`: the taller title bar of a window with a unified
-    /// toolbar, as SwiftUI's library. `backdrop`: the egui drawn over a `Gloss`, which the
-    /// drawing places ([`Self::backdrop`]).
-    pub fn open(
-        mtm: MainThreadMarker,
-        title: &str,
-        (width, height): (f64, f64),
-        min: (f64, f64),
-        toolbar: bool,
-        backdrop: bool,
-        draw: Draw,
-    ) -> Option<Self> {
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable
-            | NSWindowStyleMask::FullSizeContentView;
-        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
-        // SAFETY: plain initialiser with valid arguments, on the main thread.
-        let window = unsafe {
-            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, style, NSBackingStoreType::Buffered, false)
-        };
-        // SAFETY: we hold a strong reference, so AppKit must not also release it on close.
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.setTitle(&NSString::from_str(title));
-        // A document window's own appearing and closing: it grows into place, and shrinks and
-        // fades away, as Finder's and Safari's do.
-        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::DocumentWindow);
-        window.setTitlebarAppearsTransparent(true);
-        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-        if toolbar {
-            window.setToolbar(Some(&NSToolbar::new(mtm)));
-            window.setToolbarStyle(NSWindowToolbarStyle::Unified);
-        }
-        window.setContentMinSize(CGSize::new(min.0, min.1));
-        let backdrop = if backdrop { super::gloss::Gloss::new(mtm) } else { None };
+    /// A window as `spec` says ([`new_window`]), drawn by `draw`. `backdrop`: the egui drawn
+    /// over a `Gloss`, which the drawing places ([`Self::backdrop`]).
+    pub fn open(mtm: MainThreadMarker, spec: WindowSpec, backdrop: bool, draw: Draw) -> Option<Self> {
+        let window = new_window(mtm, spec);
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), window.contentRectForFrameRect(window.frame()).size);
+        let backdrop = if backdrop { crate::mac::gloss::Gloss::new(mtm) } else { None };
         let host = Host::new(mtm, rect, backdrop.is_none(), draw)?;
         match &backdrop {
             Some(gloss) => {
@@ -504,12 +570,11 @@ impl HostWindow {
             None => window.setContentView(Some(&host.view)),
         }
         window.makeFirstResponder(Some(&host.view));
-        window.center();
         Some(Self { window, host, backdrop })
     }
 
     /// The window's `Gloss`, if it was opened with one.
-    pub fn backdrop(&self) -> Option<&super::gloss::Gloss> {
+    pub fn backdrop(&self) -> Option<&crate::mac::gloss::Gloss> {
         self.backdrop.as_ref()
     }
 

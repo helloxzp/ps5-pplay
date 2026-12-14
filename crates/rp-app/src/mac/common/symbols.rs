@@ -40,7 +40,7 @@ fn render(name: &str) -> Option<crate::overlay::link::Image> {
 /// `name` at `points` and `weight` (an `NSFontWeight`) in white, as `render`. `wifi@0.66` is
 /// `wifi` with its variable value at 0.66 (`Image(systemName:variableValue:)`): the bars past
 /// it drawn faint.
-pub(super) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
+pub(in crate::mac)fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overlay::link::Image> {
     let (name, value) = match name.split_once('@') {
         Some((n, v)) => (n, v.parse::<f64>().ok()),
         None => (name, None),
@@ -59,7 +59,7 @@ pub(super) fn sized(name: &str, points: f64, weight: f64) -> Option<crate::overl
 }
 
 /// The app's icon, `points` square.
-pub(super) fn app_icon(points: f64) -> Option<crate::overlay::link::Image> {
+pub(in crate::mac) fn app_icon(points: f64) -> Option<crate::overlay::link::Image> {
     let mtm = objc2::MainThreadMarker::new()?;
     let icon = objc2_app_kit::NSApplication::sharedApplication(mtm).applicationIconImage()?;
     raster(&icon, CGSize::new(points, points))

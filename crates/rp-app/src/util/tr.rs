@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::LazyLock;
 
-static CATALOG: &str = include_str!("../../../apps/apple/Sources/Localizable.xcstrings");
+static CATALOG: &str = include_str!("../../../../apps/apple/Sources/Localizable.xcstrings");
 
 static TABLE: LazyLock<HashMap<String, String>> = LazyLock::new(|| table(CATALOG, &preferred()));
 

@@ -4,22 +4,22 @@
 //! Threads: AppKit, the session's controls and all state here on the main thread; a driver
 //! thread forwards the session's events here (`run_on_main`), and the overlay's buttons report
 //! from the thread that draws.
+//!
+//! Laid out by layer: [`pages`] (each window), [`components`] (what pages are drawn from),
+//! [`data`] (what the app keeps), [`common`] (the window host, the Dock, the menu bar) and
+//! [`controller`] (game controllers). The short names below (`settings`, `host`, `library`, …)
+//! are what the code says.
 
-mod about;
-mod calibration;
+mod common;
+mod components;
 mod controller;
-mod gloss;
-mod host;
-mod library;
-mod dock;
-mod menubar;
-mod psn;
-mod report;
-mod settings;
-mod settings_window;
-mod stream;
-mod symbols;
-mod ui;
+mod data;
+mod pages;
+
+use common::{dock, host, menubar, symbols};
+use components::{gloss, ui};
+use data::{psn, report, settings};
+use pages::{about, calibration, library, setting, stream};
 
 use std::cell::RefCell;
 use std::net::IpAddr;
@@ -56,7 +56,7 @@ pub struct Target {
     pub profile: Profile,
 }
 
-pub use library::Profile;
+pub use data::profile::Profile;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -94,7 +94,7 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     pad::watch();
     menubar::install(mtm, menubar::Hooks {
         pick: |id| match id {
-            "settings" => settings_window::open(MainThreadMarker::new().expect("menus run on the main thread")),
+            "settings" => setting::open(MainThreadMarker::new().expect("menus run on the main thread")),
             "about" => about::open(MainThreadMarker::new().expect("menus run on the main thread")),
             // Quit with no game open: nothing to say goodbye to.
             "end" if !playing() => std::process::exit(0),
@@ -113,7 +113,7 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     // `RP_SETTINGS=<page>`: Settings opens with the app on that page, for screenshots.
     if let Ok(page) = std::env::var("RP_SETTINGS") {
         settings::set_string(settings::SETTINGS_PAGE, &page);
-        settings_window::open(mtm);
+        setting::open(mtm);
     }
     #[allow(deprecated)] // no non-deprecated call forces activation
     app.activateIgnoringOtherApps(true);
@@ -125,6 +125,9 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
 /// comes back, or without one the app ends. Not inside `with_app`.
 pub(crate) fn stream_closed() {
     let Some(app) = APP.take() else { return };
+    if let Some(mtm) = MainThreadMarker::new() {
+        library::follow(mtm, app.window.window.frame());
+    }
     // Its close reports `Closed` to an app that is no longer there.
     app.window.window.close();
     drop(app);
