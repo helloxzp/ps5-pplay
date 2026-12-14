@@ -98,13 +98,13 @@ fn toggle(ui: &mut egui::Ui, centre: Pos2) -> bool {
 }
 
 /// The window's `Gloss` under `rect`, or the flat one if it couldn't be made.
-fn backdrop(ui: &egui::Ui, l: &Library, _page: Rect, palette: Palette, key: &str, quiet: bool) {
-    // The whole window, under the sidebar too: it shows through the sidebar, and the sidebar
-    // sliding doesn't resize (and redraw) the backdrop's view every frame.
-    let rect = ui.ctx().content_rect();
+fn backdrop(ui: &egui::Ui, l: &Library, page: Rect, palette: Palette, key: &str, quiet: bool) {
     match l.window.backdrop() {
-        Some(gloss) => gloss.show(rect, palette, key, quiet),
-        None => ui::backdrop(ui.painter(), rect, palette, quiet),
+        // From the page's left edge, as wide as the window (its far side past the window's): the
+        // sidebar sliding only moves the backdrop's view, never resizes (and redraws) it, and
+        // the desktop shows through the sidebar beside it (the window's `NSVisualEffectView`).
+        Some(gloss) => gloss.show(Rect::from_min_size(page.min, ui.ctx().content_rect().size()), palette, key, quiet),
+        None => ui::backdrop(ui.painter(), page, palette, quiet),
     }
 }
 
@@ -112,8 +112,10 @@ fn backdrop(ui: &egui::Ui, l: &Library, _page: Rect, palette: Palette, key: &str
 
 fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     let painter = ui.painter().clone();
-    // See-through, the backdrop under it, as a sidebar's material; no line or shadow down its edge.
-    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(24, 24, 26, 120));
+    // The sidebar's grey, partly see-through: the desktop behind the window shows through it,
+    // blurred (the window's sidebar material). With no backdrop view there is none: solid.
+    let alpha = if l.window.backdrop().is_some() { 170 } else { 255 };
+    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(38, 38, 40, alpha));
     let header = ui::text(ui, &tr("PlayStations"), SUBHEADLINE, BOLD, SECONDARY, f32::INFINITY);
     let mut y = rect.top() + TOOLBAR + 4.0;
     painter.galley(pos2(rect.left() + 18.0, y), header.clone(), Color32::WHITE);

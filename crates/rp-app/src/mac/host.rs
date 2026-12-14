@@ -477,6 +477,20 @@ impl HostWindow {
                     1.0,
                 )));
                 let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
+                // Under it all, the desktop behind the window, blurred, as a sidebar's material:
+                // what shows wherever the backdrop doesn't cover (the sidebar).
+                let behind = objc2_app_kit::NSVisualEffectView::initWithFrame(objc2_app_kit::NSVisualEffectView::alloc(mtm), rect);
+                behind.setMaterial(objc2_app_kit::NSVisualEffectMaterial::Sidebar);
+                behind.setBlendingMode(objc2_app_kit::NSVisualEffectBlendingMode::BehindWindow);
+                behind.setState(objc2_app_kit::NSVisualEffectState::FollowsWindowActiveState);
+                // The dark one, as the page is, whatever the system's appearance.
+                // SAFETY: an AppKit constant, read on the main thread.
+                let dark = objc2_app_kit::NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameDarkAqua });
+                objc2_app_kit::NSAppearanceCustomization::setAppearance(&*behind, dark.as_deref());
+                behind.setAutoresizingMask(
+                    objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+                );
+                content.addSubview(&behind);
                 content.addSubview(&gloss.view());
                 host.view.setAutoresizingMask(
                     objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
