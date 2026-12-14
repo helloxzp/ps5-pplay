@@ -956,8 +956,10 @@ impl Presenter {
 
         // The decoder may reuse the IOSurface as soon as the pixel buffer is released, so the
         // buffer and its texture wrappers must live until the GPU has sampled them. The block
-        // owns them and Metal drops the block after the command buffer completes.
-        let keep_alive = (luma, chroma, objc2_core_foundation::Type::retain(image));
+        // owns them and Metal drops the block after the command buffer completes. It owns the
+        // texture cache too, dropped last: a texture going back to a cache already freed (the
+        // session ending with a frame still on the GPU) crashed in CoreVideo.
+        let keep_alive = (luma, chroma, objc2_core_foundation::Type::retain(image), self.cache.clone());
         let completed = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
             let _ = &keep_alive;
         });
