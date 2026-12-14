@@ -491,6 +491,9 @@ impl HostWindow {
                     objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
                 );
                 content.addSubview(&behind);
+                // The whole window until the first pass places it beside the sidebar: a point
+                // square, it left the sidebar's grey showing everywhere as the window appeared.
+                gloss.view().setFrame(rect);
                 content.addSubview(&gloss.view());
                 host.view.setAutoresizingMask(
                     objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,

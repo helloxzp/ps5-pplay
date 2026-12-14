@@ -235,7 +235,9 @@ impl State {
     fn draw(&mut self) {
         let Some(window) = self.view.window() else { return };
         let Some(scene) = self.scene else { return };
-        if !window.occlusionState().contains(NSWindowOcclusionState::Visible) {
+        // Out of sight it rests; but a size not yet drawn is drawn anyway, so a window growing
+        // into view (not yet counted visible) shows its backdrop from its first frame.
+        if self.shown.is_some() && !window.occlusionState().contains(NSWindowOcclusionState::Visible) {
             return;
         }
         let mtm = MainThreadMarker::from(&*self.view);
