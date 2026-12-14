@@ -101,7 +101,11 @@ const ARROW: Vec2 = vec2(22.0, 10.0);
 const RADIUS: u8 = 12;
 /// The panel's material over its blurred backdrop: the regular one, as near as matched.
 const MATERIAL: Color32 = super::ui::REGULAR;
-const BORDER: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+/// A dark popover's edge, as AppKit draws it: a dark rim outside, a faint light line just inside.
+const RIM: Color32 = Color32::from_black_alpha(150);
+const BORDER: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
+/// Its drop shadow: soft, mostly below.
+const SHADOW: egui::epaint::Shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(110) };
 /// The system's accent, blue.
 pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 /// `.tertiary` on white in the dark.
@@ -156,6 +160,7 @@ pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) 
     // One outline, the arrow part of it, filled once: two shapes would overlap (and each
     // soften its edge) where the arrow meets the panel, drawing the translucent material twice
     // in a line there. The hairline over the outline keeps its edge smooth.
+    painter.add(SHADOW.as_shape(rect, RADIUS));
     let outline = outline(rect, arrow);
     // Every point of the outline is in plain sight from just inside the arrow's base.
     let centre = match arrow {
@@ -178,7 +183,10 @@ pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) 
         painter.add(fan(BACKDROP, Color32::WHITE));
         painter.add(fan(egui::TextureId::default(), MATERIAL));
     }
-    painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(0.5, BORDER)));
+    painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(1.0, RIM)));
+    // The light line half a point in, so the two don't mix into one grey.
+    let inside = self::outline(rect.shrink(0.75), arrow);
+    painter.add(egui::epaint::PathShape::closed_line(inside, Stroke::new(0.5, BORDER)));
 }
 
 /// The panel's rounded rectangle with the arrow in its top edge at `x` (its bottom one when it
