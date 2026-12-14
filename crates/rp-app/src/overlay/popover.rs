@@ -128,6 +128,9 @@ pub(super) struct Outcome {
     pub keep_open: bool,
 }
 
+/// Between a popover opening beside its anchor and the anchor: its arrow points at it, not into it.
+const SIDE_GAP: f32 = 4.0;
+
 /// The popover's frame, `size` large: on `edge` of `anchor` (its arrow at its middle), kept
 /// inside `view` across.
 pub(super) fn frame(anchor: Rect, size: Vec2, view: Vec2, edge: Edge) -> (Rect, f32) {
@@ -137,7 +140,7 @@ pub(super) fn frame(anchor: Rect, size: Vec2, view: Vec2, edge: Edge) -> (Rect, 
         Edge::Above => anchor.top() - ARROW.y - size.y,
         Edge::Right => {
             let top = (anchor.center().y - size.y / 2.0).clamp(8.0, (view.y - 8.0 - size.y).max(8.0));
-            let rect = Rect::from_min_size(pos2(anchor.right() + ARROW.y, top), size);
+            let rect = Rect::from_min_size(pos2(anchor.right() + SIDE_GAP + ARROW.y, top), size);
             return (rect, anchor.center().y.clamp(rect.top() + inset, rect.bottom() - inset));
         }
     };
@@ -506,8 +509,8 @@ mod tests {
         let view = vec2(1000.0, 600.0);
         let anchor = Rect::from_min_size(pos2(100.0, 300.0), vec2(44.0, 44.0));
         let (rect, y) = frame(anchor, vec2(200.0, 150.0), view, Edge::Right);
-        assert_eq!((rect.left(), y), (anchor.right() + ARROW.y, anchor.center().y));
-        assert_eq!(tip(rect, y, Edge::Right), pos2(anchor.right(), y));
+        assert_eq!((rect.left(), y), (anchor.right() + SIDE_GAP + ARROW.y, anchor.center().y));
+        assert_eq!(tip(rect, y, Edge::Right), pos2(anchor.right() + SIDE_GAP, y));
         let points = outline(rect, Some((y, Edge::Right)));
         assert!(points.contains(&pos2(rect.left() - ARROW.y, y)), "the tip is in it");
         assert!(points.iter().all(|p| p.x >= rect.left() - ARROW.y && p.y >= rect.top() && p.y <= rect.bottom()));
