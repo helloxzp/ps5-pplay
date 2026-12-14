@@ -125,24 +125,36 @@ pub(super) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let font = if f.mono { egui::FontId::monospace(f.size) } else { egui::FontId::proportional(f.size) };
     let hint = egui::RichText::new(f.hint).font(font.clone()).color(Color32::from_white_alpha(70));
-    let align = if f.centred { egui::Align2::CENTER_CENTER } else { egui::Align2::LEFT_CENTER };
+    // Top-aligned: TextEdit is at least `interact_size.y` tall, more than a row, and would centre
+    // the text in that, lower than placed below.
+    let align = if f.centred { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
     let edit = egui::TextEdit::singleline(f.text)
         .id(egui::Id::unique(("field", id)))
-        .font(font)
+        .font(font.clone())
         .hint_text(hint)
         .align(align)
         .frame(egui::Frame::NONE)
         .text_color(Color32::WHITE)
+        .margin(egui::Margin::ZERO)
         .desired_width(rect.width() - 20.0)
         .interactive(f.enabled);
-    let inner = Rect::from_center_size(rect.center(), vec2(rect.width() - 20.0, f.size * 1.3));
+    // One line of this font, placed so its capitals' middle is the well's, as AppKit centres a
+    // field's text: the row's own middle is lower than the letters' (room above for accents).
+    let (row, middle) = ui.fonts_mut(|fonts| {
+        let h = fonts.layout_no_wrap("H".into(), font.clone(), Color32::WHITE);
+        let caps = h.rows.first().and_then(|r| r.glyphs.first()).map(|g| g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y / 2.0);
+        let row = fonts.row_height(&font);
+        (row, caps.unwrap_or(row / 2.0))
+    });
+    let inner = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - middle), vec2(rect.width() - 20.0, row));
     let painter = ui.painter().clone();
+    // The well first, the text over it.
+    painter.rect_filled(rect, 7.0, Color32::from_black_alpha(70));
+    painter.rect_stroke(rect, 7.0, egui::Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
     let response = ui.put(inner, edit);
     if response.has_focus() {
         painter.rect_stroke(rect.expand(1.0), 8.0, egui::Stroke::new(2.5, ui::ACCENT.gamma_multiply(0.45)), egui::StrokeKind::Outside);
     }
-    painter.rect_filled(rect, 7.0, Color32::from_black_alpha(70));
-    painter.rect_stroke(rect, 7.0, egui::Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
     response
 }
 
