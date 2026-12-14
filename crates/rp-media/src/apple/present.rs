@@ -570,6 +570,8 @@ pub(super) struct Flight {
     presenting: Arc<Mutex<Presenting>>,
     /// Wakes the present thread ([`run_present`]); waited on with `presenting`.
     wake: Condvar,
+    /// Separate from `wake`: a drawable becoming available must wake the presenter first.
+    slot_changed: Condvar,
     /// The next [`FrameId`].
     next_id: AtomicU64,
     /// Decode-complete time of the frame in each recent drawable, by `drawableID % 8`.
@@ -682,6 +684,7 @@ impl Presenter {
             layer: layer.clone(),
             presenting: Presenting::new(max_drawables),
             wake: Condvar::new(),
+            slot_changed: Condvar::new(),
             next_id: AtomicU64::new(0),
             decoded_at: Default::default(),
             claimed_at: Default::default(),
@@ -1296,11 +1299,43 @@ impl Flight {
     /// the event's own frame if it brings one, and wakes the present thread when the policy
     /// asks.
     pub(super) fn apply(&self, now: Us, event: Event, hand: Option<Slot>) -> Applied {
-        let applied = lock(&self.presenting).apply(now, event, hand);
+        let mut state = lock(&self.presenting);
+        let applied = self.advance(&mut state, now, event, hand);
+        drop(state);
         if applied.step.kick {
             self.wake.notify_one();
         }
         applied
+    }
+
+    fn advance(&self, state: &mut Presenting, now: Us, event: Event, hand: Option<Slot>) -> Applied {
+        let before = state.policy.waiting_picture();
+        let applied = state.apply(now, event, hand);
+        if before.is_some() && before != state.policy.waiting_picture() {
+            self.slot_changed.notify_one();
+        }
+        applied
+    }
+
+    /// A shown callback can beat the next frame while the present thread wakes too late.
+    /// Let it take the held picture first. Only the pace thread waits, without the queue
+    /// lock, and the budget starts when the incoming frame was decoded.
+    pub(super) fn allow_handoff(&self, queued: Instant) {
+        let budget = Duration::from_millis(2).saturating_sub(queued.elapsed());
+        if budget.is_zero() {
+            return;
+        }
+        let state = lock(&self.presenting);
+        self.wait_for_slot(state, budget);
+    }
+
+    fn wait_for_slot(&self, state: MutexGuard<'_, Presenting>, budget: Duration) {
+        let Some(id) = state.policy.waiting_picture() else { return };
+        drop(
+            self.slot_changed
+                .wait_timeout_while(state, budget, |s| s.policy.waiting_picture() == Some(id))
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
     }
 
     /// [`Flight::apply`] for an event that brings no frame and hands none out (`Configure`,
@@ -1464,7 +1499,7 @@ impl Flight {
                 return;
             }
             let now = strong.us(Instant::now());
-            let applied = presenting.apply(now, Event::Poll, None);
+            let applied = self.advance(&mut presenting, now, Event::Poll, None);
             let probe = applied.step.decision == Decision::Probe;
             if probe || applied.draw.is_some() || applied.evicted.is_some() {
                 drop(presenting);
@@ -2048,12 +2083,69 @@ mod tests {
             layer: CAMetalLayer::new(),
             presenting: Presenting::new(drawables),
             wake: Condvar::new(),
+            slot_changed: Condvar::new(),
             next_id: AtomicU64::new(0),
             decoded_at: Default::default(),
             claimed_at: Default::default(),
             shown_host: AtomicU64::new(0),
             pacer: Mutex::default(),
             playout: Mutex::default(),
+        }
+    }
+
+    /// Two drawables in flight, picture 2 waiting. Simulate the same next arrival
+    /// with and without time for the present thread to take picture 2.
+    #[test]
+    fn handoff_preserves_a_picture_only_when_the_presenter_catches_up() {
+        let mut raw: *mut CVImageBuffer = ptr::null_mut();
+        // SAFETY: the output receives a retained buffer on success.
+        let status = unsafe {
+            objc2_core_video::CVPixelBufferCreate(
+                None, 8, 8, u32::from_be_bytes(*b"BGRA"), None, NonNull::from(&mut raw),
+            )
+        };
+        assert_eq!(status, 0);
+        // SAFETY: take ownership of the reference just created.
+        let image = unsafe { CFRetained::from_raw(NonNull::new(raw).unwrap()) };
+        for catch_up in [false, true] {
+            let f = flight(3);
+            let submit = |i| {
+                let id = FrameId(i);
+                let kind = Kind::Real;
+                let times = FrameTimes {
+                    arrival_us: 0, decoded_us: 0, timed: true, present_at: 0.0, ready: 0, redraw: false,
+                };
+                let frame = Frame { image: image.clone(), times, queued: Instant::now() };
+                f.apply(i * 16_667, Event::Frame { id, kind, hold_us: 0, extra: 0 }, Some(Slot { id, kind, frame }))
+            };
+            for i in 0..2 {
+                let id = FrameId(i);
+                assert_eq!(submit(i).draw.unwrap().id, id);
+                f.step(i * 16_667, Event::Asked { id, took_us: 10, got: true });
+                f.apply(i * 16_667, Event::Drawn { id }, None);
+            }
+            assert_eq!(submit(2).step.decision, Decision::Wait);
+            f.step(50_000, Event::Shown { presented: true });
+            if catch_up {
+                std::thread::scope(|scope| {
+                    // Hold the lock until the waiter is in place. Use a long test
+                    // timeout so scheduler jitter cannot turn this into the other case.
+                    let state = lock(&f.presenting);
+                    scope.spawn(|| {
+                        assert_eq!(f.apply(50_000, Event::Poll, None).draw.unwrap().id, FrameId(2));
+                    });
+                    f.wait_for_slot(state, Duration::from_secs(1));
+                });
+                let next = submit(3);
+                assert!(next.evicted.is_none());
+                assert_eq!(next.step.decision, Decision::Wait);
+                assert_eq!(lock(&f.presenting).held_id(), Some(FrameId(3)));
+            } else {
+                f.allow_handoff(Instant::now() - Duration::from_millis(3));
+                let next = submit(3);
+                assert_eq!(next.evicted.unwrap().0.id, FrameId(2));
+                assert_eq!(next.draw.unwrap().id, FrameId(3));
+            }
         }
     }
 

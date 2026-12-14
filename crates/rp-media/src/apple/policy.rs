@@ -265,6 +265,14 @@ impl PresentPolicy {
         }
     }
 
+    /// Only a real picture on a working layer merits a brief wait by the pace thread.
+    /// Keep the id so a replacement never inherits the old picture's wait.
+    pub(super) fn waiting_picture(&self) -> Option<FrameId> {
+        self.held
+            .filter(|h| h.kind == Kind::Real && !self.hidden && !self.settling() && self.gate == Gate::Open)
+            .map(|h| h.id)
+    }
+
     pub(super) fn snapshot(&self) -> Snapshot {
         Snapshot {
             hidden: self.hidden,

@@ -757,7 +757,11 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         let wait = due.front().map_or(poll.as_secs_f64(), |(at, _)| at - now);
         if wait <= 0.0 {
             if let Some((_, frame)) = due.pop_front() {
+                let caught_up = due.is_empty();
                 drop(due);
+                if caught_up && let Some(flight) = &strong.flight {
+                    flight.allow_handoff(frame.queued);
+                }
                 present::on_frame_within(&strong, frame, true, Duration::ZERO, 0);
             }
             continue;
