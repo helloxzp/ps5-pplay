@@ -128,19 +128,19 @@ pub(super) struct Outcome {
     pub keep_open: bool,
 }
 
-/// Between a popover opening beside its anchor and the anchor: its arrow points at it, not into it.
-const SIDE_GAP: f32 = 4.0;
+/// Between a popover's arrow and its anchor, on every side: it points at it, not into it.
+const GAP: f32 = 2.0;
 
 /// The popover's frame, `size` large: on `edge` of `anchor` (its arrow at its middle), kept
 /// inside `view` across.
 pub(super) fn frame(anchor: Rect, size: Vec2, view: Vec2, edge: Edge) -> (Rect, f32) {
     let inset = f32::from(RADIUS) + ARROW.x / 2.0;
     let top = match edge {
-        Edge::Below => anchor.bottom() + ARROW.y,
-        Edge::Above => anchor.top() - ARROW.y - size.y,
+        Edge::Below => anchor.bottom() + GAP + ARROW.y,
+        Edge::Above => anchor.top() - GAP - ARROW.y - size.y,
         Edge::Right => {
             let top = (anchor.center().y - size.y / 2.0).clamp(8.0, (view.y - 8.0 - size.y).max(8.0));
-            let rect = Rect::from_min_size(pos2(anchor.right() + SIDE_GAP + ARROW.y, top), size);
+            let rect = Rect::from_min_size(pos2(anchor.right() + GAP + ARROW.y, top), size);
             return (rect, anchor.center().y.clamp(rect.top() + inset, rect.bottom() - inset));
         }
     };
@@ -509,8 +509,8 @@ mod tests {
         let view = vec2(1000.0, 600.0);
         let anchor = Rect::from_min_size(pos2(100.0, 300.0), vec2(44.0, 44.0));
         let (rect, y) = frame(anchor, vec2(200.0, 150.0), view, Edge::Right);
-        assert_eq!((rect.left(), y), (anchor.right() + SIDE_GAP + ARROW.y, anchor.center().y));
-        assert_eq!(tip(rect, y, Edge::Right), pos2(anchor.right() + SIDE_GAP, y));
+        assert_eq!((rect.left(), y), (anchor.right() + GAP + ARROW.y, anchor.center().y));
+        assert_eq!(tip(rect, y, Edge::Right), pos2(anchor.right() + GAP, y));
         let points = outline(rect, Some((y, Edge::Right)));
         assert!(points.contains(&pos2(rect.left() - ARROW.y, y)), "the tip is in it");
         assert!(points.iter().all(|p| p.x >= rect.left() - ARROW.y && p.y >= rect.top() && p.y <= rect.bottom()));
@@ -521,10 +521,10 @@ mod tests {
         let view = vec2(1000.0, 600.0);
         let anchor = Rect::from_min_size(pos2(400.0, 12.0), vec2(200.0, 40.0));
         let (rect, arrow) = frame(anchor, vec2(320.0, 300.0), view, Edge::Below);
-        assert_eq!((rect.center().x, rect.top(), arrow), (500.0, anchor.bottom() + ARROW.y, 500.0));
+        assert_eq!((rect.center().x, rect.top(), arrow), (500.0, anchor.bottom() + GAP + ARROW.y, 500.0));
         // Above: its bottom an arrow's height over the anchor.
         let (rect, _) = frame(anchor, vec2(320.0, 300.0), view, Edge::Above);
-        assert_eq!(rect.bottom(), anchor.top() - ARROW.y);
+        assert_eq!(rect.bottom(), anchor.top() - GAP - ARROW.y);
         // Near the right edge: moved in, the arrow still under the anchor's middle.
         let (rect, arrow) = frame(Rect::from_min_size(pos2(940.0, 12.0), vec2(32.0, 40.0)), vec2(320.0, 300.0), view, Edge::Below);
         assert_eq!((rect.right(), arrow), (992.0, 956.0));
