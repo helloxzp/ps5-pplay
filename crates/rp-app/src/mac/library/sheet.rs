@@ -60,7 +60,7 @@ pub(super) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &m
             .fill(Color32::from_rgb(40, 40, 42))
             .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(28)))
             .corner_radius(12.0)
-            .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 36, spread: 0, color: Color32::from_black_alpha(140) })
+            .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(70) })
             .inner_margin(INSET)
             .show(ui, |ui| {
                 ui.set_width(width - 2.0 * INSET);
