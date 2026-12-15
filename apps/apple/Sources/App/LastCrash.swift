@@ -2,7 +2,7 @@ import Foundation
 import MetricKit
 
 /// The last crash, for Settings › Help › Copy Report. It comes from two places, both kept on this
-/// device only: the engine's panic message (rp-ffi `keepPanics`, written as the process ends)
+/// device only: the engine's panic message (ffi `keepPanics`, written as the process ends)
 /// and the system's crash report (MetricKit, handed over at a later launch). Nothing is sent
 /// anywhere, and the report runs both through `DiagnosticsReport.redact`.
 enum LastCrash {

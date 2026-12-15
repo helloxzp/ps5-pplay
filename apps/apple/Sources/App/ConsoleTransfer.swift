@@ -91,7 +91,7 @@ enum ConsoleTransfer {
     }
 
     /// The rows and kbps a Picture setting asks for at most, as the engine's levels have them
-    /// (rp-core resilience.rs): a fixed bitrate wins over the setting's own.
+    /// (engine resilience.rs): a fixed bitrate wins over the setting's own.
     static func picture(_ quality: StreamQuality, bitrate: UInt32?) -> (height: Int, kbps: Int) {
         let (height, kbps) = switch quality {
         case .sharp: (1080, 50_000)

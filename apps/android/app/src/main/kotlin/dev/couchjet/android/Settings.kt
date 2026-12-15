@@ -365,14 +365,14 @@ private fun AccountPage(onBack: () -> Unit) {
 }
 
 /** What the network check found, in one sentence. The Mac's words. */
-internal fun networkNote(check: uniffi.rp_ffi.NetworkCheck): String = when {
-    check.mapping == uniffi.rp_ffi.NetworkMapping.BLOCKED ->
+internal fun networkNote(check: uniffi.couchjet_ffi.NetworkCheck): String = when {
+    check.mapping == uniffi.couchjet_ffi.NetworkMapping.BLOCKED ->
         "No answer came back. This network may block internet play, or it is offline."
     check.carrierNat ->
         "Internet play may not connect here. This network shares one internet address with other customers, as mobile data often does."
-    check.mapping == uniffi.rp_ffi.NetworkMapping.ENDPOINT_DEPENDENT ->
+    check.mapping == uniffi.couchjet_ffi.NetworkMapping.ENDPOINT_DEPENDENT ->
         "Internet play may not connect here. This network uses a different port for each connection, so the PS5 may not find this device."
-    check.mapping == uniffi.rp_ffi.NetworkMapping.UNKNOWN -> "The check could not finish. Try again in a moment."
+    check.mapping == uniffi.couchjet_ffi.NetworkMapping.UNKNOWN -> "The check could not finish. Try again in a moment."
     else -> "This check found no problem on this network. Internet play also depends on your PS5's network, and some mobile networks still block it."
 }
 
@@ -389,7 +389,7 @@ private fun NetworkCheckSection() {
         ) {
             checking = true
             scope.launch {
-                val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uniffi.rp_ffi.checkNetwork() }
+                val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { uniffi.couchjet_ffi.checkNetwork() }
                 note = networkNote(found)
                 checking = false
             }

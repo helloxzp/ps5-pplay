@@ -1,8 +1,8 @@
 package dev.couchjet.android
 
-import uniffi.rp_ffi.EngineEvent
-import uniffi.rp_ffi.EngineFix
-import uniffi.rp_ffi.EngineGrade
+import uniffi.couchjet_ffi.EngineEvent
+import uniffi.couchjet_ffi.EngineFix
+import uniffi.couchjet_ffi.EngineGrade
 
 /**
  * One game, added up from the engine's 1 Hz stats: how long it ran, the average delay, the

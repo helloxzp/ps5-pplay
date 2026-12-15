@@ -62,7 +62,7 @@ android {
     }
 }
 
-// Builds librp_ffi.so and the Kotlin bindings before anything that reads them. Release Rust
+// Builds libcouchjet_ffi.so and the Kotlin bindings before anything that reads them. Release Rust
 // whenever a release variant is in this build's task graph (also `assemble`, `build`, `aR`).
 val buildRust = tasks.register<Exec>("buildRust") {
     val script = rootProject.file("scripts/build-rust.sh")
@@ -86,7 +86,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // The @aar carries libjnidispatch.so; the plain jar would crash at runtime.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
-    // The Kotlin half of rustls-platform-verifier (rp-psn's certificate checks). Its version must be
+    // The Kotlin half of rustls-platform-verifier (psn's certificate checks). Its version must be
     // the rustls-platform-verifier-android crate's, or verification crashes at runtime.
     val rustlsAndroid = Regex("name = \"rustls-platform-verifier-android\"\\s+version = \"([^\"]+)\"")
         .find(rootProject.file("../../Cargo.lock").readText())!!.groupValues[1]

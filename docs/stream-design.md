@@ -21,20 +21,20 @@
 5. 实时适配器根据 `NetSample` 组装 `Stats`、`Report` 和 `NetCheck`。Stream 只报告网络事实。
 6. 每个会话（session）一个 µs 时钟，以 Pipeline 的基准时刻为起点。
 7. 录制（recording）只在 CLI 标志后面才会进行，且永不进入 git。CI 回放（replay）一个由带种子的生成器产生的合成录制。
-8. rp-bench 是一个独立的 crate。
+8. bench 是一个独立的 crate。
 9. `MediaConfig` 和 `LinkConfig` 带有供 `log!` 使用的 `verbose` 标志。
 10. `LiveIo` 在看到 `Streaming` 事件时写入 `cx.streaming_at`。
 11. Watchdog 是 `stream/mod.rs` 中的私有类型，不是一个模块，随安全退出 PR 一起合入。
 
 ## 3. 当前结构
 
-### 3.1 `stream()` 全貌（`crates/rp-core/src/engine.rs:1210-1654`）
+### 3.1 `stream()` 全貌（`crates/playstation/engine/src/engine.rs:1210-1654`）
 
 | 阶段 | 行 | 做什么 |
 | --- | --- | --- |
 | 探测 | 1224-1245 | 每个会话做一次 Senkusha（`probe::run`），结果保存在 `Ctx::probe`。 |
 | 握手（handshake）准备 | 1246-1269 | 随机握手密钥和 ECDH 密钥，`StreamHandshake::new`。 |
-| 套接字接管 | 1271-1293 | 绑定并连接（LAN）或 `take_data()`（PSN），然后执行 rp-net 策略：`mark_stream_socket`、`tunnel_interface`、`on_physical_lan`。为输入线程克隆一份。 |
+| 套接字接管 | 1271-1293 | 绑定并连接（LAN）或 `take_data()`（PSN），然后执行 net 策略：`mark_stream_socket`、`tunnel_interface`、`on_physical_lan`。为输入线程克隆一份。 |
 | Takion 与状态 | 1294-1354 | `Takion::new`，每个串流的 `t0`（1301），`Rx { sock, asm, audio, out: Out { .. } }`，约 20 个循环局部变量，`takion.connect`（在 1331 发送 INIT）。 |
 | 循环上半部 | 1372-1470 | 中止与截止时间（deadline）（1374-1404）、Takion 重传定时器、组装器截止时间、拥塞（congestion）报告与丢包监视、心跳（heartbeat）、IDR 节流器、麦克风排空、网络检测（netcheck）、统计（2 Hz）、报告（1 Hz）。 |
 | 循环休眠 | 1471-1516 | 七个截止时间取最小值，麦克风上限 5 ms，事件刷新（1488），`ReadTimeout::update`，`recv`。 |
@@ -79,7 +79,7 @@
 | 12 | 1534 | Takion 断开 | `ConnectionLost` | `Rejected` | 已连接时发送 |
 | 13 | 1541, 1545 | corrupt 或 IDR 发送错误 | `other` | `other` | 已连接时发送 |
 | 14 | 1550 | 主机发来 DISCONNECT | `other("the console ended the stream: ..")` | `Rejected` | 从不（`ended_by_console`） |
-| 15 | 1561 | 握手错误（经 `on_bang` 收到错误的 BANG，`rp-proto/src/stream.rs:277`）。无法解码的消息不算退出：它会被丢弃（`rp-proto/src/stream.rs:259-262`） | `Rejected` | `Rejected` | 已连接时发送 |
+| 15 | 1561 | 握手错误（经 `on_bang` 收到错误的 BANG，`proto/src/stream.rs:277`）。无法解码的消息不算退出：它会被丢弃（`proto/src/stream.rs:259-262`） | `Rejected` | `Rejected` | 已连接时发送 |
 | 16 | 1586, 1605 | 握手回复或首个关键帧请求发送错误 | `other` | `other` | 已连接时发送 |
 
 DISCONNECT 规则只有一行：`connected && !ended_by_console && !sock_failed`（1644）。c0c3e6d 之后，发送错误不再意味着重传缓冲区已满；它意味着 Takion 已关闭或 MAC 校验失败。
@@ -92,7 +92,7 @@ DISCONNECT 规则只有一行：`connected && !ended_by_console && !sock_failed`
 flowchart TB
   subgraph Now["Now: engine.rs stream(), 445 lines, no test calls it"]
     S["stream(): socket + clock + 20 locals + loop + teardown"]
-    S --> TK["Takion, StreamHandshake, CongestionControl (rp-proto)"]
+    S --> TK["Takion, StreamHandshake, CongestionControl (proto)"]
     S --> RX["Rx / Out / AvAudio / Pending"]
     S --> MT["Meter"]
     RX --> PIPE["Pipeline"]
@@ -106,11 +106,11 @@ flowchart TB
 ```mermaid
 flowchart TB
   subgraph Shell["IO shell (engine.rs, engine/live_io.rs)"]
-    SETUP["stream(): probe, keys, socket adoption (rp-net)"]
+    SETUP["stream(): probe, keys, socket adoption (net)"]
     DRV["drive(): clock, halts, ReadTimeout, recv, flush, 50 ms linger"]
-    LIVE["LiveIo: Pipeline, AudioSink, HapticsOut, EventBatch, MicIn + packetizer, session Meter, rp-input thread"]
+    LIVE["LiveIo: Pipeline, AudioSink, HapticsOut, EventBatch, MicIn + packetizer, session Meter, input thread"]
   end
-  subgraph Core["Stream (crates/rp-core/src/stream/), no IO, no clock"]
+  subgraph Core["Stream (crates/playstation/engine/src/stream/), no IO, no clock"]
     ST["Stream::step(now_us, Input) -> Step, with a private Watchdog"]
     ST --> LK["Link: Takion, handshake, heartbeat, congestion send, DISCONNECT"]
     ST --> MR["MediaRx: assembly, FEC, audio and haptics split, IDR and corrupt asks, counters"]
@@ -119,23 +119,23 @@ flowchart TB
   DRV -->|"Tick / Datagram / Halt"| ST
   LK -->|"decrypted AV, StreamInfo"| MR
   ST -->|StreamIo| LIVE
-  RB["rp-bench: recording::Reader"] -->|"decrypted AV, StreamInfo, needs_idr"| MR
-  MR -->|StreamIo| CNT["CountIo (rp-bench) / ScriptIo (tests)"]
+  RB["bench: recording::Reader"] -->|"decrypted AV, StreamInfo, needs_idr"| MR
+  MR -->|StreamIo| CNT["CountIo (bench) / ScriptIo (tests)"]
 ```
 
 ## 4. 模块布局
 
 ```
-crates/rp-core/src/stream/mod.rs        Stream, Input, Halt, Step, End, Watchdog (private)
-crates/rp-core/src/stream/io.rs         StreamIo, Configure, NetSample, InputTx
-crates/rp-core/src/stream/link.rs       Link, LinkConfig, LinkEvent
-crates/rp-core/src/stream/media_rx.rs   MediaRx, MediaConfig, Ask
-crates/rp-core/src/stream/recording.rs  Writer, Reader, Record, replay
-crates/rp-core/src/engine/live_io.rs    LiveIo, drive(), the rp-input thread and its InputGuard
-crates/rp-bench/                        replay binary, CountIo, generator, golden counters
+crates/playstation/engine/src/stream/mod.rs        Stream, Input, Halt, Step, End, Watchdog (private)
+crates/playstation/engine/src/stream/io.rs         StreamIo, Configure, NetSample, InputTx
+crates/playstation/engine/src/stream/link.rs       Link, LinkConfig, LinkEvent
+crates/playstation/engine/src/stream/media_rx.rs   MediaRx, MediaConfig, Ask
+crates/playstation/engine/src/stream/recording.rs  Writer, Reader, Record, replay
+crates/playstation/engine/src/engine/live_io.rs    LiveIo, drive(), the input thread and its InputGuard
+crates/bench/                        replay binary, CountIo, generator, golden counters
 ```
 
-引入时要处理两处命名冲突。`engine.rs` 把 `rp_proto::stream` 导入为 `stream`；在那里改名为 `proto_stream`。`Link` 已经是 rp-core 公开的有线/Wi-Fi 枚举（`netcheck.rs:8`，在 `engine.rs:1448` 读取）；新类型一律写作 `stream::Link`，从不通配导入。
+引入时要处理两处命名冲突。`engine.rs` 把 `proto::stream` 导入为 `stream`；在那里改名为 `proto_stream`。`Link` 已经是 engine 公开的有线/Wi-Fi 枚举（`netcheck.rs:8`，在 `engine.rs:1448` 读取）；新类型一律写作 `stream::Link`，从不通配导入。
 
 `log!` 宏（`engine.rs:71`）移到 crate 根，以便 `stream/` 使用。
 
@@ -228,7 +228,7 @@ pub trait StreamIo {
     // Out, per packet or per frame. No implementation may allocate, lock or log here.
     fn transmit(&mut self, datagram: &[u8]);
     /// A complete access unit, borrowed from the assembler. `first_unit_us` is on the step clock.
-    fn frame(&mut self, f: &rp_proto::frame::Frame<'_>);
+    fn frame(&mut self, f: &proto::frame::Frame<'_>);
     fn audio(&mut self, frame_index: u16, opus: &[u8]);
     /// The pad's own actuators took the haptics frame. False: MediaRx turns it into rumble.
     fn haptics(&mut self, pcm: &[u8]) -> bool { false }
@@ -274,14 +274,14 @@ pub struct InputTx { pub feedback: FeedbackTx<GkCrypt>, pub version: StateVersio
 关于这个 trait 的说明：
 
 - 时钟不在 `StreamIo` 上。时间是 `step` 的参数，这就是 ADR-2 的显式时钟。今天的循环每轮读四次 `now()`（1372、1489、1497、1519）；Stream 每步只用一个值。差别是微秒级的。
-- `connected()` 是输入经接缝进入的途径。`LiveIo` 用 `FeedbackTx` 启动 `rp-input`；`ScriptIo` 保留它并手动发送状态。`LiveIo::closing()` 停止并合并该线程，`InputGuard` 的 `Drop`（`engine.rs:1145`）留在 `LiveIo` 内部，作为 panic 或适配器未调用 `closing()` 就被丢弃时的兜底。
+- `connected()` 是输入经接缝进入的途径。`LiveIo` 用 `FeedbackTx` 启动 `input`；`ScriptIo` 保留它并手动发送状态。`LiveIo::closing()` 停止并合并该线程，`InputGuard` 的 `Drop`（`engine.rs:1145`）留在 `LiveIo` 内部，作为 panic 或适配器未调用 `closing()` 就被丢弃时的兜底。
 - `sample()`：`SessionStats` 把网络数字和 `fps_presented`、`decode_ms`、`glass_ms` 混在一起（`engine.rs:286-298`）。`LiveIo` 掌握输出端一侧（`Pipeline::stats()`、音频输出端、链路类型、VPN、探测 RTT、路径 MTU），所以由它合并。`stream_end: true` 的样本只把本串流最后的计数并入会话 Meter（即今天的 `counts_into_meter`，1650）。`LiveIo` 从不发出 `Report { last: true }`；那个留在 `run()`（414）中。
 - `mic()` 产出的是包（packet），不是帧。分包器是会话状态（它的序号跨越静音和多个串流连续递增），每帧的 `is_open` 复查（1435）应该挨着 `MicIn`，所以两者都放在适配器里。
 - `event()`：`LiveIo` 把事件推入它的 `EventBatch`，当事件是 `Streaming` 时写入 `cx.streaming_at`（今天在 1610 和 1636）。Stream 保留自己的每串流一次标志，这正是今天 `streaming_at.is_none()` 的作用，因为 `session()` 在每次尝试前会清空它（447）。
 
 ADR-4 与热路径规则：`frame`、`audio`、`haptics` 和 `transmit` 传递借用的切片，并通过 `&mut impl StreamIo` 调用，因此会被单态化，不会增加复制、分配、锁（lock）或虚调用。现有的唯一一次复制——把访问单元复制进池化的解码缓冲区（`pipeline.rs:278-301`）——留在 `LiveIo::frame` 内。适配器每个串流一个对象，并且是唯一知道背后有 Pipeline 的东西。
 
-它隐藏的东西：Pipeline、AudioSink、HapticsOut、EventBatch 及其刷新、MicIn、分包器、套接字及其发送错误计数器、rp-input 线程、输出端统计、链路类型、VPN、`streaming_at`。
+它隐藏的东西：Pipeline、AudioSink、HapticsOut、EventBatch 及其刷新、MicIn、分包器、套接字及其发送错误计数器、input 线程、输出端统计、链路类型、VPN、`streaming_at`。
 
 删除测试：没有它，Stream 就要直接持有上述所有东西，也无法从脚本或文件运行。它值得存在。
 
@@ -385,7 +385,7 @@ impl MediaRx {
 
 它隐藏的东西：`FrameAssembler` 和前向纠错（FEC）、两个 `AudioReceiver` 以及为什么有两个、`HapticsRumble`、触觉反馈（haptics）还是震动（rumble）的选择、profile 切换以及每次切换时的编解码器头、`header_ready`、`IdrPacer`、按区间的 `Counters`、`netcheck::Window`，以及请求队列（今天的 `Pending::{Corrupt, RequestIdr}`）。请求队列是预分配的 `Vec`，只排空、从不取走；今天的 `std::mem::take(&mut rx.out.pending)`（1520）会丢掉容量，因此每个产生工作的数据报都会重新分配。
 
-删除测试：两个调用者（Stream 和 rp-bench）。没有它，`Out`、`AvAudio`、`Rx::on_av` 和节流器都要写两遍。它是最显然值得存在的一个。
+删除测试：两个调用者（Stream 和 bench）。没有它，`Out`、`AvAudio`、`Rx::on_av` 和节流器都要写两遍。它是最显然值得存在的一个。
 
 ### 5.5 Recording
 
@@ -404,7 +404,7 @@ pub mod recording {
     /// The rx-thread half: a memcpy into a preallocated ring. Never blocks, allocates or logs.
     pub struct Writer { /* SPSC byte ring producer, dropped counter */ }
     impl Writer {
-        pub fn create(path: &Path, ring_bytes: usize) -> io::Result<Writer>;   // spawns rp-record
+        pub fn create(path: &Path, ring_bytes: usize) -> io::Result<Writer>;   // spawns record
         pub fn push(&mut self, t_us: u64, r: &Record<'_>);
     }
 
@@ -422,19 +422,19 @@ pub mod recording {
 
 它隐藏的东西：文件布局、环形缓冲区及其写线程、丢弃计数、版本检查，以及回放时何时调用 `poll`、用哪个 `needs_idr` 的规则。
 
-删除测试：两个使用者（Stream 里的分接点、rp-bench 里的读取器）。没有它，rp-bench 就没有东西可读。它值得存在。
+删除测试：两个使用者（Stream 里的分接点、bench 里的读取器）。没有它，bench 就没有东西可读。它值得存在。
 
 ### 5.6 接缝与适配器
 
 | 接缝 | 形式 | 生产环境 | 测试或回放 |
 | --- | --- | --- | --- |
-| Stream 到外部世界 | `trait StreamIo` | `LiveIo`（`engine/live_io.rs`） | `ScriptIo`（rp-core 测试：记录调用，脚本化 `needs_idr` 和 `mic`），`CountIo`（rp-bench） |
+| Stream 到外部世界 | `trait StreamIo` | `LiveIo`（`engine/live_io.rs`） | `ScriptIo`（engine 测试：记录调用，脚本化 `needs_idr` 和 `mic`），`CountIo`（bench） |
 | 外部世界到 Stream | `Stream::step(now_us, Input)` | `drive()`：套接字、`Instant`、原子变量 | 测试脚本：`(now_us, Input)` 数组 |
 | Link 到 MediaRx | `MediaRx::{configure, av, poll}` | Stream，由 Link 喂入 | `recording::replay`，由文件喂入 |
 
 每个接缝在合入当天都有两个真实使用者。Link、MediaRx 和 Recording 是没有 trait 的具体类型：每个只有一个实现，加 trait 就是假想的接缝。现有接缝（`TakionSink`、`VideoSink`、`AudioSink`、`EventSink`）不变；`TakionSink` 变为 Link 私有。
 
-测试适配器接在 `StreamIo` 处。一个脚本化的对端（`FakeConsole`，用 `rp-proto/src/stream.rs:392-440` 已经用来生成 BANG 和 STREAMINFO 的辅助函数，加上 `encode_init_ack` 和 `encode_cookie_ack` 构建）产生测试喂给 `step` 的数据报。
+测试适配器接在 `StreamIo` 处。一个脚本化的对端（`FakeConsole`，用 `proto/src/stream.rs:392-440` 已经用来生成 BANG 和 STREAMINFO 的辅助函数，加上 `encode_init_ack` 和 `encode_cookie_ack` 构建）产生测试喂给 `step` 的数据报。
 
 ### 5.7 日志
 
@@ -461,7 +461,7 @@ pub mod recording {
 | 每秒一次的音频统计 | 1464 | `LiveIo::sample` |
 | 输入线程启动错误 | 1619 | `LiveIo::connected` |
 
-全部保留。`LiveIo` 和 `drive()` 使用 `cx.v`。rp-bench 传入 `verbose: false`。
+全部保留。`LiveIo` 和 `drive()` 使用 `cx.v`。bench 传入 `verbose: false`。
 
 ## 6. 线程与时间
 
@@ -470,11 +470,11 @@ pub mod recording {
 | 线程 | 运行什么 | 改动之后 |
 | --- | --- | --- |
 | 会话线程（串流期间即 rx 线程） | 初始化、`drive()`、`Stream::step`，因此也包括 Link、MediaRx 和每个 `LiveIo` 方法 | 同一线程，同一优先级 |
-| `rp-input` | `FeedbackSender`，通过克隆的套接字上的 `FeedbackTx` 发送 | 由 `LiveIo::connected` 启动，由 `LiveIo::closing` 或其守卫的 `Drop` 合并 |
+| `input` | `FeedbackSender`，通过克隆的套接字上的 `FeedbackTx` 发送 | 由 `LiveIo::connected` 启动，由 `LiveIo::closing` 或其守卫的 `Drop` 合并 |
 | ctrl 线程 | TCP ctrl，设置 `ctrl_done` | 不变；驱动把该标志转成 `Halt::CtrlEnded` |
-| `rp-decode` | Pipeline，输出端 | 不变，位于 `LiveIo::frame` 之后 |
-| `rp-events` | `EventSink::on_event` | 不变，位于 `LiveIo::event` 和 `LiveIo::flush` 之后 |
-| `rp-record`（新增，仅在 `--record` 时） | 把录制环形缓冲区排空写入磁盘 | 默认关闭 |
+| `decode` | Pipeline，输出端 | 不变，位于 `LiveIo::frame` 之后 |
+| `events` | `EventSink::on_event` | 不变，位于 `LiveIo::event` 和 `LiveIo::flush` 之后 |
+| `record`（新增，仅在 `--record` 时） | 把录制环形缓冲区排空写入磁盘 | 默认关闭 |
 
 驱动的完整内容：
 
@@ -497,11 +497,11 @@ on Ended: if disconnect_sent, sleep 50 ms; io.flush(); log and map End to Fail
 
 每轮事件刷新：`LiveIo::flush()`，一个不在 trait 上的固有方法，由驱动在今天 1488 调用它的位置调用，并在 `Ended` 之后再调用一次（今天在 1652）。`EventBatch` 在 drop 时的刷新（`events.rs:168`）仍作为兜底。Stream 没有“会休眠的一轮”这个概念，测试和回放适配器也没有东西需要刷新。
 
-时间注入：测试传入 `now_us` 字面量。`stream/` 下的任何代码都不得调用 `Instant::now()`；测试套件里用一个 grep 强制执行，和 ADR-2 对 rp-proto 的做法一样。
+时间注入：测试传入 `now_us` 字面量。`stream/` 下的任何代码都不得调用 `Instant::now()`；测试套件里用一个 grep 强制执行，和 ADR-2 对 proto 的做法一样。
 
-每个会话一个时钟。今天 `t0` 是每个串流一个（1301），而 `Meter` 是每个会话一个并持有 `Instant`（`half_start`、`sec_start`，181-182），最终报告用串流之外的 `Instant::now()` 打时间戳（414）。如果用每串流时钟上的 µs，就会比较来自不同纪元的时间戳。PR 1 添加 `Ctx::base: Instant`，也就是 `run()` 已经在 390 创建并交给 `Pipeline::new` 的那个时刻。它不添加 `Pipeline::now_us()`：`Shared::us` 是私有的（`pipeline.rs:172`）并保持私有，rp-input 线程需要一个它能拥有的 `Copy` 值，而且不改动 `pipeline.rs`。`stream()` 和 `spawn_input` 以 µs 读取 `base.elapsed()`；`LiveIo` 为 `Pipeline::frame` 和 `Pipeline::mark_connected` 把 µs 转回 `base + Duration`。Takion、组装器、拥塞控制、丢包监视和反馈发送器只使用差值和传给它们的起始值。两条“takion 启动后 N ms”日志（977、1594）减去串流的起始时间。
+每个会话一个时钟。今天 `t0` 是每个串流一个（1301），而 `Meter` 是每个会话一个并持有 `Instant`（`half_start`、`sec_start`，181-182），最终报告用串流之外的 `Instant::now()` 打时间戳（414）。如果用每串流时钟上的 µs，就会比较来自不同纪元的时间戳。PR 1 添加 `Ctx::base: Instant`，也就是 `run()` 已经在 390 创建并交给 `Pipeline::new` 的那个时刻。它不添加 `Pipeline::now_us()`：`Shared::us` 是私有的（`pipeline.rs:172`）并保持私有，input 线程需要一个它能拥有的 `Copy` 值，而且不改动 `pipeline.rs`。`stream()` 和 `spawn_input` 以 µs 读取 `base.elapsed()`；`LiveIo` 为 `Pipeline::frame` 和 `Pipeline::mark_connected` 把 µs 转回 `base + Duration`。Takion、组装器、拥塞控制、丢包监视和反馈发送器只使用差值和传给它们的起始值。两条“takion 启动后 N ms”日志（977、1594）减去串流的起始时间。
 
-读超时与套接字：`ReadTimeout`（`engine/read_timeout.rs`）和 `recv` 留在 `drive()` 中。Stream 返回一个唤醒（wake）时间；驱动把它钳制到 `[FLOOR_US, 100 ms]`，并询问 `ReadTimeout` 是否需要 `setsockopt`。`timeout_sets` 计数器由驱动直接写入会话 Meter。套接字接管不移动：绑定或 `take_data`，然后调用 rp-net 的策略，位于 ADR-2 指定的那一处（1271-1293）。Stream 从不接触套接字；它看到的是作为值的数据报。
+读超时与套接字：`ReadTimeout`（`engine/read_timeout.rs`）和 `recv` 留在 `drive()` 中。Stream 返回一个唤醒（wake）时间；驱动把它钳制到 `[FLOOR_US, 100 ms]`，并询问 `ReadTimeout` 是否需要 `setsockopt`。`timeout_sets` 计数器由驱动直接写入会话 Meter。套接字接管不移动：绑定或 `take_data`，然后调用 net 的策略，位于 ADR-2 指定的那一处（1271-1293）。Stream 从不接触套接字；它看到的是作为值的数据报。
 
 ## 7. 退出与拆除
 
@@ -591,7 +591,7 @@ impl End { pub(crate) fn into_result(self) -> Result<(), Fail>; }
 
 静默优先于无视频。两个时限都是 3 s，主机若在连接时就沉默，两者会在几微秒之内相继到期。`NoVideo` 会让策略以 1080p 重启（`engine/policy.rs:178`）；而已经断掉的链路必须以 `ConnectionLost` 结束。所以 Watchdog 只在距上一个数据报的时间低于静默时限时才报告 `NoVideo`，否则在空闲 Tick 上报告 `LinkSilent`。
 
-## 8. 录制格式与 rp-bench
+## 8. 录制格式与 bench
 
 ### 8.1 录制什么
 
@@ -617,9 +617,9 @@ impl End { pub(crate) fn into_result(self) -> Result<(), Fail>; }
 
 ### 8.3 写入器与热路径
 
-关闭录制时，代价是每个 AV 包一次 `Option` 分支。开启时，rx 线程把头和载荷复制到一个预分配的 SPSC 字节环形缓冲区（默认 8 MiB）后返回；由 `rp-record` 写文件。环形缓冲区满时丢弃该记录并计数。计数写入 `End`，rp-bench 拒绝用有丢弃的录制做闸门判定。这是只在录制时存在的、每包多一次的复制。
+关闭录制时，代价是每个 AV 包一次 `Option` 分支。开启时，rx 线程把头和载荷复制到一个预分配的 SPSC 字节环形缓冲区（默认 8 MiB）后返回；由 `record` 写文件。环形缓冲区满时丢弃该记录并计数。计数写入 `End`，bench 拒绝用有丢弃的录制做闸门判定。这是只在录制时存在的、每包多一次的复制。
 
-### 8.4 rp-bench 如何驱动 MediaRx
+### 8.4 bench 如何驱动 MediaRx
 
 `recording::replay` 保留最近一次的 `NeedsIdr` 值（初始为 false）。在时刻 `t` 的每条 `Av` 记录之前，它对每个不晚于 `t` 的 `media.next_deadline()` 调用 `media.poll(d, needs_idr, io)`，然后调用 `media.poll(t, needs_idr, io)`，再调用 `media.av(t, ..)`，最后排空 `media.asks()`。这就是去掉套接字后的实时每轮顺序。不读取挂钟时间，解码器（decoder）的需求来自文件，所以同一个文件在任何机器上都给出相同的计数。
 
@@ -627,8 +627,8 @@ impl End { pub(crate) fn into_result(self) -> Result<(), Fail>; }
 
 两种模式：
 
-- `rp-bench count <file>`：`CountIo`，虚拟时间，读多快就跑多快。这是 CI 闸门。
-- `rp-bench decode <file>`：带真实 `VideoSink` 的 Pipeline，按 `t_us` 控速。只在专用机器上跑。是第一个 rp-bench PR 的后续工作。
+- `bench count <file>`：`CountIo`，虚拟时间，读多快就跑多快。这是 CI 闸门。
+- `bench decode <file>`：带真实 `VideoSink` 的 Pipeline，按 `t_us` 控速。只在专用机器上跑。是第一个 bench PR 的后续工作。
 
 ### 8.5 测量什么
 
@@ -638,12 +638,12 @@ impl End { pub(crate) fn into_result(self) -> Result<(), Fail>; }
 - 发出的请求：损坏报告和关键帧请求。与录制的请求相比，损坏报告必须一一相等，关键帧请求数量相等（8.4）；
 - 音频帧、触觉反馈帧、震动事件；
 - 每帧的组装延迟（latency），以录制的 µs 计（从第一个分片到完成）：p50、p99、最大值；
-- 预热之后 `av` 和 `poll` 内部的分配次数，用 `rp-proto/tests/zero_alloc.rs` 中的分配器统计：必须为 0；
+- 预热之后 `av` 和 `poll` 内部的分配次数，用 `proto/tests/zero_alloc.rs` 中的分配器统计：必须为 0；
 - 交给 `io.frame` 的字节数与接收字节数之比，即这一阶段的复制次数。
 
 挂钟时间指标，专用机器，退化超过 10% 则阻止发布（ADR-6）：count 模式下每次 `av()` 调用的 ns 的 p50 和 p99；decode 模式下的解码与上屏延迟、队列深度和丢帧数（池，闸门判定）。
 
-CI 测试数据是合成的：rp-bench 中的生成器用 `rp_proto::fec::encode` 和带种子的丢包、乱序与延迟模式构建 AV 包，并写出一个录制。真实抓取留在抓取它的机器上。
+CI 测试数据是合成的：bench 中的生成器用 `proto::fec::encode` 和带种子的丢包、乱序与延迟模式构建 AV 包，并写出一个录制。真实抓取留在抓取它的机器上。
 
 ## 9. 接口带来的测试
 
@@ -674,7 +674,7 @@ CI 测试数据是合成的：rp-bench 中的生成器用 `rp_proto::fec::encode
 
 每个 PR：最后一次修改之后运行 `.harness/bin/gates.sh` 和 `.harness/bin/smoke.sh`，并引用结论行。实机检查需要在设备队列中拿到一个时段、`RP_MEDIA_MAX_DRAWABLES=3`、两次连接间隔 15 s，并需要一个人检查画面、声音和震动。
 
-除了工作区 `Cargo.toml` 中 rp-bench 那一行，所有文件都在 rp-proto/rp-cli/rp-core 会话负责的 crate 里。
+除了工作区 `Cargo.toml` 中 bench 那一行，所有文件都在 proto/cli/engine 会话负责的 crate 里。
 
 | PR | 范围 | 文件 | 必须保持不变 | 验证 | 风险 |
 | --- | --- | --- | --- | --- | --- |
@@ -684,7 +684,7 @@ CI 测试数据是合成的：rp-bench 中的生成器用 `rp_proto::fec::encode
 | 3b. MediaRx 与 LiveIo | `MediaRx`、`LiveIo`、`ScriptIo`，以及只包含 MediaRx 所调用方法的 `StreamIo`：`frame`、`audio`、`haptics`、`configure`、`event`。循环自己把 `pipe.needs_idr()` 传给 `MediaRx::poll`。`streaming_at` 在 `LiveIo::event` 中写入。 | 新增 `stream/media_rx.rs`、`stream/io.rs`、`engine/live_io.rs`；`engine.rs` 去掉 `Out`、`AvAudio`、`Rx::on_av`、节流器 | 帧（字节、序号、IDR 标志、到达时刻）、音频推送、震动、profile 切换时的 configure 调用、请求顺序。 | 用 `ScriptIo` 的 MediaRx 测试；一个零分配单元测试；实机 30 s：0 丢帧；由人检查画面、声音、震动。 | 对热路径而言最高。静态分派必须保持。 |
 | 4. Link | `Link` 接管 Takion、握手、心跳、拥塞报告发送和 DISCONNECT。`StreamIo::transmit` 在此加入。`FakeConsole` 测试对端。 | 新增 `stream/link.rs`；`stream/io.rs`；`engine.rs` 去掉 `Pending`、`send()`、握手分支 | 握手的消息序列；退出 7 以及 11a 到 16；RTT。例外：放弃的 Takion 握手在该轮的上半部结束串流（第 13 节，变化 4）。 | 针对 `FakeConsole` 的 Link 测试；实机连接、停止、重连；如果有人能提供，再跑一次 PS4 和一次 PSN。 | 中到高。握手顺序，以及 CI 覆盖不到的两条路径（PS4、PSN）。 |
 | 5. Stream::step 与驱动 | `Input`、`Step`、`Stream::step`、`drive()`。循环结构体移入 `stream/mod.rs`，Watchdog 变为私有。`StreamIo` 增加 `connected`、`closing`、`mic`、`sample` 和 `needs_idr`；输入线程及其守卫移入 `LiveIo`。`stream()` 变成初始化加 `drive()`。 | `stream/mod.rs`、`stream/io.rs`、`engine.rs`、`engine/live_io.rs` | 每轮顺序、唤醒钳制、每秒 `timeout_sets`、拆除。例外三处变化：静默在下一个 Tick、中止之后判定（第 13 节，变化 1），Tick 中产生的请求在该 Tick 内发送（变化 2），`takion.close()` 移到 50 ms 休眠之前，休眠现在由驱动执行（变化 3）。 | 第 9 节的三个 bug 测试和优先级表；实机：30 s 0 丢帧、停止并重连、画面变更、麦克风、关闭 Wi-Fi 5 s（需要人）。 | 中。每轮的时序。 |
-| 6. 录制与 rp-bench | 格式、写入分接点、读取器、`replay`、`rp play --record`、带 count 模式的 rp-bench crate、生成器和黄金文件。`rp_core::stream::{MediaRx, StreamIo, recording}` 的 `pub`、`#[doc(hidden)]` 导出在此加入。 | 新增 `stream/recording.rs`、`crates/rp-bench/`；`stream/mod.rs`（分接点）、`lib.rs`（导出）、`rp-cli`、工作区 `Cargo.toml`、`GLOSSARY.md`、`docs/architecture.md` 中 ADR-6 的状态 | 不带 `--record` 的串流：每个 AV 包一次分支，此外无任何变化。 | 往返与确定性测试；通过公开接口做零分配检查；带 `--record` 实机 30 s：录制器 0 丢弃、丢帧数不变；该文件的回放与其 `End` 记录一致。 | 对引擎而言低。范围：decode 模式是后续工作。 |
+| 6. 录制与 bench | 格式、写入分接点、读取器、`replay`、`rp play --record`、带 count 模式的 bench crate、生成器和黄金文件。`engine::stream::{MediaRx, StreamIo, recording}` 的 `pub`、`#[doc(hidden)]` 导出在此加入。 | 新增 `stream/recording.rs`、`crates/bench/`；`stream/mod.rs`（分接点）、`lib.rs`（导出）、`cli`、工作区 `Cargo.toml`、`GLOSSARY.md`、`docs/architecture.md` 中 ADR-6 的状态 | 不带 `--record` 的串流：每个 AV 包一次分支，此外无任何变化。 | 往返与确定性测试；通过公开接口做零分配检查；带 `--record` 实机 30 s：录制器 0 丢弃、丢帧数不变；该文件的回放与其 `End` 记录一致。 | 对引擎而言低。范围：decode 模式是后续工作。 |
 
 为什么顺序与五步计划不同：
 
@@ -692,8 +692,8 @@ CI 测试数据是合成的：rp-bench 中的生成器用 `rp_proto::fec::encode
 - PR 2 提前并承担更多。`try_break!` 使用循环标签，而标签不能跨越函数边界。PR 3b 和 4 移入方法中的每个可能失败的发送，都需要把错误带回宏内部的某个调用点。循环体已经是返回 `End` 的函数后，这些移动就可以用 `?`，并且在高风险移动开始之前就杜绝了 620e1e4 那一类问题。Watchdog 顺带加入，因为它的三种触发正是要改写的退出中的三个。
 - 旧 PR 4 被拆分。拆分 Meter 是统计可能漂移的地方，MediaRx 是热路径可能变慢的地方。分开后，一次退化只指向一个原因。
 - PR 5 是新增的。五步计划里没有 `Stream` 本身和驱动出现的那一步。它与 Link 分开，因为它是改变“何时运行”的那个。
-- MediaRx 仍在 Link 之前，按原计划：它有两个调用者，而且正是 rp-bench 需要的。
-- rp-bench 仍在最后。它只依赖 3b，所以如果想更早获益，可以与 4 和 5 并行构建；那时它的分接点放在 `Rx::event` 的 AV 分支里，直到 PR 5 把它移走。
+- MediaRx 仍在 Link 之前，按原计划：它有两个调用者，而且正是 bench 需要的。
+- bench 仍在最后。它只依赖 3b，所以如果想更早获益，可以与 4 和 5 并行构建；那时它的分接点放在 `Rx::event` 的 AV 分支里，直到 PR 5 把它移走。
 
 ## 11. 术语表变更
 
@@ -750,13 +750,13 @@ PR 1、2、3b 和 6 不改变行为。
 - 循环在每个节拍（Tick）都读取 `pipe.needs_idr()`，连接之前也读，以便传给 `poll`。这是两次 relaxed 原子加载，连接之前结果被忽略。
 - 循环自己的 `Pending` 队列仍然每个数据报用 `mem::take` 取走，所以和以前一样重新分配。只有 MediaRx 的请求队列是预分配的；消除循环的重新分配推迟到 PR 5，届时循环移入 `stream/`。
 - `audio_and_haptics_indexes_do_not_interfere` 随 `AvAudio` 移到 MediaRx 测试中。`untracked_sends_add_up_across_streams` 留在引擎测试中：自 PR 3a 起它测试的是会话 Meter，而不是 MediaRx。
-- deslop 对 `rp_core::stream` 报告 `shallow-module`（35 个函数中有 22 个从外部调用）。在这个 PR 之前，该模块已经暴露了它的 Watchdog（8 个）和 `End::owes_disconnect`。MediaRx 增加 10 个，另有三个 NetMeter 事实经 `net()` 到达它。这一发现是 PR 3b 与 PR 5 之间的过渡状态：PR 4 把心跳事实移入 Link，PR 5 把循环移入 `stream/` 并让 Watchdog 变为私有。
+- deslop 对 `engine::stream` 报告 `shallow-module`（35 个函数中有 22 个从外部调用）。在这个 PR 之前，该模块已经暴露了它的 Watchdog（8 个）和 `End::owes_disconnect`。MediaRx 增加 10 个，另有三个 NetMeter 事实经 `net()` 到达它。这一发现是 PR 3b 与 PR 5 之间的过渡状态：PR 4 把心跳事实移入 Link，PR 5 把循环移入 `stream/` 并让 Watchdog 变为私有。
 
 ## 15. PR 4 的说明
 
 代码与第 5.3 节的不同之处及原因。一处行为变化，即第 13 节的变化 4：当 Takion 握手在 `handle_timeout` 中放弃时，`Link::poll` 返回 `End::TakionClosed`，因此串流在该轮的上半部结束。以前，`Disconnected` 在循环的 `Pending` 队列里一直等到 `recv` 之后（最多晚 100 ms，而且这段等待中的 recv 错误可能让它改为以 `RecvFailed` 结束）。`End` 及其 `Fail` 不变。`a_takion_handshake_that_gives_up_ends_the_stream_in_poll` 固定了这一点，在旧的排队方式下会失败。除此之外没有行为变化，只有连接时的一处重排：`Streaming` 现在在 `up(Connected)` 内部宣告，比连接时的关键帧请求发出早一次 `sendto`（以前请求先发）。事件是批量的、稍后才刷新，而且那次发送只会在 Takion 未连接时失败，所以外部看不到任何差别。
 
-- 心跳 RTT 配对和关键帧计数留在 `NetMeter` 中。把它们移入 Link 会改变 `the_split_meter_composes_what_the_old_one_did`（它驱动 `NetMeter::heartbeat_sent`、`acked` 和 `idr_requested`）和 `the_sample_counts_bytes_frames_and_assembly_latency`（它使用 `MediaRx::net()`），而这个 PR 保持所有现有测试不变。Link 拥有心跳定时器及其发送，并报告三个事实：`heartbeat()` 返回它发送的 seq，`LinkEvent::Acked { seq }` 携带每个数据确认，`LinkEvent::Sending(Ask)` 在请求发出之前出现，所以关键帧请求仍在发送时计数。循环把它们喂给 `MediaRx::net()`。因此 `net()` 保留，`.harness/deslop-allow.txt` 中的 `shallow-module rp_core::stream` 一行也保留。按第 5.3 节的写法把配对移入 Link 并提供 `Link::rtt_us()`，需要修改那两个测试。这适合放在 PR 5，反正它要重写样本路径。
+- 心跳 RTT 配对和关键帧计数留在 `NetMeter` 中。把它们移入 Link 会改变 `the_split_meter_composes_what_the_old_one_did`（它驱动 `NetMeter::heartbeat_sent`、`acked` 和 `idr_requested`）和 `the_sample_counts_bytes_frames_and_assembly_latency`（它使用 `MediaRx::net()`），而这个 PR 保持所有现有测试不变。Link 拥有心跳定时器及其发送，并报告三个事实：`heartbeat()` 返回它发送的 seq，`LinkEvent::Acked { seq }` 携带每个数据确认，`LinkEvent::Sending(Ask)` 在请求发出之前出现，所以关键帧请求仍在发送时计数。循环把它们喂给 `MediaRx::net()`。因此 `net()` 保留，`.harness/deslop-allow.txt` 中的 `shallow-module engine::stream` 一行也保留。按第 5.3 节的写法把配对移入 Link 并提供 `Link::rtt_us()`，需要修改那两个测试。这适合放在 PR 5，反正它要重写样本路径。
 - `poll` 被拆成 `poll`（Takion 的定时器）、`congestion(io, report)` 和 `heartbeat(now, io)`。循环在 Takion 定时器和拥塞报告之间调用 MediaRx 的 `poll`，丢包监视可能在报告和心跳之间结束串流。只用一个 `poll` 会打乱这些顺序。`congestion` 接收一个构建报告的闭包（来自 PR 3b 的 `MediaRx::congestion`）并返回 `Loss`。
 - 延迟队列仍然存放请求。上半部来自 MediaRx 的请求通过 `Link::queue` 放入，`handle_datagram` 期间 AV 引发的请求通过 `up` 收到的 `&mut Vec<Ask>` 推入。两者都在 `Link::work` 中、按今天的顺序与该数据报的其他工作一起发送。在 `LinkEvent::Connected` 上引发的请求立即发出，和连接时的关键帧请求一样。`up` 是 `FnMut(LinkEvent, &mut I, &mut Vec<Ask>)`，第三个参数正是为此。PR 5 在 Tick 末尾排空请求（变化 2）。
 - `datagram` 只喂 Takion。排队的工作在 `work` 中运行，循环在每次 `recv` 之后调用它，包括超时的那次，和旧的下半部一样。`work` 对整个队列只用一个 `now_us`。旧循环在队列的每一轮重新读时钟，被密钥释放的延后 AV 用接收时间而不是工作时间打戳。两者相差几微秒。
@@ -765,7 +765,7 @@ PR 1、2、3b 和 6 不改变行为。
 - `LinkConfig` 接收原始随机 tag。`Link::new` 设置最低位。它还接收 `takion_version: u8` 和 `path_mtu: usize`。
 - `Link::state()` 保留，用于握手超时的消息。`Watchdog::is_connected` 已删除：循环读取 `Link::is_connected`。
 - `StreamIo::transmit` 是必需的，与第 5.2 节一致。两个 MediaRx 测试适配器（`ScriptIo`、`CountIo`）增加了空的 `transmit`；没有改动任何测试体。`LiveIo` 持有 `&UdpSocket` 和会话的 `SendErrors`，循环保留同一个套接字用于 `recv` 和读超时。
-- `FakeConsole`（在 `stream/link/tests.rs` 中）应答 INIT 和 COOKIE，用主机那一半密钥发送 BANG 和 STREAMINFO，为它的 DATA 和确认计算 MAC，并按消息类型读回 Link 的数据报，重组 BIG。rp-core 增加 `prost` 作为 dev-dependency（与 rp-proto 使用的版本相同），用来构建和读取这些消息。它不发送 AV，所以“profiles 先于新密钥释放的 AV 到达 MediaRx”只由 `up` 事件的顺序（STREAMINFO 先于 `Connected`）覆盖，而没有用延后 AV 覆盖。
+- `FakeConsole`（在 `stream/link/tests.rs` 中）应答 INIT 和 COOKIE，用主机那一半密钥发送 BANG 和 STREAMINFO，为它的 DATA 和确认计算 MAC，并按消息类型读回 Link 的数据报，重组 BIG。engine 增加 `prost` 作为 dev-dependency（与 proto 使用的版本相同），用来构建和读取这些消息。它不发送 AV，所以“profiles 先于新密钥释放的 AV 到达 MediaRx”只由 `up` 事件的顺序（STREAMINFO 先于 `Connected`）覆盖，而没有用延后 AV 覆盖。
 
 ## 16. PR 5 的说明
 
@@ -790,13 +790,13 @@ PR 1、2、3b 和 6 不改变行为。
 - `FakeConsole` 从 `stream/link/tests.rs` 移到 `stream/fake_console.rs`（仅测试），以便 Stream 测试共用；它增加了 `audio()` 和 `streaminfo_of()`。Link 测试的测试体不变。
 - 工作队列按数据报重新分配的问题已消除：`Link::work` 把队列与保留的批次 `Vec` 交换，两者都保住容量。`Work::Data` 仍然复制每条 protobuf 消息（第 13 节的残余风险）。
 - `LiveIo::new` 接收两个结构体（本串流的部件、会话的借用）和输入套接字。`sample` 移到 trait 上；`flush`、`read_timeout_set` 和 `verbose` 保持为固有方法。
-- 延后 AV 现在有测试了：`postponed_av_is_released_by_the_keys_in_the_bang_step` 发送一个抢在 BANG 之前到达的音频，并看到它在 BANG 那一步到达 `io.audio`。发现：只有当 BANG 先于 STREAMINFO 到达时，延后的视频才会被丢弃：BANG 的密钥释放它时 `header_ready` 仍为 false，所以 MediaRx 丢弃它（与 main 上一样；连接时的关键帧请求和 250 ms 节流器会再次请求，所以丢失的首个关键帧会自愈）。当 STREAMINFO 抢在 BANG 之前时，rp-proto 把它暂存并在 BANG 自己的批次中返回（`handshake_with_early_streaminfo`），而 `Link::on_data` 中先递交 profiles 的循环正是让被释放的视频能够组装的原因。那个循环是承重的；保留它。这里不改动。
+- 延后 AV 现在有测试了：`postponed_av_is_released_by_the_keys_in_the_bang_step` 发送一个抢在 BANG 之前到达的音频，并看到它在 BANG 那一步到达 `io.audio`。发现：只有当 BANG 先于 STREAMINFO 到达时，延后的视频才会被丢弃：BANG 的密钥释放它时 `header_ready` 仍为 false，所以 MediaRx 丢弃它（与 main 上一样；连接时的关键帧请求和 250 ms 节流器会再次请求，所以丢失的首个关键帧会自愈）。当 STREAMINFO 抢在 BANG 之前时，proto 把它暂存并在 BANG 自己的批次中返回（`handshake_with_early_streaminfo`），而 `Link::on_data` 中先递交 profiles 的循环正是让被释放的视频能够组装的原因。那个循环是承重的；保留它。这里不改动。
 - `step` 脚本无法到达以下几种，因此 `every_reachable_end_tears_down_in_order` 缺少它们：`StepDown`（需要几秒有丢包的 AV）、`BigBuild`、`Send` 和 `TakionClosed`（Takion 在 15 s 时放弃，晚于 10 s 的握手截止时间；由 Link 自己的测试覆盖）。它们到 `Fail` 的映射在 `every_end_maps_to_the_fail_and_disconnect_it_had_before` 中，不变。
 - 第 11 节的术语表修改留给 PR 6，反正它会改 `GLOSSARY.md`。
 
 ## 17. PR 6 的说明
 
-录制与 rp-bench。对不带 `--record` 的串流没有行为变化：分接点是 `Stream` 上半部中的 `Option<Tap>`，除非设置了 `Tuning::record` 否则为 `None`，所以代价是每个 AV 包、每次请求排空、每个 Tick 的 `needs_idr` 读取各一次分支。现有测试不变。
+录制与 bench。对不带 `--record` 的串流没有行为变化：分接点是 `Stream` 上半部中的 `Option<Tap>`，除非设置了 `Tuning::record` 否则为 `None`，所以代价是每个 AV 包、每次请求排空、每个 Tick 的 `needs_idr` 读取各一次分支。现有测试不变。
 
 代码与第 5.5 节和第 8 节的不同之处及原因：
 
@@ -806,14 +806,14 @@ PR 1、2、3b 和 6 不改变行为。
 - `replay(rec, io)` 从 `Start` 构建自己的 `MediaRx` 而不是接收一个，并且没有 `pace` 参数（decode 模式是后续工作）。它在每条记录的时刻之前（含该时刻）poll 每个组装截止时间，而不只是在 `Av` 之前，这样在实时 Tick 上录制的截止时间报告能与回放产生的配对。`NeedsIdr` 边沿之后紧跟一次用新值的 `poll(t)`：实时运行时，Tick 写入边沿后紧接着 poll，所以节流器在值变化时就看到它，而不是等到下一个 AV 包。
 - `Reader::next` 改名为 `next_record`（clippy：容易与 `Iterator::next` 混淆；记录借用了读取器，所以它不能是迭代器）。
 - `Writer::create(path, ring_bytes, start_unix_ms)`：由调用者传入仅供参考的挂钟时间，所以 `stream/` 下没有任何代码读取挂钟（`the_recorder_reads_no_clock`）。它用 `create_new` 打开，在 Unix 上权限为 0600：已存在的文件永远不会被覆盖（`an_existing_file_is_never_overwritten`），并且 `rp` 的 `--record` 只接受 `.rprec` 路径（`record_takes_only_an_rprec_path`），所以输错的路径永远不会截断配对（pairing）文件或其他任何文件。
-- `--record` 仅限 CLI（`Tuning::record`；FFI 从不设置它）。无论 verbose 标志如何，rp-core 都用 `eprintln!` 报告录制失败或丢弃，因为是有人要求生成这个文件的。`Tap::finish` 在 `Stream::close` 内、`link.close()` 之后，于串流线程上合并 `rp-record`，所以磁盘卡住会卡住该串流的拆除（仅在 `--record` 时）。
-- 环形缓冲区是基于两个有界 std 通道的 64 KiB 块池（共 8 MiB），而不是手写的字节环。`push` 复制到当前块；满的块交给 `rp-record`，空块被送回。没有分配（`push_allocates_nothing`）；`rp-record` 休眠时，交出一个块可能会短暂占用 std 的唤醒器互斥锁。没有空闲块，或记录大于一个块时：丢弃并计入 `End`。拆除时写入 `End` 并合并 `rp-record`，这只在 `--record` 时发生。
+- `--record` 仅限 CLI（`Tuning::record`；FFI 从不设置它）。无论 verbose 标志如何，engine 都用 `eprintln!` 报告录制失败或丢弃，因为是有人要求生成这个文件的。`Tap::finish` 在 `Stream::close` 内、`link.close()` 之后，于串流线程上合并 `record`，所以磁盘卡住会卡住该串流的拆除（仅在 `--record` 时）。
+- 环形缓冲区是基于两个有界 std 通道的 64 KiB 块池（共 8 MiB），而不是手写的字节环。`push` 复制到当前块；满的块交给 `record`，空块被送回。没有分配（`push_allocates_nothing`）；`record` 休眠时，交出一个块可能会短暂占用 std 的唤醒器互斥锁。没有空闲块，或记录大于一个块时：丢弃并计入 `End`。拆除时写入 `End` 并合并 `record`，这只在 `--record` 时发生。
 - 会话中的每个串流都有自己的文件：第一个在给定路径，第 n 个在 `<stem>-<n>.<ext>`。无法创建的文件会在 stderr 上报告，串流继续进行。
-- `rp_core::stream` 是 `pub` 且 `#[doc(hidden)]`；其中的 `io`、`media_rx` 和 `recording` 是 `pub`，`link`、`ref_gate` 和 `Stream` 保持 crate 私有。`StreamIo` 公开使得 `Configure`、`InputTx`、`NetSample` 和 `LinkFacts` 也必须公开；`InputTx` 的字段保持 crate 私有，因为只有 rp-core 会构建它。
-- rp-bench 以总和与平均值报告组装延迟，而不是 p50/p99/max：`CountIo` 看不到回放的时间。CI 也回放一个 H.265 用例（`h265_loss_replays_with_and_without_concealment`）：rp-proto 的 `testdata/phase0_cut.h265`（已在仓库中，在每个 slice header 之后切开）的访问单元，带种子化的分片丢失和整帧丢失，分别在 RefGate 开启和 `idr_wait_on_loss` 下运行，各自带与不带 `drop_frame_every: Some(7)`。四种都与其实时一侧一致，损坏请求一一对应，关键帧请求数量一致；只有 RefGate 开启时跳过才归于 RefGate（`concealed`）。给丢包掩盖负责人的观察，这里不做修改：在这份切开的抓取上、带 `drop_frame_every: Some(7)` 时，RefGate 开启送出 11 帧，`idr_wait_on_loss` 送出 61 帧；不带这个开关时两者都送出 70 帧。
+- `engine::stream` 是 `pub` 且 `#[doc(hidden)]`；其中的 `io`、`media_rx` 和 `recording` 是 `pub`，`link`、`ref_gate` 和 `Stream` 保持 crate 私有。`StreamIo` 公开使得 `Configure`、`InputTx`、`NetSample` 和 `LinkFacts` 也必须公开；`InputTx` 的字段保持 crate 私有，因为只有 engine 会构建它。
+- bench 以总和与平均值报告组装延迟，而不是 p50/p99/max：`CountIo` 看不到回放的时间。CI 也回放一个 H.265 用例（`h265_loss_replays_with_and_without_concealment`）：proto 的 `testdata/phase0_cut.h265`（已在仓库中，在每个 slice header 之后切开）的访问单元，带种子化的分片丢失和整帧丢失，分别在 RefGate 开启和 `idr_wait_on_loss` 下运行，各自带与不带 `drop_frame_every: Some(7)`。四种都与其实时一侧一致，损坏请求一一对应，关键帧请求数量一致；只有 RefGate 开启时跳过才归于 RefGate（`concealed`）。给丢包掩盖负责人的观察，这里不做修改：在这份切开的抓取上、带 `drop_frame_every: Some(7)` 时，RefGate 开启送出 11 帧，`idr_wait_on_loss` 送出 61 帧；不带这个开关时两者都送出 70 帧。
 - 合成录制的实时一侧是按实时串流的时间表运行的 `MediaRx`（每次唤醒一个 Tick：截止时间或 5 ms），所以回放和录制在不同时刻 poll，比对是真实的。它的 `needs_idr` 窗口短于 250 ms 的节流间隔，所以两边每个窗口都只触发一次。
-- 测试：`a_recording_holds_no_key_material_and_no_raw_datagrams`（在一个携带音频和非零视频分片（文件中以解密形式保存）的脚本化会话的录制中，不存在握手密钥、任一 ECDH 私钥、共享密钥、rpcrypt 输入，或任一方向 GkCrypt 的密钥基、IV 和首个 GMAC 密钥的任何 8 字节窗口，也不存在任何原始或加密的主机数据报）、`a_recorded_session_replays_to_what_it_did_live`、`stream/recording/tests.rs` 中的格式测试，以及 rp-bench 中通过公开接口进行的黄金计数、确定性和 `av_and_poll_allocate_nothing_after_warm_up` 测试。
-- 这里没有做的：带 `--record` 的 30 s 实机运行（需要设备队列和一个人），以及 `rp-bench decode`。
+- 测试：`a_recording_holds_no_key_material_and_no_raw_datagrams`（在一个携带音频和非零视频分片（文件中以解密形式保存）的脚本化会话的录制中，不存在握手密钥、任一 ECDH 私钥、共享密钥、rpcrypt 输入，或任一方向 GkCrypt 的密钥基、IV 和首个 GMAC 密钥的任何 8 字节窗口，也不存在任何原始或加密的主机数据报）、`a_recorded_session_replays_to_what_it_did_live`、`stream/recording/tests.rs` 中的格式测试，以及 bench 中通过公开接口进行的黄金计数、确定性和 `av_and_poll_allocate_nothing_after_warm_up` 测试。
+- 这里没有做的：带 `--record` 的 30 s 实机运行（需要设备队列和一个人），以及 `bench decode`。
 
 ## 18. PR 6 后续工作的说明
 
@@ -822,5 +822,5 @@ PR 1、2、3b 和 6 不改变行为。
 - 回放保真度：实时运行时，组装截止时间和 IDR 节流器在下一个 Tick 触发，而不是在截止时间本身，所以在截止时间与那个 Tick 之间到达的分片仍能补全它的帧。旧的回放在每个截止时间和每个 `Av` 之前都 poll，于是报告了实时运行从未出现过的损坏帧。现在，`MediaRx::poll` 触发了某些动作的 Tick（此时它返回 true）会写一条 `Poll` 记录（类型 8，无内容），回放只在 `Poll` 记录处、用最近一次的 `NeedsIdr` 值 poll。没有触发任何动作的 poll 什么也没改变，所以不把它写入文件是精确的。这取代了 8.4 的规则和第 17 节中的回放规则。节流器现在也在实时 Tick 时刻 poll，所以在长于 250 ms 且没有 AV 的 `needs_idr` 窗口中，关键帧请求也能一致。测试：`a_unit_after_the_deadline_but_before_the_tick_completes_its_frame_on_replay_too` 和 `idr_asks_match_through_a_long_needs_idr_window_with_no_av`（两者在旧规则下都以所报告的信息失败）。
 - 版本 2 还把 `Info` 的 profile 数量写成 `u16` 而不是 `u8`。大于一个 64 KiB 块的记录会被丢弃并计数，所以最多只有 5461 个 profile 会到达 `encode`，一个编译期断言保证它低于 `u16::MAX`。版本 1 的文件会被拒绝，错误信息说明原因并要求重新抓取。为它们保留旧的回放规则就等于保留这个 bug。
 - 各处都只接受 `.rprec`：`recording::check_path` 由 `Writer::create`（`InvalidInput`）调用，也由 `Session::start_*` 针对 `Tuning::record` 调用，后者会在接触网络之前以错误结束会话。CLI 保留自己的检查。
-- `MediaConfig` 的字段、`LinkFacts` 的字段，以及除 `net` 之外的每个 `NetSample` 字段（rp-bench 的合成实时一侧会对 `net` 求和）都是 `pub(crate)`。
-- 后续工作，这里没有做：rp-bench 的 `synth.rs` 仍然手工照抄 `Stream::tick` 的顺序，零分配测试只覆盖 H.264 用例，没有覆盖 H.265。
+- `MediaConfig` 的字段、`LinkFacts` 的字段，以及除 `net` 之外的每个 `NetSample` 字段（bench 的合成实时一侧会对 `net` 求和）都是 `pub(crate)`。
+- 后续工作，这里没有做：bench 的 `synth.rs` 仍然手工照抄 `Stream::tick` 的顺序，零分配测试只覆盖 H.264 用例，没有覆盖 H.265。

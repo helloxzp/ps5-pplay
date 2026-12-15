@@ -10,11 +10,11 @@
     "test": "cargo test --workspace",
     "lint": "cargo clippy --workspace --all-targets -- -D warnings",
     "typecheck": "cargo check --workspace",
-    "run": "cargo run -p rp-cli -- play"
+    "run": "cargo run -p cli -- play"
   },
   "core_flow": {
     "description": "Decode H.264 and HEVC Annex-B video to frames (the stream's hot path) and run the rp CLI, with no PS5 needed",
-    "smoke_command": "cargo test -p rp-media --test decode && { cargo run -q -p rp-cli -- 2>&1 || true; } | grep -q 'rp stream'"
+    "smoke_command": "cargo test -p media --test decode && { cargo run -q -p cli -- 2>&1 || true; } | grep -q 'rp stream'"
   },
   "protected_paths": [],
   "human_only_areas": [],

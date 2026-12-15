@@ -196,7 +196,7 @@ struct GyroCalibrationView: View {
     }
 }
 
-/// Game volume as a multiple of what the console sends, 0.1x to 2x (rp-audio's `MAX_VOLUME`):
+/// Game volume as a multiple of what the console sends, 0.1x to 2x (audio's `MAX_VOLUME`):
 /// above 1x the game is made louder.
 enum GameVolume {
     static let max = 2.0

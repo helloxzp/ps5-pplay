@@ -1,0 +1,10 @@
+[package]
+name = "session"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# What a stream is to the app, whatever protocol brings it: no dependencies, so a protocol
+# crate (engine for a PlayStation, gamestream for a PC) depends on this and not on another
+# protocol.
+[dependencies]

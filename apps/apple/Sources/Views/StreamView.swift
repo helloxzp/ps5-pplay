@@ -24,7 +24,7 @@ struct StreamView: View {
     @AppStorage(SettingKey.performanceMonitor) private var monitor = PerformanceMonitor.off
     /// The top bar's middle, from the window's top edge: Performance Monitor lines up with it.
     /// A constant, not measured: the bar slides in and out, and the monitor must not follow.
-    private let barMidY: CGFloat = 28   // rp-media bar.rs: PLATE_TOP 2 + 52 / 2
+    private let barMidY: CGFloat = 28   // media bar.rs: PLATE_TOP 2 + 52 / 2
     /// PPlayer is the app in front (for Mute When in the Background).
     @State private var appInFront = true
     @State private var session = StreamSession()
@@ -219,7 +219,7 @@ struct StreamView: View {
     /// Frame rate, a reading a second, for the last minute (the Metal-style monitor's graph).
     @State private var fpsHistory: [Int] = []
 
-    /// What rp-media draws into the picture on the Mac: the stream bar and the Metal-style
+    /// What media draws into the picture on the Mac: the stream bar and the Metal-style
     /// monitor, so that they sit in the frame rather than over the layer (see `OverlayState`).
     /// The overlay draws the toasts while the game is in the picture; SwiftUI before that.
     private var overlayDrawsToast: Bool {
@@ -2137,7 +2137,7 @@ private struct HUD: View {
     }
 
     #if os(macOS)
-    /// The bar as rp-media draws it into the picture (`OverlayState.Bar`): `body`'s words, icons
+    /// The bar as media draws it into the picture (`OverlayState.Bar`): `body`'s words, icons
     /// and figures. Its buttons' ids are `StreamView.overlayAction`'s.
     func overlayBar(shown: Bool) -> OverlayState.Bar {
         typealias Button = OverlayState.Bar.Button
@@ -2377,7 +2377,7 @@ private struct HUD: View {
 }
 
 #if os(macOS)
-/// Where rp-media reports the overlay's buttons (`overlay_set_actions`): from the thread that
+/// Where media reports the overlay's buttons (`overlay_set_actions`): from the thread that
 /// draws, on to `handler` on the main thread.
 final class OverlayActionRouter: OverlayActions, @unchecked Sendable {
     @MainActor var handler: ((String, CGRect) -> Void)?

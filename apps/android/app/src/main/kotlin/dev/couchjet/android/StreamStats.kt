@@ -3,9 +3,9 @@ package dev.couchjet.android
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
-import uniffi.rp_ffi.EngineFix
-import uniffi.rp_ffi.EngineGrade
-import uniffi.rp_ffi.EngineStats
+import uniffi.couchjet_ffi.EngineFix
+import uniffi.couchjet_ffi.EngineGrade
+import uniffi.couchjet_ffi.EngineStats
 
 /** What the engine measured over the last second, as the stream readout shows it. */
 data class StreamStats(

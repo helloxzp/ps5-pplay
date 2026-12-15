@@ -5,8 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.rp_ffi.EngineEvent
-import uniffi.rp_ffi.EngineStats
+import uniffi.couchjet_ffi.EngineEvent
+import uniffi.couchjet_ffi.EngineStats
 
 class DiagnosticsTest {
     private val device = Diagnostics.Device("0.1 (1) on Android", "Android 15 (API 35)", "Google Pixel 8")

@@ -87,7 +87,7 @@
 		88CA8FBF695CBF16BD5059A6 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF39CEDDC68AE2C1879D054 /* Models.swift */; };
 		89434473890C16C083398C8B /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331AF4064A47CCAEF806853D /* Feedback.swift */; };
 		92639874CBDB7A610D7ADD1D /* PostHog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCB69DE16EF81BA9FA4CF46C /* PostHog.swift */; };
-		94F3F20E5857E0295E18E5B0 /* rp_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF4E2C7C0A9BD0F4F8574F3 /* rp_ffi.swift */; };
+		94F3F20E5857E0295E18E5B0 /* couchjet_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF4E2C7C0A9BD0F4F8574F3 /* couchjet_ffi.swift */; };
 		9B68AE14CF4A37A9DBE18F45 /* Controllers.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9CCF04B79513F835534038A /* Controllers.swift */; };
 		9C387B2C3851044F31BDAD0A /* CouchjetWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FCBF582ED407D4D8C904A0D /* CouchjetWidget.swift */; };
 		9C822F3B4BC285133B9C527D /* Chime.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3397EF6BAD82E1D015C7902 /* Chime.swift */; };
@@ -96,7 +96,7 @@
 		AA5D2F001BAAF33E9E0F59CB /* PictureOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BCF33C6A43377A40DBE7F4B /* PictureOptions.swift */; };
 		B13A6D726F33CD5929F936BC /* licenses.json in Resources */ = {isa = PBXBuildFile; fileRef = 54058F3BCB8342902A21B6D7 /* licenses.json */; };
 		B452B8D315249B89DD9BF694 /* AccountPairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27E6ACB47B3B671CE385C164 /* AccountPairingTests.swift */; };
-		B6AE29247E83AB1DA04641FD /* rp_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF4E2C7C0A9BD0F4F8574F3 /* rp_ffi.swift */; };
+		B6AE29247E83AB1DA04641FD /* couchjet_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF4E2C7C0A9BD0F4F8574F3 /* couchjet_ffi.swift */; };
 		B78C1B0019B9850ADB0770FB /* Chime.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3397EF6BAD82E1D015C7902 /* Chime.swift */; };
 		B7C2795A2E6F531C33A05C4F /* PopMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55AA0D244C90E7D5CF086DE0 /* PopMenu.swift */; };
 		B8EEA4A073C2ABB9B40EE33B /* CouchjetWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = CBB7203A4213C9964F4E451A /* CouchjetWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -199,7 +199,7 @@
 		0618E061F53DD9E33833923A /* PictureFitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureFitTests.swift; sourceTree = "<group>"; };
 		0988AD213B81F86A1373304B /* GlassCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassCompat.swift; sourceTree = "<group>"; };
 		0A2D4F5C92A5D911644D86E1 /* LastFrames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LastFrames.swift; sourceTree = "<group>"; };
-		0BF4E2C7C0A9BD0F4F8574F3 /* rp_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = rp_ffi.swift; sourceTree = "<group>"; };
+		0BF4E2C7C0A9BD0F4F8574F3 /* couchjet_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = couchjet_ffi.swift; sourceTree = "<group>"; };
 		0DF39CEDDC68AE2C1879D054 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		0E7E3030E3964E3454CBB194 /* StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamView.swift; sourceTree = "<group>"; };
 		14C4D29E6414F4427EEB66ED /* VPN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPN.swift; sourceTree = "<group>"; };
@@ -325,7 +325,7 @@
 		45963042B8780879480DF2E6 /* Generated */ = {
 			isa = PBXGroup;
 			children = (
-				0BF4E2C7C0A9BD0F4F8574F3 /* rp_ffi.swift */,
+				0BF4E2C7C0A9BD0F4F8574F3 /* couchjet_ffi.swift */,
 			);
 			path = Generated;
 			sourceTree = "<group>";
@@ -748,7 +748,7 @@
 				7102F5939F69DED3294F9C47 /* UpdatesPage.swift in Sources */,
 				C6E549636E4DC764A108194C /* VPN.swift in Sources */,
 				D8CF767D6462E6CE57236EAD /* VideoLayer.swift in Sources */,
-				B6AE29247E83AB1DA04641FD /* rp_ffi.swift in Sources */,
+				B6AE29247E83AB1DA04641FD /* couchjet_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -838,7 +838,7 @@
 				663CFDEF7D9B205E7EE5C4D7 /* UpdatesPage.swift in Sources */,
 				BA838BD5C77D93C92898B25F /* VPN.swift in Sources */,
 				D4F41EB65B321C3775AB8389 /* VideoLayer.swift in Sources */,
-				94F3F20E5857E0295E18E5B0 /* rp_ffi.swift in Sources */,
+				94F3F20E5857E0295E18E5B0 /* couchjet_ffi.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -902,10 +902,10 @@
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../target/couchjet/$(CONFIGURATION:lower)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lrp_ffi -liconv";
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lrp_ffi -liconv -framework MetalFX";
-				"OTHER_LDFLAGS[sdk=macosx*]" = "-lrp_ffi -liconv -framework MetalFX";
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_LDFLAGS = "-lcouchjet_ffi -liconv";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				"OTHER_LDFLAGS[sdk=macosx*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.app;
 				PRODUCT_NAME = Couchjet;
 				SDKROOT = macosx;
@@ -1007,10 +1007,10 @@
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../target/couchjet/$(CONFIGURATION:lower)$(EFFECTIVE_PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lrp_ffi -liconv";
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lrp_ffi -liconv -framework MetalFX";
-				"OTHER_LDFLAGS[sdk=macosx*]" = "-lrp_ffi -liconv -framework MetalFX";
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_LDFLAGS = "-lcouchjet_ffi -liconv";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				"OTHER_LDFLAGS[sdk=macosx*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.ios;
 				PRODUCT_NAME = Couchjet;
 				SDKROOT = iphoneos;
@@ -1036,7 +1036,7 @@
 					"@executable_path/../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.tests;
 				SDKROOT = macosx;
 				SWIFT_STRICT_CONCURRENCY = complete;
@@ -1059,7 +1059,7 @@
 					"@executable_path/../Frameworks",
 					"@loader_path/../Frameworks",
 				);
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.tests;
 				SDKROOT = macosx;
 				SWIFT_STRICT_CONCURRENCY = complete;
@@ -1145,10 +1145,10 @@
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../target/couchjet/$(CONFIGURATION:lower)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lrp_ffi -liconv";
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lrp_ffi -liconv -framework MetalFX";
-				"OTHER_LDFLAGS[sdk=macosx*]" = "-lrp_ffi -liconv -framework MetalFX";
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_LDFLAGS = "-lcouchjet_ffi -liconv";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				"OTHER_LDFLAGS[sdk=macosx*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.app;
 				PRODUCT_NAME = Couchjet;
 				SDKROOT = macosx;
@@ -1187,10 +1187,10 @@
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../../target/couchjet/$(CONFIGURATION:lower)$(EFFECTIVE_PLATFORM_NAME)";
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lrp_ffi -liconv";
-				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lrp_ffi -liconv -framework MetalFX";
-				"OTHER_LDFLAGS[sdk=macosx*]" = "-lrp_ffi -liconv -framework MetalFX";
-				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap";
+				OTHER_LDFLAGS = "-lcouchjet_ffi -liconv";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				"OTHER_LDFLAGS[sdk=macosx*]" = "-lcouchjet_ffi -liconv -framework MetalFX";
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.couchjet.ios;
 				PRODUCT_NAME = Couchjet;
 				SDKROOT = iphoneos;

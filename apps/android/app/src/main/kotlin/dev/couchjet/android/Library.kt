@@ -31,13 +31,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
-import uniffi.rp_ffi.FoundConsole
-import uniffi.rp_ffi.PsnException
-import uniffi.rp_ffi.PsnLinkedConsole
-import uniffi.rp_ffi.psnConsoles
-import uniffi.rp_ffi.consoleKeys
-import uniffi.rp_ffi.discoverConsoles
-import uniffi.rp_ffi.probeConsole
+import uniffi.couchjet_ffi.FoundConsole
+import uniffi.couchjet_ffi.PsnException
+import uniffi.couchjet_ffi.PsnLinkedConsole
+import uniffi.couchjet_ffi.psnConsoles
+import uniffi.couchjet_ffi.consoleKeys
+import uniffi.couchjet_ffi.discoverConsoles
+import uniffi.couchjet_ffi.probeConsole
 
 enum class ConsoleState { Ready, Resting, Unreachable }
 

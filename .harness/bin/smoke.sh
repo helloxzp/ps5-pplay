@@ -11,7 +11,7 @@
 
 set -uo pipefail
 
-SMOKE_CMD='cargo test -p rp-media --test decode && { cargo run -q -p rp-cli -- 2>&1 || true; } | grep -q '"'"'rp stream'"'"''
+SMOKE_CMD='cargo test -p media --test decode && { cargo run -q -p cli -- 2>&1 || true; } | grep -q '"'"'rp stream'"'"''
 TIMEOUT="${HARNESS_SMOKE_TIMEOUT:-300}"
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

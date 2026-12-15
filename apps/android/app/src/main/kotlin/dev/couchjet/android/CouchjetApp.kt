@@ -2,12 +2,12 @@ package dev.couchjet.android
 
 import android.app.Application
 import android.util.Log
-import uniffi.rp_ffi.psnUseTokenStore
+import uniffi.couchjet_ffi.psnUseTokenStore
 
 /**
  * Process start, before any activity: the PSN sign-in gets its home ([KeystoreTokenStore])
  * before Home or a restored stream screen can ask PlayStation Network anything. Without it
- * rp-psn has nowhere to keep a sign-in on Android, and play over the internet is off.
+ * psn has nowhere to keep a sign-in on Android, and play over the internet is off.
  */
 class CouchjetApp : Application() {
     override fun onCreate() {

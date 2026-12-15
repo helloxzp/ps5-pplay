@@ -14,11 +14,11 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import uniffi.rp_ffi.PsnStoreException
-import uniffi.rp_ffi.PsnTokenStore
+import uniffi.couchjet_ffi.PsnStoreException
+import uniffi.couchjet_ffi.PsnTokenStore
 
 /**
- * Where the PSN sign-in is kept on Android (rp-psn's Keychain is Apple only): one opaque blob,
+ * Where the PSN sign-in is kept on Android (psn's Keychain is Apple only): one opaque blob,
  * AES-GCM encrypted with a key that lives in the Android keystore and never leaves it, written
  * under `noBackupFilesDir` so it stays on this device. The key asks for no unlock, so a stream
  * can use the sign-in whenever it starts.

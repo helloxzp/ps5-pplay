@@ -383,7 +383,7 @@ final class Controllers {
     /// 0,0 when no finger is down; the engine wants 0...1 from the top-left. The same for the
     /// DualSense and the DualShock 4 on purpose: GameController already normalises each pad's
     /// own surface (the DS4's 1920x942 grid is wider than the DualSense's 1920x1080), and the
-    /// engine scales 0...1 to the console's grid (`touch_max` in rp-ffi), so the full pad
+    /// engine scales 0...1 to the console's grid (`touch_max` in ffi), so the full pad
     /// surface maps to the full console touchpad. A DS4 swipe edge to edge is an edge to edge
     /// swipe on the console, with no unit conversion here.
     nonisolated static func touch(slot: Int, x: Float, y: Float) -> EngineTouch? {

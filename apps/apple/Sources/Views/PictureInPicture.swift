@@ -5,7 +5,7 @@ import UIKit
 /// Picture in Picture on iPad: leaving Couchjet mid-game keeps the game showing in the system's
 /// small window. AVKit's Picture in Picture shows only an `AVSampleBufferDisplayLayer` (or a
 /// player), never the engine's `CAMetalLayer`, so while this is on the engine also hands every
-/// frame to `layer` (rp-media `pip.rs`), which the system
+/// frame to `layer` (media `pip.rs`), which the system
 /// decodes and draws, in the background too. Sharper picture, Smoother motion and the other
 /// picture settings don't reach it.
 ///

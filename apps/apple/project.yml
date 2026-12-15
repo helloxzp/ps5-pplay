@@ -16,15 +16,15 @@ settingGroups:
     base:
       # The pre-build script runs cargo outside the sandbox (target/ and Generated/).
       ENABLE_USER_SCRIPT_SANDBOXING: NO
-      OTHER_SWIFT_FLAGS: "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap"
+      OTHER_SWIFT_FLAGS: "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap"
       HEADER_SEARCH_PATHS: "$(SRCROOT)/Generated"
       # `cargo rustc -- --print native-static-libs`: -liconv (System, c, m are implicit). The
       # frameworks it lists come in through Swift's imports, except MetalFX: without it iPadOS
       # can't find MTLFXSpatialScalerDescriptor and the picture code panics. The iPad Simulator
       # SDK has no MetalFX, so the flag is per SDK.
-      OTHER_LDFLAGS: "-lrp_ffi -liconv"
-      "OTHER_LDFLAGS[sdk=iphoneos*]": "-lrp_ffi -liconv -framework MetalFX"
-      "OTHER_LDFLAGS[sdk=macosx*]": "-lrp_ffi -liconv -framework MetalFX"
+      OTHER_LDFLAGS: "-lcouchjet_ffi -liconv"
+      "OTHER_LDFLAGS[sdk=iphoneos*]": "-lcouchjet_ffi -liconv -framework MetalFX"
+      "OTHER_LDFLAGS[sdk=macosx*]": "-lcouchjet_ffi -liconv -framework MetalFX"
       SWIFT_VERSION: "6.0"
       SWIFT_STRICT_CONCURRENCY: complete
       PRODUCT_NAME: Couchjet
@@ -51,7 +51,7 @@ targetTemplates:
     type: application
     sources:
       # UniFFI bindings for the Rust engine, refreshed by scripts/build-rust.sh.
-      - path: Generated/rp_ffi.swift
+      - path: Generated/couchjet_ffi.swift
       - path: AppIcon.icon
         buildPhase: resources
       - path: AppIcon-Dev.icon
@@ -138,7 +138,7 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
-        OTHER_SWIFT_FLAGS: "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/rp_ffiFFI.modulemap"
+        OTHER_SWIFT_FLAGS: "-Xcc -fmodule-map-file=$(SRCROOT)/Generated/couchjet_ffiFFI.modulemap"
         HEADER_SEARCH_PATHS: "$(SRCROOT)/Generated"
 
   # iPadOS: the same app from the same sources (Sources/App/Platform.swift and `#if os(macOS)`

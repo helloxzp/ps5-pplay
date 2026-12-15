@@ -1,6 +1,6 @@
 # 视频卡顿：一个迟到帧就会关上闸门，并可能反复持续 30 s
 
-状态：迟到丢帧这一原因已在代码中去除（分支 fc-stall-gate），尚未在实机上证实。池（pool）丢帧仍然会关上闸门；如果关键帧（IDR）到达时池已耗尽，该关键帧也会被丢掉，所以经由这条路径反复发生仍有可能。2026-11-26 在码率测试中发现。负责方：rp-core（流水线、关键帧节奏控制）、rp-media。
+状态：迟到丢帧这一原因已在代码中去除（分支 fc-stall-gate），尚未在实机上证实。池（pool）丢帧仍然会关上闸门；如果关键帧（IDR）到达时池已耗尽，该关键帧也会被丢掉，所以经由这条路径反复发生仍有可能。2026-11-26 在码率测试中发现。负责方：engine（流水线、关键帧节奏控制）、media。
 
 ## 用户会看到什么
 
@@ -44,7 +44,7 @@ net  59 fps  decoded  57  presented  57  dropped late 0 pool 0 gated 0  ... deco
 
 ## 帧在哪里被丢掉
 
-`crates/rp-core/src/pipeline.rs`，`decode_loop`：当某帧后面排队的帧达到 `LATE_DEPTH`（3）帧或更多时，该帧作为迟到帧被丢弃。这次丢弃会关上 `IdrGate`，之后的每一帧都作为被闸门挡下的帧丢弃，直到下一个关键帧到达。
+`crates/playstation/engine/src/pipeline.rs`，`decode_loop`：当某帧后面排队的帧达到 `LATE_DEPTH`（3）帧或更多时，该帧作为迟到帧被丢弃。这次丢弃会关上 `IdrGate`，之后的每一帧都作为被闸门挡下的帧丢弃，直到下一个关键帧到达。
 
 ## 假设（未验证）
 
@@ -76,8 +76,8 @@ net  59 fps  decoded  57  presented  57  dropped late 0 pool 0 gated 0  ... deco
 
 - 在 launch.log 那次发作中，有一秒是 `decoded 0`、`dropped late 4`、`gated 47`、`idr-req 5`。迟到丢帧发生时没有任何帧在解码，所以积压不是解码慢造成的，而且那 5 次关键帧请求没有一次产生被接纳的关键帧。
 - 在 c50.log 中，仅一次迟到丢帧，就让闸门在 5 次关键帧请求期间关了 66 帧（约 1.1 s）。所以即使只丢一帧，也要约一秒才有关键帧通过，这就是为什么丢帧比把短暂积压解码完更糟。
-- 这些迟到丢帧是否正好丢掉了所请求的关键帧，以及帧为什么 4 个一组到达（大关键帧之后的网络扎堆，还是解码线程停顿），尚未证实。组装器自己的关键帧重试（`rp-proto` `frame.rs`）只在丢包后运行，而 `lost` 为 0，所以它在这里不起作用。
-- 关闸的丢帧现在会在 stderr 上记录为 `rp-core: frame N dropped before decode (no free buffer, Q queued), is_idr Some(..); gated until the next IDR`。闸门关闭期间的后续丢帧只计数（`pool`），所以接收线程每个被接纳的关键帧最多记录一次。
+- 这些迟到丢帧是否正好丢掉了所请求的关键帧，以及帧为什么 4 个一组到达（大关键帧之后的网络扎堆，还是解码线程停顿），尚未证实。组装器自己的关键帧重试（`proto` `frame.rs`）只在丢包后运行，而 `lost` 为 0，所以它在这里不起作用。
+- 关闸的丢帧现在会在 stderr 上记录为 `engine: frame N dropped before decode (no free buffer, Q queued), is_idr Some(..); gated until the next IDR`。闸门关闭期间的后续丢帧只计数（`pool`），所以接收线程每个被接纳的关键帧最多记录一次。
 
 在实机上证实的方法：在 25 Mbps 下重跑静态画面加一次 Cross 按键（即 launch 那次运行）50 s。预期每秒 `dropped late 0`；除非先有一条被记录的池丢帧，否则 `gated` 为 0；第一秒之后 `idr-req` 为 0；`arrival->presented` 保持在 2-4 ms 左右。
 

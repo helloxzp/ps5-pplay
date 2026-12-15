@@ -46,7 +46,7 @@
 
 ## 管线
 
-`crates/rp-media/src/android/` 中现有的内容：
+`crates/media/src/android/` 中现有的内容：
 
 - **直接路径（默认）：** MediaCodec → SurfaceView 的 `ANativeWindow`。由合成器（compositor）缩放。
 - **GL 路径（流畅动态）：**
@@ -78,7 +78,7 @@ GL 路径内新增的部分：
 
 - 读取 `GL_VERSION`。低于 3.1 即不启用放大器。
 - 检查 `GL_EXT_disjoint_timer_query`。没有它就无法证明预算，所以不启用放大器，除非 `RP_MEDIA_UPSCALE=sgsr` 强制启用。
-- 编译并链接 SGSR 程序。失败即不启用放大器，并向 logcat 记录一次（tag `rp-media`）。保留二进制（`glGetProgramBinary`），这样串流时不必再次编译。
+- 编译并链接 SGSR 程序。失败即不启用放大器，并向 logcat 记录一次（tag `media`）。保留二进制（`glGetProgramBinary`），这样串流时不必再次编译。
 - 缓存结果，以 App 版本和系统版本为键（两者任一变化，驱动都可能变化）。预算失败（见“门槛”）写入同一份缓存结果。没有单独的失败存储。
 
 只有探测通过且没有记录过失败，设置里的开关才会显示，串流才会为放大而进入 GL 路径。
@@ -92,7 +92,7 @@ GL 路径内新增的部分：
 
 ## 门槛
 
-把门槛写成 `rp-media` 里一个与平台无关的纯函数：`fn(probe, format, stream, output, gpu_p95) -> Decision`，并做单元测试。Apple 的 MetalFX 规则（`apple/present.rs:127`）形状相同（SDR、放大、约 1 ms），也应该调用它。Apple 没有实时预算检查，因为它只测量过一次，在 M5 上约 1 ms。`DisplayCaps` 和 `rp-core` 门槛只存在于 `feature-specs.md` 中。以后把函数移过去只是挪一下文件。
+把门槛写成 `media` 里一个与平台无关的纯函数：`fn(probe, format, stream, output, gpu_p95) -> Decision`，并做单元测试。Apple 的 MetalFX 规则（`apple/present.rs:127`）形状相同（SDR、放大、约 1 ms），也应该调用它。Apple 没有实时预算检查，因为它只测量过一次，在 M5 上约 1 ms。`DisplayCaps` 和 `engine` 门槛只存在于 `feature-specs.md` 中。以后把函数移过去只是挪一下文件。
 
 只有以下条件全部成立时才运行 SGSR：
 
@@ -136,7 +136,7 @@ A/B 必须**两条路径用同一个时钟**。EGL 的显示送显时间和 Medi
 - `McSink` 新增：
   - `set_upscale(bool)`，行为与 `set_frame_generation`（`mod.rs:469`）相同。
   - `upscaler_available() -> bool`，从缓存的探测结果读取。
-  - 两者都通过 rp-ffi 暴露。
+  - 两者都通过 ffi 暴露。
 - `set_output_size(w, h)` 只在 `ANativeWindow_getWidth` 不够用时才存在（见“管线”）。
 - `RP_MEDIA_UPSCALE` 在 Android 上新增取值 `sgsr` 和 `off`。它与 Apple 读取 `metalfx` 的是同一个变量（`apple/present.rs:130`）。
 - 统计：
@@ -180,8 +180,8 @@ A/B 必须**两条路径用同一个时钟**。EGL 的显示送显时间和 Medi
 
 | 工作 | 负责方 |
 |---|---|
-| 各渲染遍、探测、输出尺寸、GPU 计时、门槛、A/B 脚本（`tools/`） | rp-media 会话 |
-| FFI 调用和统计 | rp-ffi 会话 |
+| 各渲染遍、探测、输出尺寸、GPU 计时、门槛、A/B 脚本（`tools/`） | media 会话 |
+| FFI 调用和统计 | ffi 会话 |
 | 设置开关、文案、许可证列表 | Android App 负责人 |
 | 设备运行、画面评判 | 在设备队列中拿到名额的人 |
 
@@ -190,8 +190,8 @@ A/B 必须**两条路径用同一个时钟**。EGL 的显示送显时间和 Medi
 第 3 到 6 步已写完。它们能构建，单元测试和 gates 通过。还没有在设备上运行过。第 1、2 步（A/B）和第 7 步（设备运行）在等设备。
 
 - `tools/android-glass/glass.py` 是 A/B 脚本。在串流开始前运行 `adb shell setprop debug.rp.framelog 1`，然后运行 `glass.py --seconds 30`。`debug.rp.upscale=sgsr|off` 强制这一遍。App 拿不到环境变量，所以用这些系统属性代替 `RP_MEDIA_*`。
-- 门槛是 `crates/rp-media/src/upscale.rs`，有单元测试。最终没有用 `LatencyHistogram`：它的 1 ms 分桶无法分辨 1 ms 的预算。
-- 这一遍在 `crates/rp-media/src/android/gl.rs`（`Upscaler`）中，纳入仓库的着色器在 `android/shaders/sgsr1.frag`。着色器有四处小补丁，列在其文件头中。
+- 门槛是 `crates/media/src/upscale.rs`，有单元测试。最终没有用 `LatencyHistogram`：它的 1 ms 分桶无法分辨 1 ms 的预算。
+- 这一遍在 `crates/media/src/android/gl.rs`（`Upscaler`）中，纳入仓库的着色器在 `android/shaders/sgsr1.frag`。着色器有四处小补丁，列在其文件头中。
 
 目前比上面的规格更简单：
 

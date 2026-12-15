@@ -126,7 +126,7 @@ struct DiagnosticsReportTests {
     }
 
     @Test func rustPathsAndClockTimesSurvive() {
-        let line = "io::Error at 12:30 in rp_core::engine: timed out"
+        let line = "io::Error at 12:30 in engine::engine: timed out"
         #expect(DiagnosticsReport.redact(line, secrets: []) == line)
     }
 }

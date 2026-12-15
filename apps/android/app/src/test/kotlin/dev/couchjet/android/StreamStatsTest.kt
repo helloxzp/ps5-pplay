@@ -1,9 +1,9 @@
 package dev.couchjet.android
 
 import java.util.Locale
-import uniffi.rp_ffi.EngineFix
-import uniffi.rp_ffi.EngineGrade
-import uniffi.rp_ffi.EngineStats
+import uniffi.couchjet_ffi.EngineFix
+import uniffi.couchjet_ffi.EngineGrade
+import uniffi.couchjet_ffi.EngineStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

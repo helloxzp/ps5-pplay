@@ -211,13 +211,13 @@ and [docs/protocol](docs/protocol).
 
 | Crate | Does |
 |---|---|
-| `rp-proto` | Discovery, registration, session and Takion protocol (no I/O) |
-| `rp-net` | Sockets and packet priority |
-| `rp-core` | Session engine, threads, adaptive bitrate, reconnect |
-| `rp-media` | Video decode and presentation (VideoToolbox + Metal, MediaCodec), frame generation |
-| `rp-audio`, `rp-mic` | Game audio out, microphone in |
-| `rp-ffi` | Swift and Kotlin bindings (UniFFI) |
-| `rp-psn` | PlayStation Network sign-in and internet play |
+| `proto` | Discovery, registration, session and Takion protocol (no I/O) |
+| `net` | Sockets and packet priority |
+| `engine` | Session engine, threads, adaptive bitrate, reconnect |
+| `media` | Video decode and presentation (VideoToolbox + Metal, MediaCodec), frame generation |
+| `audio`, `mic` | Game audio out, microphone in |
+| `ffi` | Swift and Kotlin bindings (UniFFI) |
+| `psn` | PlayStation Network sign-in and internet play |
 
 ### Build from source
 
@@ -229,7 +229,7 @@ cd apps/apple && xcodegen generate && cd ../..
 xcodebuild -project apps/apple/Couchjet.xcodeproj -scheme Couchjet build
 ```
 
-There's also a command-line client: `cargo run -p rp-cli -- play <ip> <regist-file>`
+There's also a command-line client: `cargo run -p cli -- play <ip> <regist-file>`
 (`rp rest` puts a console into rest mode).
 
 ## License

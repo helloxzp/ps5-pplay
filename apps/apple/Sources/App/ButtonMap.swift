@@ -39,7 +39,7 @@ enum PSButton: String, CaseIterable, Sendable {
     case stickUp, stickDown, stickLeft, stickRight
     case off
 
-    /// rp-proto controller.rs BUTTON_* bits; 0 for the triggers and stick directions, which
+    /// proto controller.rs BUTTON_* bits; 0 for the triggers and stick directions, which
     /// are analog (`ButtonMap.state(for:)`).
     var bit: UInt32 {
         switch self {

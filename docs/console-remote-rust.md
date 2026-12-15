@@ -17,8 +17,8 @@ flowchart LR
   end
 ```
 
-- `FramePresentationScheduler` 对应 `rp-media/src/pace.rs` 的 `LinkPacer`。按理想帧周期累积目标，保留 90Hz 显示 60 FPS 时的半刷新余量。长时间落后时重新定位。重复或非有限的回调时间不推进队列。
-- `TPresentationFrameRateEstimator` 对应 `rp-media/src/presentation.rs`。调度采用解码到达时间。诊断基于 Metal 报告的显示时间，计入生成帧，排除只重绘菜单的帧。连续间隔超过 500ms 时重新开始统计窗口，因而极长停顿应结合丢帧计数分析。
+- `FramePresentationScheduler` 对应 `media/src/pace.rs` 的 `LinkPacer`。按理想帧周期累积目标，保留 90Hz 显示 60 FPS 时的半刷新余量。长时间落后时重新定位。重复或非有限的回调时间不推进队列。
+- `TPresentationFrameRateEstimator` 对应 `media/src/presentation.rs`。调度采用解码到达时间。诊断基于 Metal 报告的显示时间，计入生成帧，排除只重绘菜单的帧。连续间隔超过 500ms 时重新开始统计窗口，因而极长停顿应结合丢帧计数分析。
 - `RP_STATS_LOG=1` 的 `display` 行报告最近完整窗口 FPS、累计最小值、最大值和窗口数。玻璃延迟 P50/P95 使用现有一秒直方图，桶宽 1ms，只计带解码时间的原始视频帧。FPS 窗口与直方图窗口不保证对齐。面板原有的提交帧率仍保留。
 - macOS 默认走 direct。选择 `RP_MEDIA_PRESENT=link` 才会进入 DisplayLink 调度，当前这条路径不执行插帧。隐藏时清理旧队列，恢复时主动唤醒，避免等待轮询超时。
 
@@ -27,10 +27,10 @@ flowchart LR
 用有权使用的 H.265 Annex-B 录像替换路径，分别运行 30、60 FPS。用 `screen max` 检查窗口位置，另用显示回调确认刷新间隔。测试帧率切换和 90Hz 用模拟时钟。
 
 ```sh
-cargo test -p rp-media --lib link_
-cargo test -p rp-media --lib presentation::
+cargo test -p media --lib link_
+cargo test -p media --lib presentation::
 RP_MEDIA_MAX_DRAWABLES=3 RP_MEDIA_PRESENT=link RP_MEDIA_LINK_FPS=120:120:120 \
-  cargo run --release -p rp-media --example play_clip -- clip.h265 --fps 60 --seconds 15
+  cargo run --release -p media --example play_clip -- clip.h265 --fps 60 --seconds 15
 ```
 
 另加 `--hide-at 3 --show-at 5` 验证恢复。对比时保留 submitted、presented、on_glass、glass_zero、dropped 及 skipped_hidden。dropped 为零仍可能有窗口关闭时未报告的帧或显示时间戳为零的帧。
@@ -62,8 +62,8 @@ Metal 路径在 `midpoint.metal` 中从中点向两侧对称搜索，按 4、2�
 | --- | --- | --- |
 | FrameInterpolator、VTMetalTimingBridge | apple/framegen.rs、motion.rs 和现有 HUD 保护 | 以真实游戏录制检查快速横移、文字轮廓和场景切换 |
 | HDRSpatialScaler、纹理缓存 | upscale.rs、Apple Metal 渲染器 | 在相同输入上对比 HDR 亮度、静态文字和每帧 GPU 时间 |
-| TAudioPlayer、PCMResampler | rp-audio 与平台播放后端 | 注入已知 ppm 偏移，记录队列深度、欠载和恢复时间 |
-| 拥塞控制、FEC、控制器反馈 | rp-proto、rp-core、rp-net | 用录制轨迹验证丢包和乱序恢复，再单独做实机输入验证 |
+| TAudioPlayer、PCMResampler | audio 与平台播放后端 | 注入已知 ppm 偏移，记录队列深度、欠载和恢复时间 |
+| 拥塞控制、FEC、控制器反馈 | proto、engine、net | 用录制轨迹验证丢包和乱序恢复，再单独做实机输入验证 |
 
 ## 第三阶段 · Wi-Fi 跨帧乱序与 UDP 接收容量
 
@@ -85,7 +85,7 @@ flowchart TD
 - 会话建立时用协商码率和探测 RTT 估算接收容量。按 350ms 加两次 RTT 的数据量留两倍空间，目标限制在 4～8MiB，被拒绝时逐档回退。已足够大的套接字不缩小。接收容量不等于播放缓存。
 - 原有拥塞报告继续按 200ms 周期发送。保持现有持续丢包降档机制，避免一次短暂抖动触发重连。未更改 PS5 协议、码率上限、音频策略和 Wi-Fi 系统配置。
 - 在 `RP_STATS_LOG=1` 下检查 SO_RCVBUF 的 target、requested 和 actual（字节）。requested 为零表示沿用已有容量。每秒的 reordered 统计跨帧后仍拼好的帧，fec 统计经校验恢复且被接纳的帧。两者可能重叠。corrupt 和 concealed 用于区分损坏和参考链受影响的帧。网络 RTT、组帧时间和显示延迟要分别比较。
-- `cargo test -p rp-core --lib stream::media_rx` 覆盖延后包、时限、容量、序号回绕和音频直通。`cargo test -p rp-bench` 验证回放一致性和热路径无分配。固定 H.264 用例新增 9 次 Poll 记录，组帧总时间仍为 670336 微秒。此用例没有跨帧恢复，收益要用专门的乱序用例或实机日志判断。
+- `cargo test -p engine --lib stream::media_rx` 覆盖延后包、时限、容量、序号回绕和音频直通。`cargo test -p bench` 验证回放一致性和热路径无分配。固定 H.264 用例新增 9 次 Poll 记录，组帧总时间仍为 670336 微秒。此用例没有跨帧恢复，收益要用专门的乱序用例或实机日志判断。
 
 ## 第四阶段 · 120Hz 插帧延迟
 

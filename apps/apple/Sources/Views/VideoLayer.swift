@@ -5,7 +5,7 @@ import QuartzCore
 import SwiftUI
 
 /// The layer the engine draws the game into. One per stream window, made before connecting so
-/// its address can go to the engine; the engine retains it too (rp-media `VtMetalSink`), and sets
+/// its address can go to the engine; the engine retains it too (media `VtMetalSink`), and sets
 /// its pixel format, colour space and device itself. The view keeps its size and scale current.
 @MainActor
 final class VideoLayer {
@@ -27,7 +27,7 @@ final class VideoLayer {
 }
 
 #if os(macOS)
-/// The SF Symbols the overlay draws, drawn here once each in white and handed to rp-media
+/// The SF Symbols the overlay draws, drawn here once each in white and handed to media
 /// (`overlay_set_image`), which tints them.
 /// In full screen, the game window keeps the menu bar and the Dock hidden even with the pointer
 /// at the top edge: the menu bar slid down over the picture (seen 2026-12-13) and took it off
@@ -156,7 +156,7 @@ struct VideoLayerView: PlatformViewWrapper {
     var fit = PictureFit.fit
     /// A pinch on top of it (iPad and iPhone).
     var zoom = PictureZoom.none
-    /// Drawn into the picture by rp-media (`OverlayState.json`).
+    /// Drawn into the picture by media (`OverlayState.json`).
     var overlay = ""
     #if os(macOS)
     /// A click on the picture, not on the overlay's buttons.
@@ -185,12 +185,12 @@ struct VideoLayerView: PlatformViewWrapper {
         var generatedFrames = false { didSet { applyGeneratedFrames() } }
         var deband = false { didSet { metal.setValue(deband, forKey: "rpDeband") } }
         var chroma = false { didSet { metal.setValue(chroma, forKey: "rpChroma") } }
-        /// `PictureColor.layerCode`s, for SDR and HDR streams; rp-media reads the one that applies.
+        /// `PictureColor.layerCode`s, for SDR and HDR streams; media reads the one that applies.
         var color = 0 { didSet { metal.setValue(color, forKey: "rpColor") } }
         var hdrColor = 0 { didSet { metal.setValue(hdrColor, forKey: "rpColorHdr") } }
         /// The playback buffer's depth in milliseconds (`LatencyMode.bufferMs`).
         var buffer = 0 { didSet { metal.setValue(buffer, forKey: "rpBuffer") } }
-        /// What rp-media draws into the picture (`OverlayState`), as JSON; empty for nothing.
+        /// What media draws into the picture (`OverlayState`), as JSON; empty for nothing.
         var overlay = "" { didSet { if overlay != oldValue { overlaySetState(json: overlay) } } }
         var superResolution = SuperResolution.off { didSet { if superResolution != oldValue { place() } } }
         var superSampling = SuperSampling.off { didSet { if superSampling != oldValue { place() } } }
@@ -302,23 +302,23 @@ struct VideoLayerView: PlatformViewWrapper {
         }
 
         /// The engine generates frames only while the game renders 30 pictures a second, one
-        /// between each two (rp-media `framegen.rs`), so the display has to show 60: any
+        /// between each two (media `framegen.rs`), so the display has to show 60: any
         /// display of 60 Hz and up will do.
         private func applyGeneratedFrames() {
             let refresh = window?.display?.maximumFramesPerSecond ?? 60
-            // The engine lays its slots on this display's refresh (rp-media `framegen.rs`).
+            // The engine lays its slots on this display's refresh (media `framegen.rs`).
             metal.setValue(Double(refresh), forKey: "rpRefresh")
             metal.setValue(generatedFrames && refresh >= GeneratedFramesReach.minRefresh, forKey: "rpFrameGen")
         }
 
-        /// The engine reads these keys from the layer on every frame (rp-media `present.rs` and
+        /// The engine reads these keys from the layer on every frame (media `present.rs` and
         /// `framegen.rs`): `rpSharpen` here, `rpUpscale`, `rpFrameGen`, `rpDeband` and `rpChroma` above.
         @objc private func applySharpen() {
             metal.setValue(window?.onBuiltInDisplay == true ? sharpen.rawValue : 0, forKey: "rpSharpen")
         }
 
         #if os(macOS)
-        // The pointer, for the overlay rp-media draws into the picture: in the view's points
+        // The pointer, for the overlay media draws into the picture: in the view's points
         // from its top left. A click on one of its buttons stays with it.
         override func updateTrackingAreas() {
             super.updateTrackingAreas()

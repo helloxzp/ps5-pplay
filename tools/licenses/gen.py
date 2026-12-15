@@ -3,7 +3,7 @@
 
 Run from the repo root after a dependency change: `python3 tools/licenses/gen.py`.
 
-Rust crates linked into rp-ffi come from `cargo tree` per app target, with each crate's own
+Rust crates linked into ffi come from `cargo tree` per app target, with each crate's own
 licence files from its source package. Packages that share an identical licence text are
 grouped, so the file stays small. Sparkle (Mac only) and the Android libraries are listed by
 hand below; update them when apps/apple/project.yml or the Android build changes.
@@ -35,10 +35,10 @@ def run(args):
 
 
 def shipped_crates():
-    """{(name, version): set of platforms} for crates linked into rp-ffi, workspace excluded."""
+    """{(name, version): set of platforms} for crates linked into ffi, workspace excluded."""
     crates = {}
     for triple, platform in TARGETS.items():
-        out = run(["cargo", "tree", "-p", "rp-ffi", "--locked", "--target", triple,
+        out = run(["cargo", "tree", "-p", "ffi", "--locked", "--target", triple,
                    "-e", "normal,no-proc-macro", "--prefix", "none", "-f", "{p}"])
         for line in out.splitlines():
             parts = line.split()

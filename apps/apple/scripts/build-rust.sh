@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust engine (rp-ffi) for the Xcode target's architectures and refreshes the
+# Builds the Rust engine (ffi) for the Xcode target's architectures and refreshes the
 # UniFFI Swift bindings in Generated/. Runs as a pre-build phase; cargo keeps it incremental.
 # Bindings and the archive are only rewritten when they change, so Xcode doesn't recompile or
 # relink on every build. Paths with spaces are not supported (word-split ARCHS/LIBS loop).
@@ -40,24 +40,24 @@ for ARCH in ${ARCHS:-arm64}; do
     iphonesimulator/arm64) TRIPLE=aarch64-apple-ios-sim ;;
     *) echo "error: unsupported platform/arch ${PLATFORM_NAME:-macosx}/$ARCH" >&2; exit 1 ;;
   esac
-  cargo build --locked --manifest-path "$ROOT/Cargo.toml" -p rp-ffi --lib $FLAG --target "$TRIPLE"
-  LIBS="$LIBS $CARGO_TARGET_DIR/$TRIPLE/$PROFILE/librp_ffi.a"
+  cargo build --locked --manifest-path "$ROOT/Cargo.toml" -p ffi --lib $FLAG --target "$TRIPLE"
+  LIBS="$LIBS $CARGO_TARGET_DIR/$TRIPLE/$PROFILE/libcouchjet_ffi.a"
 done
 # One universal (or single-arch) archive at a fixed path for the linker.
 # shellcheck disable=SC2086
-lipo -create $LIBS -output "$OUT/librp_ffi.a.tmp"
-if cmp -s "$OUT/librp_ffi.a.tmp" "$OUT/librp_ffi.a"; then
-  rm "$OUT/librp_ffi.a.tmp"
+lipo -create $LIBS -output "$OUT/libcouchjet_ffi.a.tmp"
+if cmp -s "$OUT/libcouchjet_ffi.a.tmp" "$OUT/libcouchjet_ffi.a"; then
+  rm "$OUT/libcouchjet_ffi.a.tmp"
 else
-  mv "$OUT/librp_ffi.a.tmp" "$OUT/librp_ffi.a"
+  mv "$OUT/libcouchjet_ffi.a.tmp" "$OUT/libcouchjet_ffi.a"
 fi
 
 FIRST_LIB="$(echo $LIBS | cut -d' ' -f1)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-cargo run --locked --quiet --manifest-path "$ROOT/Cargo.toml" -p rp-ffi --features cli --bin uniffi-bindgen -- \
+cargo run --locked --quiet --manifest-path "$ROOT/Cargo.toml" -p ffi --features cli --bin uniffi-bindgen -- \
   generate "$FIRST_LIB" --language swift --out-dir "$TMP"
 mkdir -p "$APP/Generated"
-for F in rp_ffi.swift rp_ffiFFI.h rp_ffiFFI.modulemap; do
+for F in couchjet_ffi.swift couchjet_ffiFFI.h couchjet_ffiFFI.modulemap; do
   cmp -s "$TMP/$F" "$APP/Generated/$F" || cp "$TMP/$F" "$APP/Generated/$F"
 done

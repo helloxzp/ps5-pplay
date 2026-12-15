@@ -33,7 +33,7 @@ final class SignInFile: PsnTokenStore, Sendable {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// The refresh token and account ID, for an exported settings file. The blob is rp-psn's
+    /// The refresh token and account ID, for an exported settings file. The blob is psn's
     /// (`Tokens::to_blob`): version 1 JSON.
     var exported: (refreshToken: String, accountID: String)? {
         guard let data = try? load(), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

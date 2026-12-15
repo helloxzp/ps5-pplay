@@ -9,7 +9,7 @@ import CoreAudio
 import UIKit
 #endif
 
-/// Runs a stream through the Rust engine (`crates/rp-ffi`) and turns its events into the app's
+/// Runs a stream through the Rust engine (`crates/ffi`) and turns its events into the app's
 /// `SessionEvent`s. One instance per stream.
 final class EngineSessionRunner: Sendable {
     private let stream: EngineStream
@@ -463,7 +463,7 @@ private final class EventRelay: EngineEvents, Sendable {
         return NetCheck(grade: grade, fix: fix, advice: advice(engine, fix: fix))
     }
 
-    /// The engine's sentence (rp-core netcheck.rs) in the app's language. The engine writes it in
+    /// The engine's sentence (engine netcheck.rs) in the app's language. The engine writes it in
     /// English; only the great verdict carries more than the fix, the link (in its wording) and
     /// the round trip.
     private static func advice(_ engine: EngineNetCheck, fix: NetCheck.Fix) -> String {
@@ -518,7 +518,7 @@ private final class EventRelay: EngineEvents, Sendable {
         case .remotePlayOff: EngineError.remotePlayOff(c.name, c.model)
         case .connectionLost: EngineError.connectionLost(c.name)
         // A few of the engine's messages are written for the person and say what to do next
-        // (rp-core engine/remote.rs and policy.rs, rp-ffi remote.rs): those show as they are.
+        // (engine engine/remote.rs and policy.rs, ffi remote.rs): those show as they are.
         case let .other(message) where personFacing.contains(where: message.hasPrefix): EngineMessage(message: message)
         case let .other(message): logged("Engine failure", message, EngineError.startFailed(c.name))
         }
@@ -536,7 +536,7 @@ struct EngineMessage: LocalizedError {
 }
 
 /// Keys from pairing, in `<Pairing.keysDirectory>/<mac>.regist`. Rust reads the files
-/// (`rp_core::RegistFile`, through `consoleKeys`).
+/// (`engine::RegistFile`, through `consoleKeys`).
 struct RegistKeys: Sendable {
     let registKey: Data
     let rpKey: Data

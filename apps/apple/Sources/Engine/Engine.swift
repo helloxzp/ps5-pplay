@@ -1,7 +1,7 @@
 import os
 import SwiftUI
 
-/// What the UI needs from the Rust engine. `rp-ffi` (UniFFI) will provide the real
+/// What the UI needs from the Rust engine. `ffi` (UniFFI) will provide the real
 /// implementation; until then `MockEngine` stands in so the shell can be built and judged.
 protocol RemotePlayEngine: Sendable {
     func discover() async throws -> [Console]

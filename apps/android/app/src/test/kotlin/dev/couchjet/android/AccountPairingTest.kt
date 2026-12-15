@@ -4,8 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.rp_ffi.PsnLinkedConsole
-import uniffi.rp_ffi.PsnPairingException
+import uniffi.couchjet_ffi.PsnLinkedConsole
+import uniffi.couchjet_ffi.PsnPairingException
 
 class AccountPairingTest {
     private val linked = PsnLinkedConsole("duid", "Den", true)

@@ -13,10 +13,10 @@ flowchart TB
   end
 
   subgraph Engine["Rust engine (static lib / .so / xcframework)"]
-    FFI["rp-ffi<br/>UniFFI bindings: commands in, events out"]
-    CORE["rp-core<br/>session orchestration, pacing, adaptive bitrate, stats"]
-    PROTO["rp-proto (sans-IO)<br/>discovery · regist · session · takion · crypto · FEC"]
-    NET["rp-net<br/>UDP/TCP sockets, real-time threads"]
+    FFI["ffi<br/>UniFFI bindings: commands in, events out"]
+    CORE["engine<br/>session orchestration, pacing, adaptive bitrate, stats"]
+    PROTO["proto (sans-IO)<br/>discovery · regist · session · takion · crypto · FEC"]
+    NET["net<br/>UDP/TCP sockets, real-time threads"]
     subgraph PAL["Platform layer (one impl per OS, selected at compile time)"]
       DEC["VideoSink: decode<br/>VideoToolbox · MediaCodec · D3D11VA · VAAPI/Vulkan Video/NVDEC"]
       PRE["VideoSink: present<br/>Metal · MediaCodec→Surface · D3D11 · Vulkan"]
@@ -60,24 +60,24 @@ flowchart LR
 - **后果：** 大约 3 套轻薄 UI（每套约 1–2k 行：主机列表、配对（pairing）、设置面板、浮层）。所有协议、媒体和延迟逻辑只用 Rust 写一次。
 
 ### ADR-2 无 IO（sans-IO）协议 crate
-- **决策：** `rp-proto` 只包含纯状态机：输入字节，输出字节和事件，外加一个显式时钟。它没有 socket、线程，也不调用 `std::time::Instant::now()`。`discovery.rs` 目前会做 I/O，将拆分为 `discovery`（编解码）和 `rp-net`（socket）。
+- **决策：** `proto` 只包含纯状态机：输入字节，输出字节和事件，外加一个显式时钟。它没有 socket、线程，也不调用 `std::time::Instant::now()`。`discovery.rs` 目前会做 I/O，将拆分为 `discovery`（编解码）和 `net`（socket）。
 - **原因：** 测试可确定复现；可以对每个解析器做模糊测试；可以从 pcap 回放（replay）抓到的会话（session），离线复现卡顿问题；同一份代码不加修改即可在 iOS 和 Android 上运行。
-- **Socket：** 引擎接管 socket 时由 `rp-net` 应用 socket 策略。无论谁绑定 socket（局域网由 `rp-core`，打洞得到的 PSN socket 由 `rp-psn`），引擎都在同一处接管它（`engine.rs` 的串流建立），并在那里应用 `rp-net` 的策略（`mark_stream_socket`、`set_dont_fragment`、`tunnel_interface`、`on_physical_lan`）。状态机不关心 socket 从哪来，因为 PSN 远程游玩会打洞出一个 UDP socket，随后它就成为 Takion socket。
+- **Socket：** 引擎接管 socket 时由 `net` 应用 socket 策略。无论谁绑定 socket（局域网由 `engine`，打洞得到的 PSN socket 由 `psn`），引擎都在同一处接管它（`engine.rs` 的串流建立），并在那里应用 `net` 的策略（`mark_stream_socket`、`set_dont_fragment`、`tunnel_interface`、`on_physical_lan`）。状态机不关心 socket 从哪来，因为 PSN 远程游玩会打洞出一个 UDP socket，随后它就成为 Takion socket。
 
 ### ADR-2b 协议可插拔：通用接口包，每个协议一个包（2026-12-16）
-- **背景：** 除了 PlayStation 的 Remote Play，还要接 PC 的 GameStream（Moonlight 讲的协议）。原先 App 直接依赖 `rp-core`、`rp-proto`、`rp-psn` 三个包，游戏窗口用到的事件、统计、手柄状态也都是这三个包里的类型，第二个协议只能反过来依赖 PlayStation 的包。
+- **背景：** 除了 PlayStation 的 Remote Play，还要接 PC 的 GameStream（Moonlight 讲的协议）。原先 App 直接依赖 `engine`、`proto`、`psn` 三个包，游戏窗口用到的事件、统计、手柄状态也都是这三个包里的类型，第二个协议只能反过来依赖 PlayStation 的包。
 - **决策：**
-  - `rp-session`：零依赖的通用接口。`Stream`（停止、手柄、声音、换画面、休眠、是什么机器）、`SessionEvent`、`SessionStats`、`SessionError`、`EventSink`、`Picture`、手柄状态（`controller`）、震动和扳机效果（`feedback`）、连接评级（`netcheck`）。游戏窗口、手柄和声音只认它。
-  - `rp-playstation`：PlayStation 的唯一入口包。根上是会话引擎（`rp-core`），`proto` 是线上协议（`rp-proto`），`psn` 是账号和公网（`rp-psn`）。App 只依赖这一个包。
-  - `rp-gamestream`：GameStream，同样实现 `rp-session` 的接口，不依赖任何 PlayStation 的包。
-  - `rp-net`、`rp-media`、`rp-audio` 两边共用。
-- **没有合并成一个 crate：** `rp-proto`、`rp-core`、`rp-psn` 仍是三个 crate，躲在入口包后面。无 IO 的边界（ADR-2）由编译器守着，合并成一个 crate 就只剩约定了；三者的模块名也有冲突（`stream`、`session`、`mic`）。
+  - `session`：零依赖的通用接口。`Stream`（停止、手柄、声音、换画面、休眠、是什么机器）、`SessionEvent`、`SessionStats`、`SessionError`、`EventSink`、`Picture`、手柄状态（`controller`）、震动和扳机效果（`feedback`）、连接评级（`netcheck`）。游戏窗口、手柄和声音只认它。
+  - `playstation`：PlayStation 的唯一入口包。根上是会话引擎（`engine`），`proto` 是线上协议（`proto`），`psn` 是账号和公网（`psn`）。App 只依赖这一个包。
+  - `gamestream`：GameStream，同样实现 `session` 的接口，不依赖任何 PlayStation 的包。
+  - `net`、`media`、`audio` 两边共用。
+- **没有合并成一个 crate：** `proto`、`engine`、`psn` 仍是三个 crate，躲在入口包后面，目录也在它里面（`crates/playstation/proto`、`engine`、`psn`）。无 IO 的边界（ADR-2）由编译器守着，合并成一个 crate 就只剩约定了；三者的模块名也有冲突（`stream`、`session`、`mic`）。
 - **各协议自己管的：** 怎么发现、配对、启动一条串流，差别太大，不抽象。每个协议给 App 一个启动函数，返回 `Arc<dyn Stream>`。
-- **已知不纯的地方：** `rp-session::feedback` 里还留着 Remote Play 的两个载荷解析函数（`Rumble::parse`、`TriggerEffects::parse`）和把触觉音频转成震动的 `HapticsRumble`；`SessionEvent::PasscodeNeeded`、`SessionError::RemotePlayOff` 是 PlayStation 才有的。等 GameStream 的串流写出来，再按它实际需要的样子调整。
-- **谁依赖什么：** `rp-app`、`rp-ffi`、`rp-cli`、`rp-bench` 都只通过 `rp-playstation` 用 PlayStation 的东西。`rp-mic` 例外，仍直接依赖 `rp-proto`：它只要麦克风的打包格式，在入口包的下面，让它依赖整个引擎是倒挂。
+- **已知不纯的地方：** `session::feedback` 里还留着 Remote Play 的两个载荷解析函数（`Rumble::parse`、`TriggerEffects::parse`）和把触觉音频转成震动的 `HapticsRumble`；`SessionEvent::PasscodeNeeded`、`SessionError::RemotePlayOff` 是 PlayStation 才有的。等 GameStream 的串流写出来，再按它实际需要的样子调整。
+- **谁依赖什么：** `app`、`ffi`、`cli`、`bench` 都只通过 `playstation` 用 PlayStation 的东西。`mic` 例外，仍直接依赖 `proto`：它只要麦克风的打包格式，在入口包的下面，让它依赖整个引擎是倒挂。
 
 ### ADR-3 热路径上不用异步运行时
-- **决策：** 媒体和输入路径使用专用的操作系统线程加 SPSC 环形缓冲区。控制面（注册（registration）HTTP、会话握手（handshake）、以后的 PSN 打洞）如果划算，可以用一个小型异步运行时；这一点等 `rp-net` 扩展时再定。
+- **决策：** 媒体和输入路径使用专用的操作系统线程加 SPSC 环形缓冲区。控制面（注册（registration）HTTP、会话握手（handshake）、以后的 PSN 打洞）如果划算，可以用一个小型异步运行时；这一点等 `net` 扩展时再定。
 - **原因：** 异步执行器会在我们以微秒计的地方引入调度抖动（jitter）和唤醒延迟，而且无法为单个任务设置实时线程优先级。
 
 ### ADR-4 平台层在编译期选定，零拷贝由结构保证
@@ -98,8 +98,8 @@ flowchart LR
 - **Android：** 串流（stream）期间持有 `WIFI_MODE_FULL_LOW_LATENCY` WifiLock，会话使用前台服务，发现时持有组播锁。
 
 ### ADR-6 延迟是一项被测试的属性
-- **决策：** 由 `rp-bench` 测试工具把录制的会话按 rx → 前向纠错（FEC）→ 解码 → 送显的流程回放。CI 以确定性的分阶段计数器（内存分配、拷贝、队列深度、丢帧数）作为门禁，这样在共享 runner 上不会时好时坏。墙钟 p50/p99 数据来自专用机器，回退超过 10% 会阻止发布。
-- **状态（串流 PR 6，2026-12）：** 第一阶段已完成。`rp-bench count` 把一份录制（recording）（`rp play --record`，只含解密后的媒体，绝不含密钥）通过 `MediaRx`（rx → FEC → 组装、关键帧请求和损坏请求）回放，CI 以一份带种子的合成录制对照黄金计数器做门禁，并对 `av` 和 `poll` 做零分配检查。尚未完成：解码和送显（`rp-bench decode`）、队列深度，以及专用机器上的墙钟数据。见 `docs/stream-design.md` §8 和 §17。
+- **决策：** 由 `bench` 测试工具把录制的会话按 rx → 前向纠错（FEC）→ 解码 → 送显的流程回放。CI 以确定性的分阶段计数器（内存分配、拷贝、队列深度、丢帧数）作为门禁，这样在共享 runner 上不会时好时坏。墙钟 p50/p99 数据来自专用机器，回退超过 10% 会阻止发布。
+- **状态（串流 PR 6，2026-12）：** 第一阶段已完成。`bench count` 把一份录制（recording）（`rp play --record`，只含解密后的媒体，绝不含密钥）通过 `MediaRx`（rx → FEC → 组装、关键帧请求和损坏请求）回放，CI 以一份带种子的合成录制对照黄金计数器做门禁，并对 `av` 和 `poll` 做零分配检查。尚未完成：解码和送显（`bench decode`）、队列深度，以及专用机器上的墙钟数据。见 `docs/stream-design.md` §8 和 §17。
 
 ## 4. 平台矩阵
 
@@ -113,9 +113,9 @@ flowchart LR
 | 分发方式 | 直接分发 / 公证 | TestFlight → 见 ADR-5 | Play / APK | 直接分发 | Flatpak |
 
 ## 5. 构建顺序
-1. `rp-proto`：发现 ✅ → 拆分为无 IO → 注册 → 会话握手 → Takion → FEC。
-2. `rp-cli stream --dump out.h265`：第一个端到端里程碑，无 UI，原始视频写入磁盘。
-3. `rp-media`（macOS）：在一个裸窗口里跑 VideoToolbox → Metal。拿到第一批延迟数据。
-4. `rp-ffi` + SwiftUI 外壳层，同时得到 Mac 和 iPad 版本。
+1. `proto`：发现 ✅ → 拆分为无 IO → 注册 → 会话握手 → Takion → FEC。
+2. `cli stream --dump out.h265`：第一个端到端里程碑，无 UI，原始视频写入磁盘。
+3. `media`（macOS）：在一个裸窗口里跑 VideoToolbox → Metal。拿到第一批延迟数据。
+4. `ffi` + SwiftUI 外壳层，同时得到 Mac 和 iPad 版本。
 5. Android：MediaCodec + Compose。
 6. Windows 和 Linux 外壳层。

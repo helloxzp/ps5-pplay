@@ -11,8 +11,8 @@ import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import uniffi.rp_ffi.EngineEvent
-import uniffi.rp_ffi.keepPanics
+import uniffi.couchjet_ffi.EngineEvent
+import uniffi.couchjet_ffi.keepPanics
 
 /**
  * What Settings › Help › Copy report puts on the clipboard: the app and system versions, the
@@ -207,7 +207,7 @@ object Diagnostics {
 }
 
 /**
- * The last crash, kept on this phone for the report: the engine's panic message (rp-ffi
+ * The last crash, kept on this phone for the report: the engine's panic message (ffi
  * `keepPanics`), the Kotlin stack of an uncaught exception, and the system's record of how the
  * app last died (ApplicationExitInfo). Nothing is sent anywhere.
  */

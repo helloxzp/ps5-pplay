@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// Glue between the setup sheets and `rp-ffi`'s pairing calls. All logic (sign-in exchange,
+/// Glue between the setup sheets and `ffi`'s pairing calls. All logic (sign-in exchange,
 /// registration, saving keys) lives in Rust; this only picks threads, paths and wording.
 enum Pairing {
     /// Where pairing keys live; `RegistKeys.load` reads the same place.

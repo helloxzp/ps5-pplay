@@ -75,16 +75,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.rp_ffi.PairingException
-import uniffi.rp_ffi.PsnPairingException
-import uniffi.rp_ffi.pairConsole
-import uniffi.rp_ffi.pairConsolePsn
-import uniffi.rp_ffi.psnLoginUrl
-import uniffi.rp_ffi.psnRedirectUrl
-import uniffi.rp_ffi.psnSignIn
+import uniffi.couchjet_ffi.PairingException
+import uniffi.couchjet_ffi.PsnPairingException
+import uniffi.couchjet_ffi.pairConsole
+import uniffi.couchjet_ffi.pairConsolePsn
+import uniffi.couchjet_ffi.psnLoginUrl
+import uniffi.couchjet_ffi.psnRedirectUrl
+import uniffi.couchjet_ffi.psnSignIn
 
 /**
- * Glue between the setup sheet and `rp-ffi`'s pairing calls, as `Pairing.swift` on Apple. All
+ * Glue between the setup sheet and `ffi`'s pairing calls, as `Pairing.swift` on Apple. All
  * logic (sign-in exchange, registration, saving keys) is in Rust; this picks threads, paths
  * and wording. Keys land in `files/keys`, where the stream screen reads them; pairing never
  * overwrites a console's existing keys (Rust renames them to `.regist.bak`).

@@ -5,8 +5,8 @@
 它只扣下那些从解码器从未收到的图像做预测的帧。关键帧只是在这种情况持续太久时的
 后备手段。
 
-代码：`crates/rp-proto/src/hevc.rs`（读取器）、`crates/rp-proto/src/frame.rs`
-（`FrameAssemblerConfig::conceal_loss`）、`crates/rp-core/src/stream/ref_gate.rs`（`RefGate`），以及
+代码：`crates/playstation/proto/src/hevc.rs`（读取器）、`crates/playstation/proto/src/frame.rs`
+（`FrameAssemblerConfig::conceal_loss`）、`crates/playstation/engine/src/stream/ref_gate.rs`（`RefGate`），以及
 它在 `MediaRx` 帧路径中的挂接点。
 
 ## 主机在收到丢包报告后做什么
@@ -28,7 +28,7 @@
 - 往返时间更长时（Wi-Fi），在主机反应之前可能有更多帧仍在使用丢失的
   图像。
 
-那次采集的片段 `crates/rp-proto/testdata/phase0_cut.h265` 驱动着这些测试。
+那次采集的片段 `crates/playstation/proto/testdata/phase0_cut.h265` 驱动着这些测试。
 
 ## 放行规则
 
@@ -122,7 +122,7 @@
 跟踪开启时：短期参考没有全部交付的帧、解码器会以不同方式推导
 POC 的帧，以及丢包后带长期参考的帧。
 跟踪关闭时：丢包后的任何非 IRAP 帧。因此，解码器自身的失败路径（解码失败，然后需要关键帧）仍然
-意味着真正的解码器故障，而不是缺少参考帧。解码器一侧（rp-media）
+意味着真正的解码器故障，而不是缺少参考帧。解码器一侧（media）
 没有改动。
 
 ## 后备开关

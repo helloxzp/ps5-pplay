@@ -1,7 +1,7 @@
 package dev.couchjet.android
 
-import uniffi.rp_ffi.NetworkCheck
-import uniffi.rp_ffi.NetworkMapping
+import uniffi.couchjet_ffi.NetworkCheck
+import uniffi.couchjet_ffi.NetworkMapping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test

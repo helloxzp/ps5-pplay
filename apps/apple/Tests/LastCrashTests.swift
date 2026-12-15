@@ -13,8 +13,8 @@ struct LastCrashTests {
     }
 
     @Test func panicFileReadsAsTwoLines() {
-        let text = LastCrash.panicText("at=0\nthread=engine\nlocation=rp-core/src/engine.rs:42\nmessage=bad = frame\n")
-        #expect(text == "Engine panicked, 1970-01-01T00:00:00Z, thread engine at rp-core/src/engine.rs:42\n  bad = frame")
+        let text = LastCrash.panicText("at=0\nthread=engine\nlocation=engine/src/engine.rs:42\nmessage=bad = frame\n")
+        #expect(text == "Engine panicked, 1970-01-01T00:00:00Z, thread engine at engine/src/engine.rs:42\n  bad = frame")
     }
 
     @Test func framesFollowTheCrashedThread() throws {

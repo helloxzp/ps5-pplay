@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Rust engine (rp-ffi) as librp_ffi.so for arm64-v8a and refreshes the UniFFI Kotlin
+# Builds the Rust engine (ffi) as libcouchjet_ffi.so for arm64-v8a and refreshes the UniFFI Kotlin
 # bindings. Usage: build-rust.sh [debug|release]. Runs as a Gradle task before preBuild; cargo
 # keeps it incremental. Outputs are only rewritten when they change, so Gradle stays up to date.
 set -eu
@@ -28,17 +28,17 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 cd "$ROOT"
-# `rustc --crate-type cdylib` leaves rp-ffi's own crate-type list alone.
+# `rustc --crate-type cdylib` leaves ffi's own crate-type list alone.
 # shellcheck disable=SC2086
-CARGO_TARGET_DIR="$TARGET" cargo ndk -t arm64-v8a -P 30 -o "$TMP/jni" rustc --locked -p rp-ffi --lib --crate-type cdylib $FLAG
+CARGO_TARGET_DIR="$TARGET" cargo ndk -t arm64-v8a -P 30 -o "$TMP/jni" rustc --locked -p ffi --lib --crate-type cdylib $FLAG
 mkdir -p "$JNI"
-SO="$TMP/jni/arm64-v8a/librp_ffi.so"
-cmp -s "$SO" "$JNI/librp_ffi.so" || cp "$SO" "$JNI/librp_ffi.so"
+SO="$TMP/jni/arm64-v8a/libcouchjet_ffi.so"
+cmp -s "$SO" "$JNI/libcouchjet_ffi.so" || cp "$SO" "$JNI/libcouchjet_ffi.so"
 
 # Bindings are read from the built library, so they always match it.
-CARGO_TARGET_DIR="$HOST_TARGET" cargo run --locked --quiet -p rp-ffi --features cli --bin uniffi-bindgen -- \
-  generate --library "$TARGET/aarch64-linux-android/$PROFILE/librp_ffi.so" \
+CARGO_TARGET_DIR="$HOST_TARGET" cargo run --locked --quiet -p ffi --features cli --bin uniffi-bindgen -- \
+  generate --library "$TARGET/aarch64-linux-android/$PROFILE/libcouchjet_ffi.so" \
   --config "$ROOT/apps/android/uniffi.toml" --language kotlin --out-dir "$TMP/kt" --no-format
-KT="uniffi/rp_ffi/rp_ffi.kt"
-mkdir -p "$GEN/uniffi/rp_ffi"
+KT="uniffi/couchjet_ffi/couchjet_ffi.kt"
+mkdir -p "$GEN/uniffi/couchjet_ffi"
 cmp -s "$TMP/kt/$KT" "$GEN/$KT" || cp "$TMP/kt/$KT" "$GEN/$KT"

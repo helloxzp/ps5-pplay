@@ -28,7 +28,7 @@ struct QuickMenu: View {
     let bitrateMbps: Int?
     /// Restarts the stream at a bitrate in Mbps; nil for Automatic.
     let setBitrate: @MainActor (Int?) -> Void
-    /// A short press of a console button (rp-proto BUTTON_* bit) for a player without a pad.
+    /// A short press of a console button (proto BUTTON_* bit) for a player without a pad.
     let press: (UInt32) -> Void
     let toggleMic: () -> Void
     let toggleSound: () -> Void

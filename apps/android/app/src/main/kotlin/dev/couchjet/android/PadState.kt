@@ -7,7 +7,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import uniffi.rp_ffi.EngineController
+import uniffi.couchjet_ffi.EngineController
 
 /** Button bits of `EngineController.buttons`. */
 object Btn {

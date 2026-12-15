@@ -67,7 +67,7 @@
 | A7 | **发热。** 在无风扇掌机上串流 30 分钟可能降频。`PowerManager.addThermalStatusListener` 和 `getThermalHeadroom` 有文档 **[docs]**。 | 无 | 在 MODERATE 或更严重时：先关 GSR，再关“流畅动态”（Smoother motion）。把两者都加入会话（session）总结的可能原因列表。 |
 | A8 | **非 16:9 的屏幕。** 串流是 16:9 并带黑边（`StreamActivity.kt:386`）。这是正确的，因为 PS5 发送的就是 16:9。16:10 的屏幕上下会有细黑边。2400×1080 的屏幕会空出五分之一的宽度。 | `StreamActivity.kt:386` | 默认保留黑边。可选的“填满屏幕”裁切以后再做。 |
 | A9 | **副屏（AYN Thor）。** Android 能看到第二块显示屏。目前没有任何东西用它。 | 无 | 以后也许：在下屏显示串流统计或触控板（touchpad）。v1 不做。 |
-| A10 | **解码器（decoder）。** 各 SoC 的 HEVC Main10 硬件解码和 `FEATURE_LowLatency`（API 30 **[docs]**）未确认。App 在编解码格式上设置了 `low-latency`（`rp-media/src/android/mod.rs:337`），但没有检查解码器是否支持。 | `rp-media/src/android/mod.rs` | 向 `MediaCodecList` 查询所选解码器的 `isFeatureSupported(FEATURE_LowLatency)` 和 Main10 profile，并把结果写进诊断报告，让掌机上的报告能看到。 |
+| A10 | **解码器（decoder）。** 各 SoC 的 HEVC Main10 硬件解码和 `FEATURE_LowLatency`（API 30 **[docs]**）未确认。App 在编解码格式上设置了 `low-latency`（`media/src/android/mod.rs:337`），但没有检查解码器是否支持。 | `media/src/android/mod.rs` | 向 `MediaCodecList` 查询所选解码器的 `isFeatureSupported(FEATURE_LowLatency)` 和 Main10 profile，并把结果写进诊断报告，让掌机上的报告能看到。 |
 | A11 | **陀螺仪（gyro）。** `InputDevice.getSensorManager()` 暴露附属于手柄的传感器 **[docs]**。是否有掌机在这里暴露陀螺仪未知 **[verify]**。PS5 会为 DualSense 发送体感数据。 | 无 | 以后再说。仅当有设备在这里显示陀螺仪时才做。 |
 | A12 | **登录和配对需要输入文字。** PSN 登录和配对（pairing）PIN 需要键盘。用手柄操作的屏幕键盘取决于 OEM。 | 登录、配对 | 手机登录（路线图第 10 项）。在此之前，登录用触屏。 |
 
@@ -134,7 +134,7 @@ Windows 11 24H2 及以后有“Xbox 模式”，一个面向掌机的全屏外�
 | W3 | 绝不对接收、解码、音频或送显（present）线程（thread）设置 EcoQoS。对它们使用 MMCSS，正如 `architecture.md` 已经写的。 | Eco 会选择能效核心和频率 **[docs]**（[QoS](https://learn.microsoft.com/en-us/windows/win32/procthread/quality-of-service)）。 |
 | W4 | 只有手柄输入时保持 High QoS。 | 用电池时，一段时间没有用户输入后，前台 App 可能降到 Medium QoS **[docs]**。手柄输入算不算数未知。显式让进程退出节流（在 control mask 中设 `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`，在 state mask 中清除）。这能否抵御因无人在场而降级是 **[verify]**。 |
 | W4b | 串流期间保持屏幕和系统唤醒。 | 在会话期间持有一个 `PowerSetRequest`（要求 display 和 execution）**[verify]**。这不会改变 QoS。 |
-| W5 | 睡眠后恢复时重连。 | 现代待机在用电池时会让网络静默 **[docs]**（[network](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/modern-standby-network-connectivity)）。会话届时已经超时。使用 `architecture.md` 中引擎（engine）的 `suspend`/`resume` 生命周期，它已设计但尚未在 `rp-core`/`rp-ffi` 中实现。 |
+| W5 | 睡眠后恢复时重连。 | 现代待机在用电池时会让网络静默 **[docs]**（[network](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/modern-standby-network-connectivity)）。会话届时已经超时。使用 `architecture.md` 中引擎（engine）的 `suspend`/`resume` 生命周期，它已设计但尚未在 `engine`/`ffi` 中实现。 |
 | W6 | 撕裂式送显保持为默认。 | 上面的 AMD 掌机屏幕支持 VRR **[press]**，但撕裂不等于 VRR，`windows-video-backend.md` 也没有就 VRR 做任何承诺。VRR 是否会在我们的 HWND swap chain 上生效，要用延迟测试来 **[verify]**。 |
 | W7 | 内置手柄走 GameInput。 | `windows-client-plan.md` 选了 GameInput，而 `architecture.md` §4 仍写着 SDL3：要更新 §4。它们以什么形式出现（XInput 式还是 HID、vendor id、震动）未知 **[verify]**。Legion Go 的可拆卸手柄和 FPS 模式需要在设备上检查。 |
 

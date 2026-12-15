@@ -9,7 +9,7 @@ The A/B in docs/android-upscaling.md: run it once with the decoder rendering int
 
 How it joins the two sources:
 - The sink writes "framelog decoded pts=P ns=D" when a frame leaves the decoder and
-  "framelog queued pts=P desired=Q" when it is queued for the screen (logcat, tag rp-media).
+  "framelog queued pts=P desired=Q" when it is queued for the screen (logcat, tag media).
   D and Q are CLOCK_MONOTONIC ns. Q is the exact time handed to the system: the render time
   of releaseOutputBufferAtTime, or the EGL presentation time.
 - `dumpsys SurfaceFlinger --latency LAYER` lists the last frames of a layer as
@@ -92,7 +92,7 @@ def main():
     print(f"layer: {layer}")
     adb(a.serial, "logcat", "-c")
     logcat = subprocess.Popen(
-        ["adb"] + (["-s", a.serial] if a.serial else []) + ["logcat", "-v", "raw", "-s", "rp-media"],
+        ["adb"] + (["-s", a.serial] if a.serial else []) + ["logcat", "-v", "raw", "-s", "media"],
         stdout=subprocess.PIPE, text=True,
     )
     decoded, queued = {}, []

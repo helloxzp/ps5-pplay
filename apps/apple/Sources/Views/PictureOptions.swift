@@ -46,7 +46,7 @@ enum ColorGamut: Int, SettingOption {
 }
 
 enum PictureColor {
-    /// The integer rp-media reads from the layer (`rpColor`, `rpColorHdr`): `range + 4 * gamut`.
+    /// The integer media reads from the layer (`rpColor`, `rpColorHdr`): `range + 4 * gamut`.
     static func layerCode(_ range: ColorRange, _ gamut: ColorGamut = .standard) -> Int {
         range.rawValue + 4 * gamut.rawValue
     }
@@ -111,8 +111,8 @@ enum SuperSampling: Int, SettingOption {
     }
 }
 
-/// How much rp-media sharpens an enlarged SDR picture on the built-in display (`rpSharpen` on the
-/// layer, rp-media's `SHARPEN_LEVELS`: ConsoleRemote's four kernels). Stored where the old on/off
+/// How much media sharpens an enlarged SDR picture on the built-in display (`rpSharpen` on the
+/// layer, media's `SHARPEN_LEVELS`: ConsoleRemote's four kernels). Stored where the old on/off
 /// switch was, so on reads as Low.
 enum SharpenLevel: Int, SettingOption {
     case off, low, medium, high, veryHigh

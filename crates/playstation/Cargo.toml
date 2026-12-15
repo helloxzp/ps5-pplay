@@ -1,0 +1,12 @@
+[package]
+name = "playstation"
+description = "PlayStation Remote Play, whole: the one package an app depends on for it"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+# The three crates of this package, in its own folder.
+engine = { path = "engine" }
+proto = { path = "proto" }
+psn = { path = "psn" }

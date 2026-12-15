@@ -1,7 +1,7 @@
-# rp-media 的 Windows 视频后端：方案
+# media 的 Windows 视频后端：方案
 
 状态：方案，2026-11-26。只读调研；未改动仓库中的任何文件。
-范围：`crates/rp-media` 中的 Windows `VideoSink`（解码 + 送显），对应 `crates/rp-media/src/apple/`。
+范围：`crates/media` 中的 Windows `VideoSink`（解码 + 送显），对应 `crates/media/src/apple/`。
 
 **最大风险：** Media Foundation 的一进一出低延迟（low-latency）行为尚未证实。文档承诺在设置 `CODECAPI_AVLowLatencyMode` 时"one input sample shall produce one output sample"（一个输入样本产生一个输出样本），但还没有人用我们的串流在这个解码器上测量过。如果 MFT 扣住帧，本设计的整套延迟论证就不成立。PR 1 的扣帧测试（在 H.264 和 HEVC 上，AU n 的输出在提交 AU n+1 之前就可取得）会在任何送显工作开始之前给出结论。如果测试失败，退路是在我们自己的 D3D11 设备上使用 FFmpeg d3d11va（第 2c 节）；直接使用 `ID3D11VideoDecoder` 是最后手段（第 2b 节）。
 
@@ -31,12 +31,12 @@
 
 ## 1. 后端必须满足的约束（来自仓库）
 
-- `crates/rp-media/src/lib.rs:158-196` `VideoSink`：
+- `crates/media/src/lib.rs:158-196` `VideoSink`：
   - `configure(codec, header) -> VideoFormat`
   - `submit(au, frame_index, is_idr, arrival)`
   - `request_idr()`、`stats()`、`set_presenting(on)`
 - `SinkStats`（`lib.rs:203-269`）统计拷贝次数（`frame_copies`，"0 by construction"，按设计为 0）、按原因统计丢帧（`dropped_superseded`、`dropped_no_drawable`，……），以及 到达→解码完成→送显→上屏 各阶段耗时。
-- Apple 端的结构（`crates/rp-media/src/apple/mod.rs:1-49`）：
+- Apple 端的结构（`crates/media/src/apple/mod.rs:1-49`）：
   1. 提交时把 AU 拷贝一次到池化的输入缓冲区。
   2. 硬件解码异步运行。
   3. 输出回调在有空闲绘制缓冲区（drawable）时立即送显；否则把该帧暂存，最新的帧胜出。
@@ -110,7 +110,7 @@
 - 二手来源说某些版本上缺少它：Mozilla bug [1963910](https://bugzilla.mozilla.org/show_bug.cgi?id=1963910)，以及 Adobe 的 [HEVC decoding on Windows](https://helpx.adobe.com/premiere-elements/using/hevc-decoding-on-windows.html)，后者把它列为 Store 中的付费项目。Mozilla bug 中有一条评论与此矛盾，而 Microsoft 没有公布清单。
 - **对设计的影响：** 运行时检测，绝不假设。探测、编解码器能力和启动失败处理都放在 PR 1 中。
   1. `MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, {Video, HEVC}, {Video, NV12/P010})`。**不要**传 `MFT_ENUM_FLAG_HARDWARE`：硬件 MFT 总是异步的，这会破坏同步设计。系统自带的 MFT 是一个底层使用 D3D11 的同步 MFT。在 PR 1 中对照 `MFTEnumEx` 文档确认这些标志的语义。
-  2. 如果一个都没找到，就报告解码器能力（仅 H.264），让 rp-core 向主机请求 H.264。
+  2. 如果一个都没找到，就报告解码器能力（仅 H.264），让 engine 向主机请求 H.264。
   3. 然后 UI 用平实的语言提示"Install HEVC Video Extensions from the Microsoft Store for HDR and 4K"（从 Microsoft Store 安装 HEVC 视频扩展以支持 HDR 和 4K）。
 - **完全没有 Media Foundation。** Windows N 版本不带 Media Foundation。`MFStartup` 失败（或媒体 DLL 加载失败）不能让 App 崩溃：输出端（sink）在能力中报告"no decoders"，UI 显示一条平实的提示。PR 1 要核实的：静态链接 MF 导入库不会导致进程在 N 版本上无法启动（如果会，就改为延迟加载），以及提示中应使用的正确 Microsoft 包名。
 
@@ -119,7 +119,7 @@
 ### 2b. 直接使用 `ID3D11VideoDecoder`（DXVA）：最后手段
 
 - 用的是同样的硬件，只是在提交和 `DecoderEndFrame` 之间没有 MFT 这一层。MF 文档准确展示了 MFT 内部做的事：`DecoderBeginFrame` → `GetDecoderBuffer`/`SubmitDecoderBuffers`（图像参数、slice 控制、码流）→ `DecoderEndFrame`（[Supporting D3D11 decoding in MF](https://learn.microsoft.com/en-us/windows/win32/medfound/supporting-direct3d-11-video-decoding-in-media-foundation)）。"Direct3D 11 uses the same data structures as DXVA 2.0"（同一页面）。
-- **代价。** 我们得自己填写 DXVA `PicParams`/slice 结构。对 HEVC 来说，这意味着完整的 PPS 和 slice 头解析、短期和长期参考帧集，以及 DPB 和 POC 管理。`rp-media/src/sps.rs` 目前只解析输出端需要的部分。
+- **代价。** 我们得自己填写 DXVA `PicParams`/slice 结构。对 HEVC 来说，这意味着完整的 PPS 和 slice 头解析、短期和长期参考帧集，以及 DPB 和 POC 管理。`media/src/sps.rs` 目前只解析输出端需要的部分。
 - 那是好几千行代码，外加各厂商驱动的怪癖，换来的时间节省未知，甚至可能为零。
 - **何时重新考虑：** 只有当 PR 1 的扣帧测试失败（或延迟测试显示在开启低延迟模式时 MFT 扣住一帧，解码完成时间 ≫ 硬件解码时间），**并且** FFmpeg d3d11va（第 2c 节）也扣帧或无法发布时。FFmpeg d3d11va 是退路；这个是最后手段。
 - D3D12 的对应物（`ID3D12VideoDecoder`）有同样的解析负担，并且"the application manages the reference frames"（由应用管理参考帧）（[D3D12 video overview](https://learn.microsoft.com/en-us/windows/win32/medfound/direct3d-12-video-overview)）。
@@ -184,7 +184,7 @@ present thread
 - **适配器与设备丢失。** 设备在拥有窗口所在输出的适配器上创建（重叠面积最大的输出，第 5 节）。`Present` 返回 `DXGI_ERROR_DEVICE_REMOVED`，以及窗口移到另一块适配器上的显示器，都走第 2a 节中的重建路径（设备、设备管理器、交换链、SRV 缓存、MFT、关键帧）。
 - **裁剪与 SRV。** 着色器只采样显示区域（例如编码的 1088 行中的 1080 行），SRV 按 (texture, slice) 缓存；见第 2a 节的零拷贝做法。
 - `set_presenting(false)`：继续解码，跳过绘制，计入 `skipped_hidden`。与 Apple 相同。
-- 表面句柄：HWND，经由 rp-ffi 的原始旁路通道（ADR-1）。`window.rs`：一个用于 `play_clip` 的简易 Win32 窗口，对应 `apple/window.rs`。
+- 表面句柄：HWND，经由 ffi 的原始旁路通道（ADR-1）。`window.rs`：一个用于 `play_clip` 的简易 Win32 窗口，对应 `apple/window.rs`。
 
 ### 3b. wgpu
 
@@ -272,7 +272,7 @@ windows = { version = "0.62.2", features = [
   - 这与 feature-specs 一致（"Windows … pass PQ through, and highlights may clip on dim panels"，Windows 上 PQ 直通，在亮度较低的面板上高光可能被截断）。
 - 这里选定的输出（与窗口重叠面积最大）也就是其适配器拥有 D3D11 设备的那个输出（第 2a 节）。如果窗口移到另一块适配器上的输出，设备、交换链和解码器都会重建，并在新输出上重新进行 HDR 检测。
 - P010 帧使用与 NV12 相同的按 (texture, slice) 的 SRV 缓存和相同的显示区域裁剪（第 2a 节）。
-- 只有当 `GetDesc1` 表示 HDR 已启用，**并且** `CheckColorSpaceSupport` 报告该格式和色彩空间支持送显时才使用。否则向主机请求 SDR（rp-core 已经以 `DisplayCaps.hdr10` 作为 `H265Hdr` 的前提条件）。
+- 只有当 `GetDesc1` 表示 HDR 已启用，**并且** `CheckColorSpaceSupport` 报告该格式和色彩空间支持送显时才使用。否则向主机请求 SDR（engine 已经以 `DisplayCaps.hdr10` 作为 `H265Hdr` 的前提条件）。
 - 我们自己的叠加 UI 必须不进入这个交换链：方案 2 禁止 alpha 混合。UI 外壳层在自己的图层或窗口中绘制。
 - **v2 = 色调映射**，在同一渲染遍中映射到 `DXGI_OUTPUT_DESC1` 的最大亮度：PQ→线性→BT.2390 EETF→PQ。Microsoft 建议做色调映射；feature-specs 已经排除了 `SetHDRMetaData`。
 - **什么时候需要 scRGB（方案 1）：** 在一个表面中把 SDR UI 合成到 HDR 视频之上。那需要 PQ EOTF + 2020→709 矩阵 + 白电平缩放。v1 不做。
@@ -313,7 +313,7 @@ windows = { version = "0.62.2", features = [
 
 ## 7. 分阶段计划（每阶段一个 PR）
 
-每个阶段都落在 `crates/rp-media/src/windows/` 中，置于 `#[cfg(target_os = "windows")]` 之后，在 `lib.rs` 中加 `pub mod windows;`，并在 `lib.rs:11-13` 的表格中加入该后端的一行。需要带 GPU 的 Windows CI 运行器，送显测试至少需要 WARP **[verify：WARP 是否提供 D3D11 视频解码？很可能不提供，所以解码测试需要像 `tests/decode.rs:23` 那样使用 `skip_without_hardware`]**。
+每个阶段都落在 `crates/media/src/windows/` 中，置于 `#[cfg(target_os = "windows")]` 之后，在 `lib.rs` 中加 `pub mod windows;`，并在 `lib.rs:11-13` 的表格中加入该后端的一行。需要带 GPU 的 Windows CI 运行器，送显测试至少需要 WARP **[verify：WARP 是否提供 D3D11 视频解码？很可能不提供，所以解码测试需要像 `tests/decode.rs:23` 那样使用 `skip_without_hardware`]**。
 
 **"可玩"的定义：PR 1 + PR 2，H.264 1080p SDR。** HDR、依赖 HEVC 的功能、上屏时间数据和 FSR 在此之后。
 
@@ -321,7 +321,7 @@ windows = { version = "0.62.2", features = [
    - 带失败处理的 `MFStartup`：失败时（例如没有 Media Foundation 的 Windows N 版本）在能力中报告没有解码器，而不是崩溃；在那里核实 MF 导入库的加载行为（第 2a 节）。
    - 在调用方提供的适配器上创建 D3D11 设备（`VIDEO_SUPPORT` 标志，多线程保护）（PR 2 传入窗口所在的适配器），以及 `MFCreateDXGIDeviceManager`。
    - MFT 选择：H.264 按 CLSID，HEVC 通过带 `SYNCMFT | SORTANDFILTER`、不带 `HARDWARE` 标志的 `MFTEnumEx`。带 profile 的输入类型（10 位用 Main10）。`AVLowLatencyMode`。绑定标志提示。
-   - HEVC 探测和编解码器能力（只要 MF 能启动就总有 H.264；探测找到解码器时才有 HEVC），供 rp-core 选择编解码器，并附上平实的"install HEVC Video Extensions"提示文字。
+   - HEVC 探测和编解码器能力（只要 MF 能启动就总有 H.264；探测找到解码器时才有 HEVC），供 engine 选择编解码器，并附上平实的"install HEVC Video Extensions"提示文字。
    - `ProcessInput`/`ProcessOutput` 循环、`STREAM_CHANGE` 处理、`request_idr` 语义、所有 `SinkStats` 计数器。
    - 统计静默软件解码：不是 `IMFDXGIBuffer` 的输出样本使 `software_decode_samples` 加一。
    - 回收复用的输入缓冲区，`frame_copies = 0`，新增 `gpu_copies`。
@@ -336,7 +336,7 @@ windows = { version = "0.62.2", features = [
    - 完成标准：`play_clip` 显示 H.264 1080p SDR，底部没有多余的行；统计显示 0 次 CPU 拷贝、`software_decode_samples = 0`、队列深度 1；强制移除设备后能恢复。这一项加上 PR 1 即为"可玩"。
 3. **PR 3：上屏时间 + 延迟测试钩子。**
    - `GetFrameStatistics` → 按 `PresentCount` 取 `SyncQPCTime`，映射到帧。`DwmFlush` 的注意事项。`frames_on_glass` / `frames_glass_unreported`，同样的"n/a"规则。
-   - 与 rp-core 共享的每帧计时环形缓冲区（feature-specs #1）。
+   - 与 engine 共享的每帧计时环形缓冲区（feature-specs #1）。
    - 完成标准：PresentMon 在窗口模式和无边框模式下都显示 Independent Flip，且没有叠加窗口；并在这些模式下得到一个上屏覆盖率 ≥90% 的 Windows 延迟测试数据。
 4. **PR 4：HDR。**
    - 输出检测（`GetDesc1`、重叠面积最大的输出、每帧 `IsCurrent`），`DisplayCaps.hdr10`。

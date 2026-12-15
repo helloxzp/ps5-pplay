@@ -1,0 +1,18 @@
+[package]
+name = "engine"
+description = "Remote Play session engine: session, stream, decode thread, events"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+getrandom = "0.4.3"
+proto = { path = "../proto" }
+session = { path = "../../session" }
+net = { path = "../../net" }
+media = { path = "../../media" }
+audio = { path = "../../audio" }
+
+[dev-dependencies]
+# Test peers encode and decode the console's protobuf messages, as proto does.
+prost = "0.14.6"

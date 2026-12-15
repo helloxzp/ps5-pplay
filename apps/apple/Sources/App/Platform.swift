@@ -104,7 +104,7 @@ extension PlatformScreen {
 }
 
 /// Where "Smoother motion" works with the displays attached now: the chip has VideoToolbox's
-/// low-latency frame interpolation (the engine checks the same, rp-media `framegen.rs`) and the
+/// low-latency frame interpolation (the engine checks the same, media `framegen.rs`) and the
 /// display refreshes at 60 Hz or more (`VideoLayer` asks for generated frames only on one).
 struct GeneratedFramesReach: Equatable {
     /// Names of the displays it works on; empty when it works nowhere.

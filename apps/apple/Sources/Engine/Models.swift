@@ -341,7 +341,7 @@ enum StreamQuality: String, CaseIterable {
 }
 
 /// The Latency Mode setting: how far behind the stream the picture plays, so that a frame Wi-Fi
-/// holds up for less than that is still shown on its beat (rp-media's playback buffer, layer key
+/// holds up for less than that is still shown on its beat (media's playback buffer, layer key
 /// `rpBuffer`). Replayed from a live session (2026-12-13), 50 ms took stutters from 112 to 33.
 enum LatencyMode: Int, CaseIterable {
     // Raw values are stored: Automatic came last.
@@ -392,7 +392,7 @@ enum StreamBitrate {
 }
 
 /// What the app asks the console for. Built from settings and the screen the stream window is on.
-/// What rp-app draws into the picture on the Mac (crates/rp-app/src/overlay/ui.rs,
+/// What app draws into the picture on the Mac (crates/app/src/overlay/ui.rs,
 /// `State`): every word already in the person's language, every figure already formatted.
 /// Drawn into the frame itself, nothing sits above the video layer, and full screen goes straight
 /// to the display.
@@ -465,7 +465,7 @@ struct OverlayState: Encodable, Equatable {
             var inputs: String
         }
 
-        /// Clicked, rp-media sends `id`; with a menu, it opens that above it.
+        /// Clicked, media sends `id`; with a menu, it opens that above it.
         struct Pill: Encodable, Equatable {
             var id: String
             var title: String
@@ -513,7 +513,7 @@ struct OverlayState: Encodable, Equatable {
             var help: String
         }
 
-        /// Clicked, rp-media sends `id`; held, it opens `menu`, whose rows send theirs.
+        /// Clicked, media sends `id`; held, it opens `menu`, whose rows send theirs.
         struct Button: Encodable, Equatable {
             var id: String
             var icon: String

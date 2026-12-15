@@ -3,30 +3,30 @@
 ## 已完成
 | 想法 | 对应 crate |
 |---|---|
-| 在 UDP 9302（PS5）/ 987（PS4）上做 SRCH/WAKEUP 发现，本地端口 9303–9319 | `rp-proto::discovery` ✅ |
-| 跨子网的单播发现扫描，用于广播到不了主机（console）的网络（VLAN、Mesh Wi-Fi、VPN） | `rp-proto::discovery::discover_sweep` ✅ |
-| 接受只发送叶证书的 PSN 服务器。我们使用操作系统的验证器，它会补取缺失的中间证书 | `rp-psn`（ureq `platform-verifier`）✅ |
+| 在 UDP 9302（PS5）/ 987（PS4）上做 SRCH/WAKEUP 发现，本地端口 9303–9319 | `proto::discovery` ✅ |
+| 跨子网的单播发现扫描，用于广播到不了主机（console）的网络（VLAN、Mesh Wi-Fi、VPN） | `proto::discovery::discover_sweep` ✅ |
+| 接受只发送叶证书的 PSN 服务器。我们使用操作系统的验证器，它会补取缺失的中间证书 | `psn`（ureq `platform-verifier`）✅ |
 
 ## 主机期望的协议行为
 | 想法 | 对应 crate |
 |---|---|
-| 注册（registration）（PIN → regist key + RP key） | `rp-proto::regist` |
-| 基于 HTTP 的会话（session）握手（handshake）、ECDH 密钥交换、GCM 串流加密 | `rp-proto::session` |
-| Takion 传输（基于 UDP 的可靠 + 不可靠通道） | `rp-proto::takion` |
-| 逐帧（frame）的 Reed-Solomon 前向纠错（FEC）恢复 | `rp-media::frame` |
-| 上报损坏的帧范围；FEC 失败时可选地请求关键帧（IDR） | `rp-media::frame` |
-| 每 200 ms 发送一次拥塞报告（已收/丢失），按最大丢包（loss）上限截断 | `rp-core::congestion` |
-| 反馈/手柄（controller）状态流、陀螺仪（gyro）/体感、触控板（touchpad） | `rp-input` |
-| DualSense 触觉反馈（haptics）+ 自适应扳机（adaptive triggers）透传 | `rp-input` |
-| 通过 UDP 打洞实现 PSN 远程游玩（局域网外） | 以后，`rp-proto::remote` |
+| 注册（registration）（PIN → regist key + RP key） | `proto::regist` |
+| 基于 HTTP 的会话（session）握手（handshake）、ECDH 密钥交换、GCM 串流加密 | `proto::session` |
+| Takion 传输（基于 UDP 的可靠 + 不可靠通道） | `proto::takion` |
+| 逐帧（frame）的 Reed-Solomon 前向纠错（FEC）恢复 | `media::frame` |
+| 上报损坏的帧范围；FEC 失败时可选地请求关键帧（IDR） | `media::frame` |
+| 每 200 ms 发送一次拥塞报告（已收/丢失），按最大丢包（loss）上限截断 | `engine::congestion` |
+| 反馈/手柄（controller）状态流、陀螺仪（gyro）/体感、触控板（touchpad） | `input` |
+| DualSense 触觉反馈（haptics）+ 自适应扳机（adaptive triggers）透传 | `input` |
+| 通过 UDP 打洞实现 PSN 远程游玩（局域网外） | 以后，`proto::remote` |
 | 恢复时唤醒（wake）主机，串流期间阻止休眠 | App 外壳层（shell） |
 
 ## 下一步
 | 想法 | 备注 |
 |---|---|
-| 离家网络游玩：在真机上测试 | STUN、PSN 打洞（`rp-psn::remote`）和 NAT 检查（`rp-psn::nat_check`，设置中的"检查网络是否适合互联网游玩"）已经做好。尚未在离家的设备上或移动数据下试过 |
+| 离家网络游玩：在真机上测试 | STUN、PSN 打洞（`psn::remote`）和 NAT 检查（`psn::nat_check`，设置中的"检查网络是否适合互联网游玩"）已经做好。尚未在离家的设备上或移动数据下试过 |
 | 伴随配对（pairing）：设备显示 4 位代码，PSN 登录在手机或电脑上完成 | 适合 Apple TV，在上面输入 PSN 账号很痛苦。可以从 iPhone 通过 Bonjour 配对 |
-| 输入延迟（latency）调优 | 改动前先检查 `rp-core` 中的发送节奏 |
+| 输入延迟（latency）调优 | 改动前先检查 `engine` 中的发送节奏 |
 | 触觉反馈、陀螺仪来源选择、按键重映射 | 在其他手柄上提供 DualSense 功能 |
 | 串流结束时关闭主机 | 一个小设置项 |
 
@@ -72,14 +72,14 @@
 |---|---|---|---|---|
 | 23 | 串流结束时的会话总结 | 高 | 低 | 已在 Mac、iPad 和 Android App 中做好，尚未手动试过：游玩时长、平均延迟、丢帧数、重连次数和可能原因，显示在结束页面上，并作为主机页面上的"上一局"。原因来自引擎（engine）的连接检查，否则来自丢包或丢帧。那个 PC 串流客户端每次串流后都会显示一条延迟信息。PS Portal 在云会话结束时提供一键画质评分 |
 | 24 | 在浮层中拆分丢帧 | 高 | 低到中 | 分为网络上丢失、迟到（抖动（jitter））或在显示端丢弃，外加延迟波动。那个 PC 串流客户端三者都显示。回答"是 App 的问题还是我的 Wi-Fi？"每个数字用状态栏已在使用的颜色分级 |
-| 25 | HDR 高光亮度 | 中 | 中 | 某付费客户端的用户反映手机和平板上 HDR 高光太亮。在 HDR 色调映射（`rp-media`）中提供峰值亮度选项，而不是通用的画面滑块（见"跳过"）。需要等 `rp-media` 的负责人以及一个人来评判画面 |
+| 25 | HDR 高光亮度 | 中 | 中 | 某付费客户端的用户反映手机和平板上 HDR 高光太亮。在 HDR 色调映射（`media`）中提供峰值亮度选项，而不是通用的画面滑块（见"跳过"）。需要等 `media` 的负责人以及一个人来评判画面 |
 
 2026-12-07 补充，来源是 PlayStation Blog 上 PS Portal 的更新文章（2024 年 6 月到 2026 年 12 月）。其中大部分工作是云串流，仍留在"跳过"中。以下是适合 Remote Play 客户端的部分。
 
 | # | 想法 | 价值 | 工作量 | 备注 |
 |---|---|---|---|---|
 | 26 | Remote Play 中的 3D 音频 | 中 | 中到高 | PS Portal 自 2025 年 11 月起在使用耳机或 PlayStation Link 时提供该功能，所以主机能为 Remote Play 客户端渲染 3D 音频。这推翻了原先放在"跳过"里的理由（"主机发送的是立体声"）。客户端如何请求它（也许是会话开始时的一个耳机标志）以及返回什么音频都还未知。需要一份 PS Portal 的抓包 |
-| 27 | 儿童账号的剩余游玩时间 | 中 | 低到中 | `rp-proto/src/proto.rs` 中有 `PlayTimeLeft = 18`，但没有任何地方读取它。在快捷菜单中显示剩余时间，时间快到时弹出提示，PS Portal 自 2026 年 12 月起就是这样做的。PS5 在 Remote Play 期间是否发送它未知。需要一个设有时间限制的儿童账号和一份抓包 |
+| 27 | 儿童账号的剩余游玩时间 | 中 | 低到中 | `proto/src/proto.rs` 中有 `PlayTimeLeft = 18`，但没有任何地方读取它。在快捷菜单中显示剩余时间，时间快到时弹出提示，PS Portal 自 2026 年 12 月起就是这样做的。PS5 在 Remote Play 期间是否发送它未知。需要一个设有时间限制的儿童账号和一份抓包 |
 | 28 | 串流前各页面的无障碍检查 | 中 | 低 | 在发现、配对、PIN 输入和登录中检查 VoiceOver、TalkBack 和最大字号。Remote Play 期间适用的是 PS5 自己的设置，所以只有这些页面归我们负责。PS Portal 在 2026 年 12 月为登录页面加入了大字体和屏幕阅读器 |
 | 29 | 从快捷菜单查看网络状态 | 中 | 低 | 已做好：快捷菜单打开时显示串流读数（`QuickMenu.swift`，`StreamMenu.kt` 中的 `ReadoutPanel`）。PS Portal 把它放在 快捷菜单 > 故障排除 > 显示网络状态 下（2025 年 11 月） |
 | 30 | 能说明变化的画质名称 | 低 | 低 | 已覆盖。PS Portal 把模式命名为"1080p 标准"和"1080p 高画质"，并且只在玩家重启会话后才应用更改（2026 年 3 月）。我们两个 App 的设置中，每个画面选项下方都有说明，给出它的好处和代价；在快捷菜单中更改会自动重启串流（"正在切换到…"，`StreamView.swift` 中的 `switchPicture`）。用分辨率命名不太合适，因为"自动"和"最流畅"也会改变尺寸 |
@@ -101,7 +101,7 @@
 | Vision Pro App | 受众少、输入模型全新，而且两个付费客户端都已经在那里了 |
 | 从 60 fps 插帧到 120 fps | 会给本来就流畅的游戏增加延迟 |
 | 仅手柄模式、主播模式、面向主播的输出、实时活动、Mac 菜单栏项、在设备间转移游戏 | 只是凑清单的功能，用户很少。小组件和 Siri 已经覆盖了快速启动 |
-| 在画面周围的黑边中做环境光效 | 在黑边上方或后面绘制任何东西，都会让 Mac 全屏画面离开直接上屏路径，代价约为一帧（见 e8183db）。低成本地采样颜色还需要一个新的 rp-ffi 调用 |
+| 在画面周围的黑边中做环境光效 | 在黑边上方或后面绘制任何东西，都会让 Mac 全屏画面离开直接上屏路径，代价约为一帧（见 e8183db）。低成本地采样颜色还需要一个新的 ffi 调用 |
 | 公开兼容性列表 | 需要用户上传数据，与"不做数据分析"的承诺冲突 |
 
 ## 为最低延迟做的设计选择

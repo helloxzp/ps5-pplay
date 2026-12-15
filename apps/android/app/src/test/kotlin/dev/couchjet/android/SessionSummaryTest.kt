@@ -5,10 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.rp_ffi.EngineEvent
-import uniffi.rp_ffi.EngineFix
-import uniffi.rp_ffi.EngineGrade
-import uniffi.rp_ffi.EngineStats
+import uniffi.couchjet_ffi.EngineEvent
+import uniffi.couchjet_ffi.EngineFix
+import uniffi.couchjet_ffi.EngineGrade
+import uniffi.couchjet_ffi.EngineStats
 
 /** The same cases and words as the Mac and iPad app's SessionSummaryTests. */
 class SessionSummaryTest {
