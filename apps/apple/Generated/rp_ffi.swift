@@ -1020,7 +1020,7 @@ public static func start(config: EngineConfig, events: EngineEvents, videoLayer:
     
     /**
      * As `start`, for a console reached over the internet through PSN (experimental: see
-     * `rp_core::Session::start_remote`). Returns at once; a thread asks PSN for a session with
+     * `rp_playstation::Session::start_remote`). Returns at once; a thread asks PSN for a session with
      * the console (`AskingPsn`), makes a direct connection to it (`FindingPath`), then starts
      * the session (`Connecting` and on, as on the LAN). One attempt: a session that fails or
      * drops ends, with no `Reconnecting`; `change_picture` is refused.
@@ -5056,7 +5056,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_rp_ffi_checksum_constructor_enginestream_start() != 52213) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_rp_ffi_checksum_constructor_enginestream_start_remote() != 14933) {
+    if (uniffi_rp_ffi_checksum_constructor_enginestream_start_remote() != 21325) {
         return InitializationResult.apiChecksumMismatch
     }
 
