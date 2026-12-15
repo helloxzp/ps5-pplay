@@ -3,7 +3,7 @@
 //! (the worst one when a reconnect measured again). Kept for the console's page until the app
 //! quits, as Library.swift's `lastGames` and `verdicts` are.
 
-use rp_core::{Fix, Grade, NetCheck, SessionStats};
+use rp_playstation::{Fix, Grade, NetCheck, SessionStats};
 
 use crate::tr::{tr, trf};
 

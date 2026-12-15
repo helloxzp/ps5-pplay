@@ -14,8 +14,8 @@ mod nat;
 mod pairing;
 mod remote;
 
-use rp_core as core;
-use rp_proto::feedback::{self, RawTrigger};
+use rp_playstation as core;
+use rp_playstation::proto::feedback::{self, RawTrigger};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -357,7 +357,7 @@ impl EngineStream {
     }
 
     /// As `start`, for a console reached over the internet through PSN (experimental: see
-    /// `rp_core::Session::start_remote`). Returns at once; a thread asks PSN for a session with
+    /// `rp_playstation::Session::start_remote`). Returns at once; a thread asks PSN for a session with
     /// the console (`AskingPsn`), makes a direct connection to it (`FindingPath`), then starts
     /// the session (`Connecting` and on, as on the LAN). One attempt: a session that fails or
     /// drops ends, with no `Reconnecting`; `change_picture` is refused.

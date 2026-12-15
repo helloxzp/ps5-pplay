@@ -1,0 +1,10 @@
+[package]
+name = "rp-session"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# What a stream is to the app, whatever protocol brings it: no dependencies, so a protocol
+# crate (rp-core for a PlayStation, rp-gamestream for a PC) depends on this and not on another
+# protocol.
+[dependencies]

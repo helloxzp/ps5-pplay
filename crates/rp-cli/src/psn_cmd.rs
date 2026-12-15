@@ -5,15 +5,15 @@
 
 use crate::args::{Fail, plain};
 use crate::consoles;
-use rp_core::{RegistFile, RemoteLink};
-use rp_psn::Account;
+use rp_playstation::{RegistFile, RemoteLink};
+use rp_playstation::psn::Account;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 /// Sign in once, print the account ID that `rp regist` needs. Saves nothing.
 pub fn account_id() -> Result<(), String> {
-    let id = rp_psn::fetch_account_id(&prompt_code()?).map_err(code_hint)?;
+    let id = rp_playstation::psn::fetch_account_id(&prompt_code()?).map_err(code_hint)?;
     println!("\nPSN account ID (base64): {id}");
     Ok(())
 }
@@ -28,7 +28,7 @@ pub fn login() -> Result<(), String> {
 /// `--json` prints only each console's name and whether Remote Play is on, never its PSN id.
 pub fn consoles(json: bool) -> Result<(), String> {
     let list = Account::kept().consoles().map_err(|e| match e {
-        rp_psn::Error::NotSignedIn | rp_psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
+        rp_playstation::psn::Error::NotSignedIn | rp_playstation::psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
         e => e.to_string(),
     })?;
     if json {
@@ -98,7 +98,7 @@ pub fn register(args: &[&str]) -> Result<(), Fail> {
     interrupt::install();
     let link = link(opts.name, &interrupt::HIT)?;
     eprintln!("registering with the console");
-    let (result, link) = rp_core::register_remote(link, &interrupt::HIT).map_err(|e| e.to_string())?;
+    let (result, link) = rp_playstation::register_remote(link, &interrupt::HIT).map_err(|e| e.to_string())?;
     let file = RegistFile::from_result(&result);
     // Keys on disk before the link is dropped: leaving the PSN session is a network call a
     // second Ctrl-C can cut short.
@@ -155,8 +155,8 @@ fn refuse_existing(dir: &Path, name: &str) -> Result<(), Fail> {
 /// A PSN session with the console named `name` and the first hole punched. Setting `stop`
 /// ends the punch early. Prints no ids, tokens or addresses.
 pub fn link(name: &str, stop: &'static AtomicBool) -> Result<RemoteLink, String> {
-    let hint = |e: rp_psn::Error| match e {
-        rp_psn::Error::NotSignedIn | rp_psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
+    let hint = |e: rp_playstation::psn::Error| match e {
+        rp_playstation::psn::Error::NotSignedIn | rp_playstation::psn::Error::SignInExpired => format!("{e}\nRun `rp psn login`."),
         e => e.to_string(),
     };
     let consoles = Account::kept().consoles().map_err(hint)?;
@@ -213,26 +213,26 @@ pub mod interrupt {
     pub fn install() {}
 }
 
-fn code_hint(e: rp_psn::Error) -> String {
+fn code_hint(e: rp_playstation::psn::Error) -> String {
     format!("{e}\nThe code is single-use and expires fast; run again and paste right away.")
 }
 
 /// Opens the PSN sign-in page and reads the redirect URL the person pastes back.
 fn prompt_code() -> Result<String, String> {
-    let url = rp_psn::login_url();
+    let url = rp_playstation::psn::login_url();
     let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(windows) { "explorer" } else { "xdg-open" };
     // Only pop the browser for an interactive run; piped input already has the URL.
     if io::stdin().is_terminal() && !std::process::Command::new(opener).arg(&url).status().is_ok_and(|s| s.success()) {
         println!("Open this URL in a browser:\n\n{url}\n");
     }
     println!("1. Sign in to PSN in the browser.");
-    println!("2. You'll land on {} (blank or error page is fine).", rp_psn::REDIRECT_URL);
+    println!("2. You'll land on {} (blank or error page is fine).", rp_playstation::psn::REDIRECT_URL);
     println!("3. Copy the full address bar URL and paste it here.\n");
     print!("Redirect URL: ");
     io::stdout().flush().map_err(|e| e.to_string())?;
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
-    rp_psn::extract_code(&line).map_err(code_hint)
+    rp_playstation::psn::extract_code(&line).map_err(code_hint)
 }
 
 #[cfg(test)]

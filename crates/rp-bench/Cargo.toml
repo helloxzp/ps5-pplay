@@ -7,5 +7,4 @@ version.workspace = true
 publish = false
 
 [dependencies]
-rp-core = { path = "../rp-core" }
-rp-proto = { path = "../rp-proto" }
+rp-playstation = { path = "../rp-playstation" }

@@ -6,9 +6,9 @@
 //! [`parse_opts`] and [`drive`] are shared with `rp play`.
 
 use crate::passcode_prompt;
-use rp_core::{RegistFile, Report, Session, SessionConfig, SessionEvent, Tuning};
+use rp_playstation::{RegistFile, Report, Session, SessionConfig, SessionEvent, Tuning};
 use rp_media::{SinkStats, VideoFormat, VideoSink};
-use rp_proto::stream::Codec;
+use rp_playstation::proto::stream::Codec;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::net::IpAddr;
@@ -137,14 +137,14 @@ pub(crate) fn config_with_keys(ip: IpAddr, regist_key: [u8; 16], rp_key: [u8; 16
         height: o.height,
         fps: o.fps,
         hdr: o.codec == Codec::H265Hdr,
-        codec_pref: if o.codec == Codec::H264 { rp_core::Codec::H264 } else { rp_core::Codec::H265 },
+        codec_pref: if o.codec == Codec::H264 { rp_playstation::Codec::H264 } else { rp_playstation::Codec::H265 },
         bitrate_kbps: Some(o.bitrate_kbps),
         high_quality: false,
         microphone: false,
     }
 }
 
-pub(crate) fn tuning(o: &Opts, report: rp_core::ReportHook) -> Tuning {
+pub(crate) fn tuning(o: &Opts, report: rp_playstation::ReportHook) -> Tuning {
     // `rp stream --dump` is headless; `rp play` plays game audio.
     let no_audio = !o.dump.is_empty();
     Tuning { deadline_us: o.deadline_us, width: Some(o.width), verbose: true, report: Some(report), no_audio, no_wake: false, drop_frame_every: o.drop_frame_every, idr_wait_on_loss: o.idr_wait_on_loss, record: o.record.clone() }
@@ -153,7 +153,7 @@ pub(crate) fn tuning(o: &Opts, report: rp_core::ReportHook) -> Tuning {
 /// Forwards state events to the CLI's main loop (stats are printed from the report hook).
 pub(crate) struct CliEvents(pub Mutex<Sender<SessionEvent>>);
 
-impl rp_core::EventSink for CliEvents {
+impl rp_playstation::EventSink for CliEvents {
     fn on_event(&self, ev: SessionEvent) {
         if !matches!(ev, SessionEvent::Stats(_) | SessionEvent::Rumble(_) | SessionEvent::Triggers(_)) {
             let _ = self.0.lock().unwrap_or_else(|e| e.into_inner()).send(ev);
@@ -257,7 +257,7 @@ impl Drop for FileSink {
 }
 
 /// The per-second dump line, the first-frame line once, and the totals at the end.
-fn dump_report() -> rp_core::ReportHook {
+fn dump_report() -> rp_playstation::ReportHook {
     let mut first_shown = false;
     Box::new(move |r: &Report| {
         if !first_shown && let Some(ms) = r.first_decoded_ms {

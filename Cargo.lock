@@ -2272,10 +2272,9 @@ dependencies = [
  "objc2-quartz-core",
  "objc2-web-kit",
  "read-fonts",
- "rp-core",
  "rp-media",
- "rp-proto",
- "rp-psn",
+ "rp-playstation",
+ "rp-session",
  "serde",
  "serde_json",
 ]
@@ -2295,8 +2294,7 @@ dependencies = [
 name = "rp-bench"
 version = "0.1.0"
 dependencies = [
- "rp-core",
- "rp-proto",
+ "rp-playstation",
 ]
 
 [[package]]
@@ -2308,10 +2306,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-quartz-core",
- "rp-core",
  "rp-media",
- "rp-proto",
- "rp-psn",
+ "rp-playstation",
  "serde_json",
 ]
 
@@ -2325,6 +2321,7 @@ dependencies = [
  "rp-media",
  "rp-net",
  "rp-proto",
+ "rp-session",
 ]
 
 [[package]]
@@ -2335,11 +2332,9 @@ dependencies = [
  "jni-sys 0.3.1",
  "ndk-context",
  "rp-app",
- "rp-core",
  "rp-media",
  "rp-mic",
- "rp-proto",
- "rp-psn",
+ "rp-playstation",
  "rustls-platform-verifier",
  "thiserror 2.0.21",
  "uniffi",
@@ -2401,6 +2396,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rp-playstation"
+version = "0.1.0"
+dependencies = [
+ "rp-core",
+ "rp-proto",
+ "rp-psn",
+]
+
+[[package]]
 name = "rp-proto"
 version = "0.1.0"
 dependencies = [
@@ -2411,6 +2415,7 @@ dependencies = [
  "hmac",
  "k256",
  "prost",
+ "rp-session",
  "sha2",
 ]
 
@@ -2426,6 +2431,10 @@ dependencies = [
  "tungstenite",
  "ureq",
 ]
+
+[[package]]
+name = "rp-session"
+version = "0.1.0"
 
 [[package]]
 name = "rtrb"

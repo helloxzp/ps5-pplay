@@ -11,9 +11,11 @@ name = "couchjet"
 path = "src/main.rs"
 
 [dependencies]
-rp-core = { path = "../rp-core" }
+# Protocols, each one package behind rp-session's Stream: a PlayStation's Remote Play here, a
+# PC's GameStream (rp-gamestream) next.
+rp-playstation = { path = "../rp-playstation" }
+rp-session = { path = "../rp-session" }
 rp-media = { path = "../rp-media" }
-rp-proto = { path = "../rp-proto" }
 serde_json = "1"
 
 # The stream screen (src/overlay), drawn with egui into the video's own drawable.
@@ -37,8 +39,7 @@ objc2-game-controller = "0.3.2"
 objc2-core-bluetooth = "0.3.2"
 objc2-io-kit = "0.3.2"
 objc2-core-haptics = "0.3.2"
-# Settings' PlayStation Network: Sony's sign-in page, and the account it signs in.
+# Settings' PlayStation Network: Sony's sign-in page (the account is rp-playstation's psn).
 objc2-web-kit = "0.3.2"
-rp-psn = { path = "../rp-psn" }
 # Import and Export: the keys in the settings file are Base64.
 base64 = "0.23"

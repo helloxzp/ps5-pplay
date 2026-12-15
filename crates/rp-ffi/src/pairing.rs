@@ -4,13 +4,13 @@
 //! Every call here blocks on the network; the app runs them off the main thread.
 //! Sign-in tokens never leave rp-psn (it keeps them in the sign-in file or the app's store). `pair_console` and
 //! `pair_console_psn` write the keys straight to the keys directory as a `.regist` file
-//! (`rp_core::RegistFile`); `console_keys` reads them back for the app's `EngineConfig`, the
+//! (`rp_playstation::RegistFile`); `console_keys` reads them back for the app's `EngineConfig`, the
 //! only place they cross this boundary.
 
 use crate::EngineFailure;
 use crate::remote::{Stage, failure};
-use rp_core::{RegistFile, SessionError, hex};
-use rp_proto::regist::RegistResult;
+use rp_playstation::{RegistFile, SessionError, hex};
+use rp_playstation::proto::regist::RegistResult;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -19,13 +19,13 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 /// The page the app shows for PSN sign-in.
 #[uniffi::export]
 pub fn psn_login_url() -> String {
-    rp_psn::login_url()
+    rp_playstation::psn::login_url()
 }
 
 /// Sony sends the browser here after sign-in, with `?code=` attached. The app watches for it.
 #[uniffi::export]
 pub fn psn_redirect_url() -> String {
-    rp_psn::REDIRECT_URL.to_owned()
+    rp_playstation::psn::REDIRECT_URL.to_owned()
 }
 
 /// Who signed in to PSN: the base64 account ID pairing needs, and the online ID to show.
@@ -46,7 +46,7 @@ pub struct PsnAccount {
 /// accepted the code; nothing else of `rp`'s is touched (pairing keys are not read or written).
 #[uniffi::export]
 pub fn psn_sign_in(redirect: String) -> Result<PsnAccount, PairingError> {
-    let code = rp_psn::extract_code(&redirect).map_err(sign_in)?;
+    let code = rp_playstation::psn::extract_code(&redirect).map_err(sign_in)?;
     let (who, kept) = crate::remote::account().sign_in_as(&code).map_err(sign_in)?;
     Ok(PsnAccount { account_id: who.account_id, online_id: who.online_id, kept })
 }
@@ -77,7 +77,7 @@ pub enum PairingError {
     Other { message: String },
 }
 
-fn sign_in(e: rp_psn::Error) -> PairingError {
+fn sign_in(e: rp_playstation::psn::Error) -> PairingError {
     PairingError::SignIn { message: e.to_string() }
 }
 
@@ -92,12 +92,12 @@ fn other(message: impl Into<String>) -> PairingError {
 pub fn pair_console(host: String, pin: String, account_id: String, keys_dir: String) -> Result<PairedConsole, PairingError> {
     let ip: IpAddr = host.parse().map_err(|_| other(format!("not an IP address: {host}")))?;
     let pin = parse_pin(&pin)?;
-    let p = rp_core::pair(ip, pin, &account_id).map_err(|e| match e {
-        rp_core::PairError::Unreachable => PairingError::Unreachable,
-        rp_core::PairError::PinScreenNotOpen => PairingError::PinScreenNotOpen,
-        rp_core::PairError::WrongPin => PairingError::WrongPin,
-        rp_core::PairError::Timeout => PairingError::Timeout,
-        rp_core::PairError::Other(message) => PairingError::Other { message },
+    let p = rp_playstation::pair(ip, pin, &account_id).map_err(|e| match e {
+        rp_playstation::PairError::Unreachable => PairingError::Unreachable,
+        rp_playstation::PairError::PinScreenNotOpen => PairingError::PinScreenNotOpen,
+        rp_playstation::PairError::WrongPin => PairingError::WrongPin,
+        rp_playstation::PairError::Timeout => PairingError::Timeout,
+        rp_playstation::PairError::Other(message) => PairingError::Other { message },
     })?;
     let target = format!("{:?}", p.target);
     let mac = hex(&p.mac);
@@ -204,7 +204,7 @@ pub fn pair_console_psn(console_id: String, keys_dir: String) -> Result<PairedCo
     register_and_save(Path::new(&keys_dir), &console.name, || {
         let link = crate::remote::link_to(console, &stop, &|| {}, &|_| {})
             .map_err(|e| e.map_or_else(|| PsnPairingError::Other { detail: "stopped".into() }, Into::into))?;
-        Ok(rp_core::register_remote(link, &stop)?)
+        Ok(rp_playstation::register_remote(link, &stop)?)
     })
 }
 
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn redirect_url_matches_rp_psn() {
-        assert_eq!(psn_redirect_url(), rp_psn::REDIRECT_URL);
+        assert_eq!(psn_redirect_url(), rp_playstation::psn::REDIRECT_URL);
     }
 
     #[test]
@@ -384,7 +384,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    use rp_proto::target::Target;
+    use rp_playstation::proto::target::Target;
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(PsnPairingError::from(EngineFailure::Unreachable), PsnPairingError::Unreachable);
         assert_eq!(PsnPairingError::from(SessionError::Unreachable), PsnPairingError::Unreachable);
         assert_eq!(
-            PsnPairingError::from(failure(&rp_psn::Error::Status(503), Stage::Console)),
+            PsnPairingError::from(failure(&rp_playstation::psn::Error::Status(503), Stage::Console)),
             PsnPairingError::PsnUnavailable { detail: "session: HTTP 503".into() }
         );
     }

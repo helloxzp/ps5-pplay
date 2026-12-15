@@ -36,8 +36,8 @@ pub fn account_shown() -> Option<Option<String>> {
 }
 
 /// The sign-in `rp` and the SwiftUI app share: `~/.config/rp/psn-sign-in.json`.
-fn account() -> rp_psn::Account {
-    rp_psn::Account::kept()
+fn account() -> rp_playstation::psn::Account {
+    rp_playstation::psn::Account::kept()
 }
 
 /// The PSN wake under way, stopped by [`stop_waking`].
@@ -97,7 +97,7 @@ pub fn stop_waking() {
 
 /// The account's console with this MAC address at the end of its device id, else the one of
 /// this name, else the only one with Remote Play on.
-fn pick<'a>(consoles: &'a [rp_psn::PsnConsole], mac: Option<&str>, name: Option<&str>) -> Option<&'a rp_psn::PsnConsole> {
+fn pick<'a>(consoles: &'a [rp_playstation::psn::PsnConsole], mac: Option<&str>, name: Option<&str>) -> Option<&'a rp_playstation::psn::PsnConsole> {
     let mac = mac.map(|m| m.replace([':', '-'], "").to_ascii_lowercase()).filter(|m| m.len() == 12);
     let able: Vec<_> = consoles.iter().filter(|c| c.remote_play).collect();
     mac.and_then(|m| able.iter().find(|c| c.duid.to_ascii_lowercase().ends_with(&m)))
@@ -116,8 +116,8 @@ pub fn sign_out() {
 
 /// `NetworkCheckSection.sentence` for `checkNetwork`: blocks a few seconds.
 pub fn check_network() -> String {
-    use rp_psn::NatMapping as M;
-    let Ok(check) = rp_psn::nat_check_default() else {
+    use rp_playstation::psn::NatMapping as M;
+    let Ok(check) = rp_playstation::psn::nat_check_default() else {
         return tr("No answer came back. This network may block internet play, or it is offline.");
     };
     if check.mapping == M::NoAnswer {
@@ -236,7 +236,7 @@ define_class!(
 /// True (and handled once) when `url` is Sony's redirect carrying the code.
 fn caught(url: Option<&NSURL>) -> bool {
     let Some(text) = url.and_then(|u| u.absoluteString()).map(|s| s.to_string()) else { return false };
-    if !text.starts_with(rp_psn::REDIRECT_URL) {
+    if !text.starts_with(rp_playstation::psn::REDIRECT_URL) {
         return false;
     }
     let first = SIGN_IN.with_borrow_mut(|s| s.as_mut().is_some_and(|s| !std::mem::replace(&mut s.done, true)));
@@ -268,7 +268,7 @@ fn finish(redirect: String) {
         }
     });
     std::thread::spawn(move || {
-        let signed = rp_psn::extract_code(&redirect).and_then(|code| account().sign_in_as(&code));
+        let signed = rp_playstation::psn::extract_code(&redirect).and_then(|code| account().sign_in_as(&code));
         run_on_main(move || match signed {
             Ok((who, kept)) => {
                 settings::set_string(ACCOUNT_ID, &who.account_id);
@@ -321,7 +321,7 @@ fn load() {
         s.heading.setHidden(true);
         s.words.setHidden(true);
         s.button.setHidden(true);
-        if let Some(url) = NSURL::URLWithString(&NSString::from_str(&rp_psn::login_url())) {
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(&rp_playstation::psn::login_url())) {
             // SAFETY: a fresh request for the web view, on the main thread.
             unsafe { s.web.loadRequest(&NSURLRequest::requestWithURL(&url)) };
         }
@@ -430,7 +430,7 @@ pub fn sign_in(mtm: MainThreadMarker, parent: &NSWindow, on_signed_in: fn()) {
 #[cfg(test)]
 mod tests {
     use super::pick;
-    use rp_psn::PsnConsole;
+    use rp_playstation::psn::PsnConsole;
 
     fn c(name: &str, duid: &str, remote_play: bool) -> PsnConsole {
         PsnConsole { name: name.into(), duid: duid.into(), remote_play }

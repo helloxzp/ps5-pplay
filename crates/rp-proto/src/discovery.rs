@@ -364,31 +364,23 @@ pub fn discover_sweep(subnets: &[Subnet], timeout: Duration) -> io::Result<Vec<H
     Ok(found)
 }
 
-/// Local ports one wake-up goes out from. Nothing answers a wake-up, so a source port the
-/// console ignores (see [`SILENT_SENDS`]) cannot be noticed: send from several instead.
-const WAKE_PORTS: usize = 3;
+/// The local port the last wake-up went out from (0: none yet).
+static WAKE_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
+/// One wake-up packet, as chiaki sends it; the caller repeats it while it waits. Each goes out
+/// from the local port after the last one's: nothing answers a wake-up, so a source port the
+/// console ignores (see [`SILENT_SENDS`]) cannot be noticed. Three at once from three ports
+/// went out here until 2026-12-16, when a PS5 woken that way left the network for minutes.
 pub fn wakeup(host: IpAddr, console: Console, credential: u64) -> io::Result<()> {
     wakeup_to(SocketAddr::new(host, console.port()), &wakeup_packet(console, credential))
 }
 
-/// `packet` to `dest` from [`WAKE_PORTS`] local ports. An error only if none of them sent it.
 fn wakeup_to(dest: SocketAddr, packet: &[u8]) -> io::Result<()> {
-    let mut prev = None;
-    let mut result = Err(io::ErrorKind::AddrNotAvailable.into());
-    for _ in 0..WAKE_PORTS {
-        let sent = bind(prev).and_then(|sock| {
-            prev = sock.local_addr().ok().map(|a| a.port());
-            sock.set_broadcast(true)?;
-            sock.send_to(packet, dest)
-        });
-        match sent {
-            Ok(_) => result = Ok(()),
-            Err(e) if result.is_err() => result = Err(e),
-            Err(_) => {}
-        }
-    }
-    result
+    use std::sync::atomic::Ordering::Relaxed;
+    let sock = bind(Some(WAKE_PORT.load(Relaxed)).filter(|&p| p != 0))?;
+    WAKE_PORT.store(sock.local_addr().map_or(0, |a| a.port()), Relaxed);
+    sock.set_broadcast(true)?;
+    sock.send_to(packet, dest).map(|_| ())
 }
 
 #[cfg(test)]
@@ -532,23 +524,22 @@ mod tests {
         assert_eq!(ports_after(Some(9319)).collect::<Vec<_>>(), all[..all.len() - 1]);
     }
 
-    /// One wake-up reaches the console from several different source ports.
+    /// A wake-up is one packet, and the next one comes from another source port.
     #[test]
-    fn wakeup_goes_out_from_several_local_ports() {
+    fn each_wakeup_is_one_packet_from_the_next_local_port() {
         let console = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        console.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        console.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
         let packet = wakeup_packet(Console::Ps5, 1234);
-        wakeup_to(console.local_addr().unwrap(), &packet).unwrap();
-        let mut from_ports = Vec::new();
         let mut buf = [0u8; 256];
-        for _ in 0..WAKE_PORTS {
+        let mut from_ports = Vec::new();
+        for _ in 0..2 {
+            wakeup_to(console.local_addr().unwrap(), &packet).unwrap();
             let (n, from) = console.recv_from(&mut buf).unwrap();
             assert_eq!(&buf[..n], packet);
             from_ports.push(from.port());
+            assert!(console.recv_from(&mut buf).is_err(), "one packet a wake-up");
         }
-        from_ports.sort_unstable();
-        from_ports.dedup();
-        assert_eq!(from_ports.len(), WAKE_PORTS, "distinct source ports");
+        assert_ne!(from_ports[0], from_ports[1], "distinct source ports");
     }
 
     /// A console that never answers the first source port is found from the next one.

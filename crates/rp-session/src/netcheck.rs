@@ -13,7 +13,7 @@ pub enum Link {
 }
 
 impl Link {
-    pub(crate) fn from_u8(v: u8) -> Self {
+    pub fn from_u8(v: u8) -> Self {
         match v {
             1 => Link::Wired,
             2 => Link::WiFi,
@@ -124,7 +124,7 @@ pub fn verdict(rtt_ms: Option<f32>, mtu: u32, loss_pct: f32, jitter_ms: f32, lin
 impl NetCheck {
     /// The stream's route goes through a VPN (`rp_net::tunnel_interface`): that is the fix to
     /// name, since the tunnel adds delay and loss of its own. The grade stays as measured.
-    pub(crate) fn through_vpn(self) -> Self {
+    pub fn through_vpn(self) -> Self {
         NetCheck { fix: Fix::TurnOffVpn, advice: VPN_ADVICE.into(), ..self }
     }
 }
@@ -135,7 +135,7 @@ const CHECK_WINDOW_US: u64 = 5_000_000;
 
 /// One stream's measurement for its verdict: frame jitter and the loss over the window. Fed
 /// from the rx thread with the stream's clock; answers once.
-pub(crate) struct Window {
+pub struct Window {
     from_us: Option<u64>,
     /// (lost, received) totals when the window opened.
     base: Option<(u64, u64)>,
@@ -144,12 +144,12 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub(crate) fn new(fps: u32) -> Self {
+    pub fn new(fps: u32) -> Self {
         Self { from_us: None, base: None, jitter: Jitter::new(fps), done: false }
     }
 
     /// A video frame completed at `now_us`.
-    pub(crate) fn frame(&mut self, now_us: u64) {
+    pub fn frame(&mut self, now_us: u64) {
         match self.from_us {
             None => self.from_us = Some(now_us + CHECK_SKIP_US),
             Some(from) if now_us >= from => self.jitter.frame(now_us),
@@ -159,7 +159,7 @@ impl Window {
 
     /// With the stream's cumulative lost/received counts: (loss %, jitter ms) once the window
     /// has run, then never again.
-    pub(crate) fn poll(&mut self, now_us: u64, lost: u64, received: u64) -> Option<(f32, f32)> {
+    pub fn poll(&mut self, now_us: u64, lost: u64, received: u64) -> Option<(f32, f32)> {
         let from = self.from_us.filter(|&f| !self.done && now_us >= f)?;
         let (base_lost, base_recv) = *self.base.get_or_insert((lost, received));
         if now_us < from + CHECK_WINDOW_US {
@@ -175,7 +175,7 @@ impl Window {
 /// Frame-arrival jitter: mean absolute deviation of completion intervals from the nominal
 /// frame interval. No allocation; fed from the rx thread.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Jitter {
+pub struct Jitter {
     nominal_us: u64,
     last_us: Option<u64>,
     sum_dev_us: u64,

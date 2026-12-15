@@ -7,8 +7,8 @@
 //! app can never cost `rp` its sign-in. Nothing here logs.
 
 use crate::EngineFailure;
-use rp_core::RemoteLink;
-use rp_psn::{Account, PsnConsole, TokenStore};
+use rp_playstation::RemoteLink;
+use rp_playstation::psn::{Account, PsnConsole, TokenStore};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -74,19 +74,19 @@ pub fn psn_use_token_store(store: Arc<dyn PsnTokenStore>) {
 struct AppStore(Arc<dyn PsnTokenStore>);
 
 impl TokenStore for AppStore {
-    fn load(&self) -> Result<Option<Vec<u8>>, rp_psn::Error> {
+    fn load(&self) -> Result<Option<Vec<u8>>, rp_playstation::psn::Error> {
         self.0.load().map_err(store_error)
     }
-    fn save(&self, blob: &[u8]) -> Result<(), rp_psn::Error> {
+    fn save(&self, blob: &[u8]) -> Result<(), rp_playstation::psn::Error> {
         self.0.save(blob.to_vec()).map_err(store_error)
     }
-    fn clear(&self) -> Result<(), rp_psn::Error> {
+    fn clear(&self) -> Result<(), rp_playstation::psn::Error> {
         self.0.clear().map_err(store_error)
     }
 }
 
-fn store_error(e: PsnStoreError) -> rp_psn::Error {
-    rp_psn::Error::Store(e.to_string())
+fn store_error(e: PsnStoreError) -> rp_playstation::psn::Error {
+    rp_playstation::psn::Error::Store(e.to_string())
 }
 
 /// The signed-in account: in the app's store when it gave one, the sign-in file otherwise.
@@ -165,8 +165,8 @@ pub(crate) enum Stage {
     Path,
 }
 
-pub(crate) fn failure(e: &rp_psn::Error, stage: Stage) -> EngineFailure {
-    use rp_psn::Error as E;
+pub(crate) fn failure(e: &rp_playstation::psn::Error, stage: Stage) -> EngineFailure {
+    use rp_playstation::psn::Error as E;
     match e {
         // A store that refuses leaves no sign-in to use; signing in again writes a new one.
         E::NotSignedIn | E::SignInExpired | E::Store(_) | E::Status(401) => EngineFailure::SignInNeeded,
@@ -186,8 +186,8 @@ pub(crate) fn failure(e: &rp_psn::Error, stage: Stage) -> EngineFailure {
 /// What PSN did, short enough for a failure screen: the request that failed when rp-psn names
 /// it, else the stage. `Http` text is left out: it can carry the request URL, which names the
 /// session.
-fn detail(e: &rp_psn::Error, stage: Stage) -> String {
-    use rp_psn::Error as E;
+fn detail(e: &rp_playstation::psn::Error, stage: Stage) -> String {
+    use rp_playstation::psn::Error as E;
     let (step, e) = match e {
         E::At(step, inner) => (*step, &**inner),
         e => (
@@ -297,14 +297,14 @@ pub(crate) fn link_to(
 
 /// A PSN session in play. Fields drop in order: the session is left, then stops counting.
 struct Held {
-    remote: rp_psn::Remote,
+    remote: rp_playstation::psn::Remote,
     _open: Open,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rp_psn::Error as E;
+    use rp_playstation::psn::Error as E;
 
     #[test]
     fn a_missing_or_ended_sign_in_asks_to_sign_in_again_at_every_step() {

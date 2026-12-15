@@ -14,7 +14,7 @@ mod screenshot_cmd;
 mod status_cmd;
 mod stream_cmd;
 
-use rp_proto::discovery::{self, Console};
+use rp_playstation::proto::discovery::{self, Console};
 use std::net::IpAddr;
 use std::process::ExitCode;
 use args::Fail;
@@ -219,12 +219,12 @@ fn wake(ip: &str, key: &str, console: Console) -> Result<(), String> {
 fn regist(ip: &str, pin: &str, account_id: &str) -> Result<(), String> {
     let ip: IpAddr = ip.parse().map_err(|e| format!("bad ip: {e}"))?;
     let pin: u32 = pin.parse().map_err(|e| format!("bad pin (8 decimal digits): {e}"))?;
-    let p = rp_core::pair(ip, pin, account_id).map_err(|e| e.to_string())?;
+    let p = rp_playstation::pair(ip, pin, account_id).map_err(|e| e.to_string())?;
     println!("target          {:?}", p.target);
     println!("nickname        {}", p.nickname);
-    println!("mac             {}", rp_core::hex(&p.mac));
-    println!("rp-regist-key   {}", rp_core::hex(&p.regist_key));
-    println!("rp-key          {}", rp_core::hex(&p.rp_key));
+    println!("mac             {}", rp_playstation::hex(&p.mac));
+    println!("rp-regist-key   {}", rp_playstation::hex(&p.regist_key));
+    println!("rp-key          {}", rp_playstation::hex(&p.rp_key));
     Ok(())
 }
 

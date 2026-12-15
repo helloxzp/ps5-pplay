@@ -6,16 +6,16 @@
 //! whether, and for how many frames, later pictures still list the lost POC in their
 //! reference picture set.
 //!
-//! The bitstream is read by [`rp_proto::hevc`] (parameter sets, slice headers, RPS, POC), the
+//! The bitstream is read by [`rp_playstation::proto::hevc`] (parameter sets, slice headers, RPS, POC), the
 //! same reader the client's loss concealment uses; this module keeps the analysis on top: what
 //! is missing, what is tainted, and how long until the picture is clean again.
 
-use rp_proto::hevc::{self, HevcRefs, IDR_N_LP, IDR_W_RADL, Nal, Rps, is_idr, is_irap, is_rasl};
+use rp_playstation::proto::hevc::{self, HevcRefs, IDR_N_LP, IDR_W_RADL, Nal, Rps, is_idr, is_irap, is_rasl};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 #[cfg(test)]
-use rp_proto::hevc::{CRA_NUT, EOS_NUT};
+use rp_playstation::proto::hevc::{CRA_NUT, EOS_NUT};
 
 type R<T> = Result<T, String>;
 

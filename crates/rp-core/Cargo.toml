@@ -8,6 +8,7 @@ version.workspace = true
 [dependencies]
 getrandom = "0.4.3"
 rp-proto = { path = "../rp-proto" }
+rp-session = { path = "../rp-session" }
 rp-net = { path = "../rp-net" }
 rp-media = { path = "../rp-media" }
 rp-audio = { path = "../rp-audio" }

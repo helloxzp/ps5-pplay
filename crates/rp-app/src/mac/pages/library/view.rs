@@ -407,11 +407,11 @@ impl Quality {
         }
     }
 
-    fn from_grade(g: rp_core::Grade) -> Quality {
+    fn from_grade(g: rp_playstation::Grade) -> Quality {
         match g {
-            rp_core::Grade::Great => Quality::Excellent,
-            rp_core::Grade::Ok => Quality::Good,
-            rp_core::Grade::Poor => Quality::Weak,
+            rp_playstation::Grade::Great => Quality::Excellent,
+            rp_playstation::Grade::Ok => Quality::Good,
+            rp_playstation::Grade::Poor => Quality::Weak,
         }
     }
 
@@ -448,7 +448,7 @@ fn connection(l: &Library, c: &Console, now: f64) -> Section {
     let testing = l.testing.as_deref() == Some(c.id.as_str());
     let checking = testing && verdict.is_none();
     let link = l.rtt.get(&c.id).filter(|_| !testing);
-    let fix = verdict.filter(|v| v.fix != rp_core::Fix::None).map(crate::mac::stream::screen::advice);
+    let fix = verdict.filter(|v| v.fix != rp_playstation::Fix::None).map(crate::mac::stream::screen::advice);
 
     let quality = verdict.map(|v| Quality::from_grade(v.grade)).or(link.map(|&(ms, _)| Quality::from_rtt(ms)));
     let symbol = if unreachable {

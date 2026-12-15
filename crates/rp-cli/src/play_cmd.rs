@@ -23,7 +23,7 @@ mod mac {
     use crate::app_window;
     use crate::psn_cmd::{self, interrupt};
     use crate::stream_cmd;
-    use rp_core::{RegistFile, Report, Session};
+    use rp_playstation::{RegistFile, Report, Session};
     use rp_media::SinkStats;
     use rp_media::apple::VtMetalSink;
     use std::net::IpAddr;
@@ -99,7 +99,7 @@ mod mac {
     }
 
     /// The per-second play line, `first_frame_ms` once, and the totals at the end.
-    fn play_report() -> rp_core::ReportHook {
+    fn play_report() -> rp_playstation::ReportHook {
         let mut prev = SinkStats::default();
         let (mut late0, mut pool0, mut gated0, mut idr0) = (0, 0, 0, 0);
         let mut first_shown = false;

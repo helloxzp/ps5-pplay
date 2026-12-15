@@ -5,9 +5,9 @@
 //! into rest mode, and a session would try to wake it. Never prints key material.
 
 use crate::{passcode_prompt, stream_cmd};
-use rp_core::{RegistFile, Session, SessionConfig, SessionError, SessionEvent, Tuning};
+use rp_playstation::{RegistFile, Session, SessionConfig, SessionError, SessionEvent, Tuning};
 use rp_media::{SinkStats, VideoFormat, VideoSink};
-use rp_proto::discovery::{self, HostState};
+use rp_playstation::proto::discovery::{self, HostState};
 use std::net::IpAddr;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -59,7 +59,7 @@ pub fn run(ip: &str, regist_path: &str) -> Result<(), String> {
         height: 540,
         fps: 30,
         hdr: false,
-        codec_pref: rp_core::Codec::H265,
+        codec_pref: rp_playstation::Codec::H265,
         bitrate_kbps: None,
         high_quality: false,
         microphone: false,

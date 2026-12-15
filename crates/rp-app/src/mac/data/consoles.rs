@@ -151,25 +151,25 @@ pub fn keys_dir() -> std::path::PathBuf {
 }
 
 /// The pairing kept for `console` (`RegistKeys.load`).
-pub fn regist(console: &Console) -> Option<rp_core::RegistFile> {
+pub fn regist(console: &Console) -> Option<rp_playstation::RegistFile> {
     let host_id = (!console.is_manual()).then_some(console.id.as_str());
-    rp_core::RegistFile::find(&keys_dir(), host_id, &console.name)
+    rp_playstation::RegistFile::find(&keys_dir(), host_id, &console.name)
 }
 
 /// `LANEngine.remember`: a discovery reply as a console; set up once its keys are saved.
-fn from_host(h: &rp_proto::discovery::Host) -> Console {
+fn from_host(h: &rp_playstation::proto::discovery::Host) -> Console {
     let mut c = Console {
         id: h.host_id.clone().unwrap_or_else(|| h.addr.to_string()),
         name: h.host_name.clone().unwrap_or_else(|| "PlayStation".into()),
-        ps5: h.console() == rp_proto::discovery::Console::Ps5,
+        ps5: h.console() == rp_playstation::proto::discovery::Console::Ps5,
         address: h.addr.to_string(),
         firmware: h.system_version.clone().unwrap_or_default(),
-        state: if h.state == rp_proto::discovery::HostState::Standby { State::Resting } else { State::Ready },
+        state: if h.state == rp_playstation::proto::discovery::HostState::Standby { State::Resting } else { State::Ready },
         running_app: h.running_app_name.clone(),
         paired: false,
         renamed: false,
     };
-    c.paired = rp_core::RegistFile::find(&keys_dir(), h.host_id.as_deref(), &c.name).is_some();
+    c.paired = rp_playstation::RegistFile::find(&keys_dir(), h.host_id.as_deref(), &c.name).is_some();
     c
 }
 
@@ -177,7 +177,7 @@ fn from_host(h: &rp_proto::discovery::Host) -> Console {
 /// time (a console added by number may not answer a broadcast). What answered and whether the
 /// broadcast went out: if it failed, nothing is known of the consoles that stayed silent.
 pub fn search(addresses: &[String]) -> (Vec<Console>, bool) {
-    use rp_proto::discovery;
+    use rp_playstation::proto::discovery;
     let wait = std::time::Duration::from_secs(2);
     let probes: Vec<_> = addresses
         .iter()
@@ -198,7 +198,7 @@ pub fn search(addresses: &[String]) -> (Vec<Console>, bool) {
 /// `LANEngine.probe`, blocking up to 2 s: the console at `address`, if one answers there.
 pub fn probe(address: &str) -> Option<Console> {
     let ip = address.parse().ok()?;
-    rp_proto::discovery::discover(Some(ip), std::time::Duration::from_secs(2)).ok()?.first().map(from_host)
+    rp_playstation::proto::discovery::discover(Some(ip), std::time::Duration::from_secs(2)).ok()?.first().map(from_host)
 }
 
 /// `KnownConsoles.same`: the same id, or a manual entry at the same address.

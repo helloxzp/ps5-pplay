@@ -64,6 +64,18 @@ flowchart LR
 - **原因：** 测试可确定复现；可以对每个解析器做模糊测试；可以从 pcap 回放（replay）抓到的会话（session），离线复现卡顿问题；同一份代码不加修改即可在 iOS 和 Android 上运行。
 - **Socket：** 引擎接管 socket 时由 `rp-net` 应用 socket 策略。无论谁绑定 socket（局域网由 `rp-core`，打洞得到的 PSN socket 由 `rp-psn`），引擎都在同一处接管它（`engine.rs` 的串流建立），并在那里应用 `rp-net` 的策略（`mark_stream_socket`、`set_dont_fragment`、`tunnel_interface`、`on_physical_lan`）。状态机不关心 socket 从哪来，因为 PSN 远程游玩会打洞出一个 UDP socket，随后它就成为 Takion socket。
 
+### ADR-2b 协议可插拔：通用接口包，每个协议一个包（2026-12-16）
+- **背景：** 除了 PlayStation 的 Remote Play，还要接 PC 的 GameStream（Moonlight 讲的协议）。原先 App 直接依赖 `rp-core`、`rp-proto`、`rp-psn` 三个包，游戏窗口用到的事件、统计、手柄状态也都是这三个包里的类型，第二个协议只能反过来依赖 PlayStation 的包。
+- **决策：**
+  - `rp-session`：零依赖的通用接口。`Stream`（停止、手柄、声音、换画面、休眠、是什么机器）、`SessionEvent`、`SessionStats`、`SessionError`、`EventSink`、`Picture`、手柄状态（`controller`）、震动和扳机效果（`feedback`）、连接评级（`netcheck`）。游戏窗口、手柄和声音只认它。
+  - `rp-playstation`：PlayStation 的唯一入口包。根上是会话引擎（`rp-core`），`proto` 是线上协议（`rp-proto`），`psn` 是账号和公网（`rp-psn`）。App 只依赖这一个包。
+  - `rp-gamestream`：GameStream，同样实现 `rp-session` 的接口，不依赖任何 PlayStation 的包。
+  - `rp-net`、`rp-media`、`rp-audio` 两边共用。
+- **没有合并成一个 crate：** `rp-proto`、`rp-core`、`rp-psn` 仍是三个 crate，躲在入口包后面。无 IO 的边界（ADR-2）由编译器守着，合并成一个 crate 就只剩约定了；三者的模块名也有冲突（`stream`、`session`、`mic`）。
+- **各协议自己管的：** 怎么发现、配对、启动一条串流，差别太大，不抽象。每个协议给 App 一个启动函数，返回 `Arc<dyn Stream>`。
+- **已知不纯的地方：** `rp-session::feedback` 里还留着 Remote Play 的两个载荷解析函数（`Rumble::parse`、`TriggerEffects::parse`）和把触觉音频转成震动的 `HapticsRumble`；`SessionEvent::PasscodeNeeded`、`SessionError::RemotePlayOff` 是 PlayStation 才有的。等 GameStream 的串流写出来，再按它实际需要的样子调整。
+- **谁依赖什么：** `rp-app`、`rp-ffi`、`rp-cli`、`rp-bench` 都只通过 `rp-playstation` 用 PlayStation 的东西。`rp-mic` 例外，仍直接依赖 `rp-proto`：它只要麦克风的打包格式，在入口包的下面，让它依赖整个引擎是倒挂。
+
 ### ADR-3 热路径上不用异步运行时
 - **决策：** 媒体和输入路径使用专用的操作系统线程加 SPSC 环形缓冲区。控制面（注册（registration）HTTP、会话握手（handshake）、以后的 PSN 打洞）如果划算，可以用一个小型异步运行时；这一点等 `rp-net` 扩展时再定。
 - **原因：** 异步执行器会在我们以微秒计的地方引入调度抖动（jitter）和唤醒延迟，而且无法为单个任务设置实时线程优先级。

@@ -14,12 +14,12 @@
 //! and count from the records alone.
 
 use crate::CountIo;
-use rp_core::stream::io::LinkFacts;
-use rp_core::stream::media_rx::MediaRx;
-use rp_core::stream::recording::{Media, Record, Writer, RING_BYTES};
-use rp_proto::av::{AvHeader, AUDIO_CODEC};
-use rp_proto::fec;
-use rp_proto::stream::{Codec, StreamInfo, VideoProfile, AUDIO_HEADER_SIZE};
+use rp_playstation::stream::io::LinkFacts;
+use rp_playstation::stream::media_rx::MediaRx;
+use rp_playstation::stream::recording::{Media, Record, Writer, RING_BYTES};
+use rp_playstation::proto::av::{AvHeader, AUDIO_CODEC};
+use rp_playstation::proto::fec;
+use rp_playstation::proto::stream::{Codec, StreamInfo, VideoProfile, AUDIO_HEADER_SIZE};
 use std::io;
 use std::path::Path;
 
@@ -77,7 +77,7 @@ impl Case {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rp-proto/testdata/phase0_cut.h265");
         let data = std::fs::read(p)?;
         let (mut header, mut aus) = (vec![], vec![]);
-        for nal in rp_proto::hevc::nal_units(&data) {
+        for nal in rp_playstation::proto::hevc::nal_units(&data) {
             let unit = [&[0u8, 0, 0, 1][..], nal].concat();
             // Parameter sets (VPS, SPS, PPS and up) form the profile header; slices are AUs.
             if (nal[0] >> 1) & 0x3f >= 32 { header.extend(unit) } else { aus.push(unit) }

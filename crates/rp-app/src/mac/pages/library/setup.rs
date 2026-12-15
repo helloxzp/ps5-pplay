@@ -119,18 +119,18 @@ pub(super) fn pair(address: &str, code: &str) -> Result<(), String> {
     let (Ok(ip), Ok(pin)) = (address.parse(), code.parse::<u32>()) else {
         return Err(tr("That code didn’t match. Check the TV and try again."));
     };
-    use rp_core::PairError as E;
-    let p = rp_core::pair(ip, pin, &account).map_err(|e| match e {
+    use rp_playstation::PairError as E;
+    let p = rp_playstation::pair(ip, pin, &account).map_err(|e| match e {
         E::Unreachable => trf("Your PlayStation didn’t answer. Make sure it’s on and on the same network as this %@.", &[&"Mac"]),
         E::PinScreenNotOpen => tr("The code screen on your PlayStation closed. Open it again and type the new code."),
         E::WrongPin => tr("That code didn’t match. Check the TV and try again."),
         E::Timeout => tr("Your PlayStation stopped answering partway through. Try again."),
         E::Other(_) => tr("Setup didn’t finish. Try again with a new code. If it keeps failing, restart your PlayStation."),
     })?;
-    let file = rp_core::RegistFile {
+    let file = rp_playstation::RegistFile {
         target: Some(format!("{:?}", p.target)),
         nickname: Some(p.nickname),
-        mac: Some(rp_core::hex(&p.mac)),
+        mac: Some(rp_playstation::hex(&p.mac)),
         regist_key: p.regist_key,
         rp_key: p.rp_key,
     };

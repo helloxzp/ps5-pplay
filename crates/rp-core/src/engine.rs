@@ -58,7 +58,8 @@ const NO_VIDEO_US: u64 = 3 * SECOND_US;
 /// against 1 and 1.
 const FRAME_STALL_US: u64 = SECOND_US;
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
-const WAKE_RESEND: Duration = Duration::from_secs(5);
+/// As chiaki-ng: a wake-up is one UDP packet, resent every second while waiting.
+const WAKE_RESEND: Duration = Duration::from_secs(1);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
 /// settling into rest mode answers nothing for a while (live, PS5 Pro, 2026-11-28: silent from
 /// about 19 s to 37 s after the rest request, sampled every second, then standby again).

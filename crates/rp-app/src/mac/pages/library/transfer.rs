@@ -185,7 +185,7 @@ pub(super) fn import(text: &str, list: &[Console]) -> (String, Vec<Console>) {
         };
         let Some((regist_key, rp_key)) = e.keys else { continue };
         let dir = consoles::keys_dir();
-        let file = rp_core::RegistFile {
+        let file = rp_playstation::RegistFile {
             target: Some(e.target.to_owned()),
             nickname: Some(console.name.clone()),
             mac: Some(console.id.to_ascii_lowercase()),
@@ -193,7 +193,7 @@ pub(super) fn import(text: &str, list: &[Console]) -> (String, Vec<Console>) {
             rp_key,
         };
         // Never replaces a pairing: one saved for this console stays as it is.
-        let existing = rp_core::RegistFile::existing(&dir, file.mac.as_deref(), file.nickname.as_deref()).map_or(true, |f| !f.is_empty());
+        let existing = rp_playstation::RegistFile::existing(&dir, file.mac.as_deref(), file.nickname.as_deref()).map_or(true, |f| !f.is_empty());
         if existing {
             kept += 1;
         } else if file.save(&dir).is_ok() {

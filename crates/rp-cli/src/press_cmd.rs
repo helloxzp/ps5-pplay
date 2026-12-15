@@ -4,7 +4,7 @@
 
 use crate::args::Fail;
 use crate::{headless, screenshot_cmd};
-use rp_proto::controller::*;
+use rp_playstation::proto::controller::*;
 use std::net::IpAddr;
 use std::time::Duration;
 

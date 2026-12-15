@@ -28,7 +28,7 @@ fn main() {
             }
             [host, regist] => {
                 let ip = host.parse().map_err(|e| format!("bad address {host}: {e}"))?;
-                let regist = rp_core::RegistFile::load(regist.as_ref())?;
+                let regist = rp_playstation::RegistFile::load(regist.as_ref())?;
                 Ok(Some(Target { source: Source::Console { host: ip, regist }, name: host.clone(), profile: Default::default() }))
             }
             _ => Err("usage: couchjet [<console address> <pairing file> | --clip <file.h265>]".into()),

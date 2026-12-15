@@ -6,10 +6,10 @@
 
 use crate::args::Fail;
 use crate::{passcode_prompt, stream_cmd};
-use rp_core::{RegistFile, Session, SessionConfig, SessionError, SessionEvent, Tuning};
+use rp_playstation::{RegistFile, Session, SessionConfig, SessionError, SessionEvent, Tuning};
 use rp_media::LastFrame;
-use rp_proto::controller::ControllerState;
-use rp_proto::discovery::{self, HostState};
+use rp_playstation::proto::controller::ControllerState;
+use rp_playstation::proto::discovery::{self, HostState};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -97,7 +97,7 @@ pub fn open(ip: IpAddr, regist_path: &str) -> Result<Headless, Fail> {
         height: 1080,
         fps: 30,
         hdr: false,
-        codec_pref: rp_core::Codec::H265,
+        codec_pref: rp_playstation::Codec::H265,
         bitrate_kbps: None,
         high_quality: false,
         microphone: false,

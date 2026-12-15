@@ -20,9 +20,9 @@ use objc2_game_controller::{
 use crate::mac::stream::source::Stream;
 
 use super::buttons;
-use rp_core::pad::{Finger, PadTrack};
+use rp_playstation::pad::{Finger, PadTrack};
 use rp_media::apple::window::run_on_main;
-use rp_proto::controller::*;
+use rp_session::controller::*;
 
 /// The stream the controllers drive, while there is one.
 static SESSION: Mutex<Option<Arc<dyn Stream>>> = Mutex::new(None);
@@ -87,7 +87,8 @@ fn send() {
     }
     if let Some(track) = &mut *TRACK.lock().unwrap_or_else(|e| e.into_inner()) {
         // A PlayStation maps the touchpad as its own; anything else as a PS5 does.
-        track.apply(&fingers, session.console().unwrap_or(rp_proto::discovery::Console::Ps5), motion, &mut state);
+        let console = if session.kind() == rp_session::Kind::Ps4 { rp_playstation::proto::discovery::Console::Ps4 } else { rp_playstation::proto::discovery::Console::Ps5 };
+        track.apply(&fingers, console, motion, &mut state);
     }
     session.set_controller(&state);
 }

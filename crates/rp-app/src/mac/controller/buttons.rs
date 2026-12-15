@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use rp_proto::controller::*;
+use rp_session::controller::*;
 
 use crate::tr::tr;
 

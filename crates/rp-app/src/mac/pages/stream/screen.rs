@@ -11,9 +11,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rp_core::{Fix, Grade, NetCheck, Picture, SessionStats};
+use rp_playstation::{Fix, Grade, NetCheck, Picture, SessionStats};
 use rp_media::apple::window::run_on_main;
-use rp_proto::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
+use rp_session::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
 use serde_json::{Value, json};
 
 use super::source::{Connect, Stream};
@@ -599,7 +599,7 @@ impl App {
 
     /// `restart(switchingTo:)`: the stream restarts into `asked`, "Switching to `name`…" over it
     /// until the new picture arrives (`on_streaming`). False, and a notice, when refused.
-    fn restart(&mut self, asked: rp_core::Picture, name: String) -> bool {
+    fn restart(&mut self, asked: rp_playstation::Picture, name: String) -> bool {
         let Some(stream) = &self.stream else { return false };
         if self.switching_to.is_some() {
             return false;
@@ -687,8 +687,8 @@ impl App {
     }
 
     /// The session ended: closed if the person ended it, else why it ended, with Try Again.
-    pub fn on_ended(&mut self, error: Option<rp_core::SessionError>) {
-        use rp_core::SessionError as E;
+    pub fn on_ended(&mut self, error: Option<rp_playstation::SessionError>) {
+        use rp_playstation::SessionError as E;
         self.stream = None;
         if self.stopping || self.connect.is_none() {
             return run_on_main(crate::mac::stream_closed);
@@ -1117,7 +1117,7 @@ impl App {
     /// QuickMenu.swift `pictureMenu`: one submenu per kind, from the settings as it opens.
     fn picture_menu(&self, quality: &str, bitrate: Option<i64>) -> Value {
         let (built_in, screen_hdr) = self.window.screen();
-        let ps5 = self.stream.as_ref().is_some_and(|s| s.console() == Some(rp_proto::discovery::Console::Ps5));
+        let ps5 = self.stream.as_ref().is_some_and(|s| s.kind() == rp_session::Kind::Ps5);
         let stream_hdr = self.format.as_deref().is_some_and(|f| f.ends_with("HDR"));
         let submenu = |id: &str, title: String, icon: Option<&str>, sections: Value| {
             json!({ "id": id, "title": title, "icon": icon, "submenu": sections })
@@ -1195,7 +1195,7 @@ impl App {
     /// `followHDRSetting`: a live stream restarts into HDR, or out of it, when that changes what
     /// it shows.
     fn follow_hdr_setting(&mut self, on: bool) {
-        let ps5 = self.stream.as_ref().is_some_and(|s| s.console() == Some(rp_proto::discovery::Console::Ps5));
+        let ps5 = self.stream.as_ref().is_some_and(|s| s.kind() == rp_session::Kind::Ps5);
         let shows = on && ps5 && self.window.screen().1;
         if shows == self.asked_hdr {
             return;

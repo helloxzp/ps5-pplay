@@ -1,0 +1,11 @@
+[package]
+name = "rp-playstation"
+description = "PlayStation Remote Play, whole: the one package an app depends on for it"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+rp-core = { path = "../rp-core" }
+rp-proto = { path = "../rp-proto" }
+rp-psn = { path = "../rp-psn" }

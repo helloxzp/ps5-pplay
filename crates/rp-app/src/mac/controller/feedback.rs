@@ -26,7 +26,7 @@ use objc2_game_controller::{
 };
 use objc2::AnyThread;
 use crate::mac::stream::source::Stream;
-use rp_proto::feedback::{Rumble, TriggerEffect, TriggerEffects};
+use rp_session::feedback::{Rumble, TriggerEffect, TriggerEffects};
 
 use crate::mac::settings::{bool as setting, string};
 
@@ -96,7 +96,7 @@ pub fn triggers(t: TriggerEffects) {
     RUMBLER.with_borrow_mut(|s| s.triggers = Some(t));
     let Some(pad) = dual_sense() else { return };
     let k = level(TRIGGERS, TRIGGER_STRENGTH);
-    let effect = |raw: &rp_proto::feedback::RawTrigger| if k > 0.0 { scaled(raw.decode(), k) } else { TriggerEffect::Off };
+    let effect = |raw: &rp_session::feedback::RawTrigger| if k > 0.0 { scaled(raw.decode(), k) } else { TriggerEffect::Off };
     // SAFETY: GameController on the main thread.
     unsafe {
         set(&pad.leftTrigger(), effect(&t.left));

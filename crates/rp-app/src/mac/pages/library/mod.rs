@@ -311,7 +311,7 @@ fn test_connection() {
         let answered = address
             .parse()
             .ok()
-            .and_then(|ip| rp_proto::discovery::probe(ip, Duration::from_secs(1)).ok().flatten())
+            .and_then(|ip| rp_playstation::proto::discovery::probe(ip, Duration::from_secs(1)).ok().flatten())
             .is_some();
         let ms = start.elapsed().as_secs_f32() * 1000.0;
         let wired = wired();

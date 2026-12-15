@@ -1,15 +1,15 @@
-//! rp-bench: replays a stream [Recording](rp_core::stream::recording) through rp-core's media
-//! half ([`MediaRx`](rp_core::stream::media_rx::MediaRx)) on the recording's own time, with
+//! rp-bench: replays a stream [Recording](rp_playstation::stream::recording) through rp-core's media
+//! half ([`MediaRx`](rp_playstation::stream::media_rx::MediaRx)) on the recording's own time, with
 //! [`CountIo`] as the world, and reports deterministic counters. [`synth`] writes the seeded
 //! synthetic recording CI replays; real captures never leave the machine that took them.
 
 pub mod synth;
 
-use rp_core::SessionEvent;
-use rp_core::stream::io::{Configure, InputTx, NetSample, StreamIo};
-use rp_core::stream::recording::{self, Reader, Replay};
-use rp_proto::frame::Frame;
-use rp_proto::mic::MicPacket;
+use rp_playstation::SessionEvent;
+use rp_playstation::stream::io::{Configure, InputTx, NetSample, StreamIo};
+use rp_playstation::stream::recording::{self, Reader, Replay};
+use rp_playstation::proto::frame::Frame;
+use rp_playstation::proto::mic::MicPacket;
 use std::fmt::Write as _;
 use std::io;
 use std::path::Path;

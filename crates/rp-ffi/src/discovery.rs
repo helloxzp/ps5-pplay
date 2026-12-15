@@ -1,7 +1,7 @@
-//! LAN discovery for the native apps: `rp_proto::discovery` as is. Every call blocks for up
+//! LAN discovery for the native apps: `rp_playstation::proto::discovery` as is. Every call blocks for up
 //! to its timeout; the app runs them off the main thread.
 
-use rp_proto::discovery::{self, Console, Host, HostState};
+use rp_playstation::proto::discovery::{self, Console, Host, HostState};
 use std::net::IpAddr;
 use std::time::Duration;
 

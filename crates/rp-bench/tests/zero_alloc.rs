@@ -4,9 +4,9 @@
 //! counting allocator.
 
 use rp_bench::CountIo;
-use rp_core::stream::media_rx::MediaRx;
-use rp_core::stream::recording::{Reader, Record};
-use rp_proto::av::AvHeader;
+use rp_playstation::stream::media_rx::MediaRx;
+use rp_playstation::stream::recording::{Reader, Record};
+use rp_playstation::proto::av::AvHeader;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::path::PathBuf;

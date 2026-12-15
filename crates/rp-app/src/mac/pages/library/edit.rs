@@ -225,7 +225,7 @@ fn apply(l: &mut Library, console: &super::Console) {
     let Some(edit) = &mut l.editing else { return };
     let new_keys = edit.new_keys();
     if let Some((regist_key, rp_key)) = new_keys {
-        let file = rp_core::RegistFile {
+        let file = rp_playstation::RegistFile {
             target: Some(if edit.ps5 { "Ps5_1" } else { "Ps4_10" }.to_owned()),
             nickname: Some(console.name.clone()),
             mac: Some(console.id.to_ascii_lowercase()),

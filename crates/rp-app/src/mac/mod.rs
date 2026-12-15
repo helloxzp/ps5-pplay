@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
-use rp_core::{Codec, RegistFile, Session, SessionConfig, SessionEvent};
+use rp_playstation::{Codec, RegistFile, Session, SessionConfig, SessionEvent};
 use rp_media::apple::VtMetalSink;
 use rp_media::apple::window::run_on_main;
 
@@ -281,7 +281,7 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
     let sink = unsafe { VtMetalSink::with_layer(window.layer_ptr()) }.map_err(|e| format!("video sink: {e}"))?;
     let (tx, events) = mpsc::channel();
     // `RP_VERBOSE=1`: the session's control-plane lines on stderr, as in the SwiftUI app.
-    let tuning = rp_core::Tuning {
+    let tuning = rp_playstation::Tuning {
         verbose: std::env::var_os("RP_VERBOSE").is_some(),
         // Diagnostic: `RP_RECORD=<file.rprec>` records the stream's media for rp-bench.
         record: std::env::var_os("RP_RECORD").map(Into::into),
@@ -419,10 +419,10 @@ fn keep_for_report(event: &SessionEvent) {
 
 /// `RP_STATS_LOG`'s second line each second: the frames in and out of the sink and, of those
 /// not shown, why (as `rp play` prints them), with the slowest frame to the glass.
-fn drop_report() -> rp_core::ReportHook {
-    let mut prev = rp_core::Report::default();
+fn drop_report() -> rp_playstation::ReportHook {
+    let mut prev = rp_playstation::Report::default();
     let mut draws = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
-    Box::new(move |r: &rp_core::Report| {
+    Box::new(move |r: &rp_playstation::Report| {
         let s = r.sink.since(&prev.sink);
         let all = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
         eprintln!(
@@ -488,7 +488,7 @@ fn play_clip(mut sink: VtMetalSink, data: &[u8], stop: Receiver<()>) {
 /// Passes the session's events on; the pad's feedback goes straight to the main thread.
 struct Events(Mutex<Sender<SessionEvent>>);
 
-impl rp_core::EventSink for Events {
+impl rp_playstation::EventSink for Events {
     fn on_event(&self, ev: SessionEvent) {
         match ev {
             SessionEvent::Rumble(r) => run_on_main(move || feedback::rumble(r)),

@@ -4,8 +4,8 @@
 
 use crate::args::{Fail, lookup, plain};
 use crate::consoles::{self, Consoles, Entry};
-use rp_core::RegistFile;
-use rp_proto::discovery::Console;
+use rp_playstation::RegistFile;
+use rp_playstation::proto::discovery::Console;
 use serde_json::{Value, json};
 use std::net::IpAddr;
 use std::path::Path;

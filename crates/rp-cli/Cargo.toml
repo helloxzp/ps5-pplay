@@ -9,10 +9,8 @@ name = "rp"
 path = "src/main.rs"
 
 [dependencies]
-rp-proto = { path = "../rp-proto" }
-rp-core = { path = "../rp-core" }
+rp-playstation = { path = "../rp-playstation" }
 rp-media = { path = "../rp-media" }
-rp-psn = { version = "0.1.0", path = "../rp-psn" }
 serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]
