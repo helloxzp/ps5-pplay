@@ -143,13 +143,6 @@ fn random<const N: usize>() -> Result<[u8; N], Fail> {
     Ok(b)
 }
 
-fn to_media(c: ProtoCodec) -> media::Codec {
-    match c {
-        ProtoCodec::H264 => media::Codec::H264,
-        ProtoCodec::H265 => media::Codec::H265,
-        ProtoCodec::H265Hdr => media::Codec::H265Hdr,
-    }
-}
 
 /// What the netcheck verdict needs besides the sample.
 #[derive(Clone, Copy)]

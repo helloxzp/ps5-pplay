@@ -85,7 +85,7 @@ struct Out {
 
 impl MediaRx {
     pub fn new(cfg: MediaConfig) -> Self {
-        let conceal = cfg.codec.is_h265() && !cfg.idr_wait_on_loss;
+        let conceal = cfg.codec.is_hevc() && !cfg.idr_wait_on_loss;
         Self {
             asm: reorder::Video::new(FrameAssemblerConfig {
                 codec: Some(cfg.codec),

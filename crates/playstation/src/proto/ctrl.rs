@@ -326,7 +326,7 @@ impl Ctrl {
         let bitrate = (target >= Target::Ps4_10).then(|| self.b64_enc(&[0; 4]));
         let streaming_type = target
             .is_ps5()
-            .then(|| self.b64_enc(&self.cfg.codec.streaming_type().to_le_bytes()));
+            .then(|| self.b64_enc(&crate::proto::stream::streaming_type(self.cfg.codec).to_le_bytes()));
 
         let mut req = format!(
             "GET {} HTTP/1.1\r\n\

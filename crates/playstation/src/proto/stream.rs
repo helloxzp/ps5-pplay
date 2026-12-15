@@ -22,27 +22,15 @@ const LAUNCH_SPEC_JSON_BUF_SIZE: usize = 1024;
 pub const MIC_AUDIO_HEADER: [u8; AUDIO_HEADER_SIZE] =
     [0x01, 0x10, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x01, 0xe0, 0x00, 0x00, 0x00, 0x01];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Codec {
-    H264,
-    H265,
-    H265Hdr,
-}
+/// The stream's codec: the decoder's own type, so nothing converts between two alike.
+pub use media::Codec;
 
-impl Codec {
-    pub fn is_h265(self) -> bool {
-        matches!(self, Codec::H265 | Codec::H265Hdr)
-    }
-    pub fn is_hdr(self) -> bool {
-        self == Codec::H265Hdr
-    }
-    /// `RP-StreamingType` value.
-    pub fn streaming_type(self) -> u32 {
-        match self {
-            Codec::H264 => 1,
-            Codec::H265 => 2,
-            Codec::H265Hdr => 3,
-        }
+/// `RP-StreamingType` value.
+pub fn streaming_type(codec: Codec) -> u32 {
+    match codec {
+        Codec::H264 => 1,
+        Codec::H265 => 2,
+        Codec::H265Hdr => 3,
     }
 }
 
@@ -70,8 +58,8 @@ pub fn launch_spec_json(ls: &LaunchSpec, handshake_key: &[u8; 16]) -> String {
     let (e0, e1, e2) = if ls.target.is_ps5() {
         (
             ",\"adaptiveStreamMode\": \"resize\"",
-            if ls.codec.is_h265() { "\"videoCodec\":\"hevc\"," } else { "\"videoCodec\":\"avc\"," },
-            if ls.codec.is_hdr() { "\"dynamicRange\":\"HDR\"," } else { "\"dynamicRange\":\"SDR\"," },
+            if ls.codec.is_hevc() { "\"videoCodec\":\"hevc\"," } else { "\"videoCodec\":\"avc\"," },
+            if ls.codec == Codec::H265Hdr { "\"dynamicRange\":\"HDR\"," } else { "\"dynamicRange\":\"SDR\"," },
         )
     } else {
         ("", "", "")

@@ -47,8 +47,8 @@ pub mod windows;
 #[cfg(target_os = "android")]
 pub mod android;
 
-/// Stream codec, variant for variant the same as `proto::stream::Codec`
-/// (`H264` / `H265` / `H265_HDR`).
+/// Stream codec. A protocol uses this type as it is (playstation's `proto::stream::Codec` is
+/// this one), so nothing converts between two alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Codec {
     H264,

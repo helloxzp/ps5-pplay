@@ -31,7 +31,6 @@ mod events;
 mod idr;
 mod input;
 mod mic;
-mod mic_encoder;
 mod orientation;
 pub mod pad;
 mod pair;
@@ -54,7 +53,7 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 pub use engine::remote::{RemoteLink, register_remote};
-pub use mic_encoder::MicEncoder;
+pub use mic::encoder::MicEncoder;
 pub use pair::{PairError, Pairing, pair};
 pub use regist_file::{RegistFile, hex};
 pub use audio::AudioStats;

@@ -2,6 +2,11 @@
 //! `cfg.microphone`, otherwise on the first unmute; each is followed by MIC_TOGGLE. Later
 //! toggles send only MIC_TOGGLE. Frames are accepted only after MIC_CONNECT and while unmuted.
 //! (The two MIC_TOGGLE(unmuted) right after the session id are sent by `crate::proto::ctrl`.)
+//!
+//! [`encoder`] turns captured sound into the frames this flow carries; the packet format is
+//! `crate::proto::mic`.
+
+pub(crate) mod encoder;
 
 use crate::lock;
 use std::collections::VecDeque;
