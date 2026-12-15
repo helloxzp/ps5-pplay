@@ -130,6 +130,11 @@ impl<'a> Bits<'a> {
         Ok(self.bit()? == 1)
     }
 
+    /// Where the bit just read is: its offset in bits from the start of the data.
+    fn last(&self) -> u32 {
+        (self.pos as u32 - 1) * 8 + 7 - u32::from(self.left)
+    }
+
     /// u(n), `n` <= 32.
     pub fn u(&mut self, n: u32) -> R<u32> {
         let mut v = 0u64;
@@ -225,6 +230,41 @@ pub fn first_slice_type(au: &[u8]) -> Option<u8> {
     nal_units(au).map(|n| (n[0] >> 1) & 0x3f).find(|&t| is_slice(t))
 }
 
+/// Makes the access unit `au`, whose first picture parsed as `pic`, predict from the picture
+/// `to` alone: flips the used_by_curr_pic flags of the short-term RPS in its slice header, as
+/// chiaki's bitstream.c does. The picture then decodes against another reference than it was
+/// coded for, which shows as artifacts for that picture instead of a skipped one.
+///
+/// False when it cannot: the RPS is not coded entry by entry in the slice header, `to` is not
+/// in it, or a flipped byte would read as emulation prevention or a start code. `au` is then
+/// not fit to decode; call it on a copy.
+pub fn retarget(au: &mut [u8], pic: &Pic, to: i64) -> bool {
+    let Some(rps) = pic.rps.filter(|r| r.explicit) else { return false };
+    let mut at = next_start(au, 0);
+    while let Some(s) = at
+        && !au.get(s).is_some_and(|h| is_slice((h >> 1) & 0x3f))
+    {
+        at = next_start(au, s);
+    }
+    let Some(payload) = at.map(|s| (s + 2) * 8) else { return false };
+    let mut found = false;
+    for i in 0..rps.num_delta_pocs() {
+        let want = pic.poc + i64::from(rps.delta[i]) == to;
+        found |= want;
+        if want == rps.used[i] {
+            continue;
+        }
+        let bit = payload + rps.at[i] as usize;
+        let k = bit / 8;
+        au[k] ^= 0x80 >> (bit % 8);
+        let near = &au[k.saturating_sub(2)..(k + 3).min(au.len())];
+        if near.windows(3).any(|w| w[0] == 0 && w[1] == 0 && w[2] <= 3) {
+            return false;
+        }
+    }
+    found
+}
+
 // ---------------------------------------------------------------------------------------------
 // Short-term reference picture sets
 
@@ -236,6 +276,10 @@ pub struct Rps {
     n_pos: u8,
     delta: [i32; MAX_REFS],
     used: [bool; MAX_REFS],
+    /// Where each entry's used_by_curr_pic flag is, in bits from the start of the NAL payload
+    /// it was read from. Only a set coded entry by entry in a slice header has them (`explicit`).
+    at: [u32; MAX_REFS],
+    explicit: bool,
 }
 
 impl Default for Rps {
@@ -245,7 +289,8 @@ impl Default for Rps {
 }
 
 impl Rps {
-    const EMPTY: Rps = Rps { n_neg: 0, n_pos: 0, delta: [0; MAX_REFS], used: [false; MAX_REFS] };
+    const EMPTY: Rps =
+        Rps { n_neg: 0, n_pos: 0, delta: [0; MAX_REFS], used: [false; MAX_REFS], at: [0; MAX_REFS], explicit: false };
 
     pub fn num_delta_pocs(&self) -> usize {
         usize::from(self.n_neg + self.n_pos)
@@ -329,15 +374,16 @@ fn st_ref_pic_set(b: &mut Bits, idx: usize, num_sets: usize, sets: &[Rps]) -> R<
         if nn + np > MAX_REFS {
             return Err(HevcError::Syntax("short-term RPS with more than 16 pictures"));
         }
+        out.explicit = true;
         let mut acc = 0i32;
-        for _ in 0..nn {
-            acc -= b.ue()? as i32 + 1;
-            out.push(acc, b.flag()?, true)?;
-        }
-        acc = 0;
-        for _ in 0..np {
-            acc += b.ue()? as i32 + 1;
-            out.push(acc, b.flag()?, false)?;
+        for i in 0..nn + np {
+            if i == nn {
+                acc = 0;
+            }
+            let step = b.ue()? as i32 + 1;
+            acc += if i < nn { -step } else { step };
+            out.push(acc, b.flag()?, i < nn)?;
+            out.at[i] = b.last();
         }
         return Ok(out);
     }
@@ -486,7 +532,8 @@ fn parse_sps(payload: &[u8], s: &mut Sps) -> R<()> {
     s.num_sets = 0;
     for i in 0..num_sets {
         let set = st_ref_pic_set(b, i, num_sets, s.sets())?;
-        s.rps_sets[i] = set;
+        // A slice that takes this set by index has no flags of its own to flip.
+        s.rps_sets[i] = Rps { explicit: false, ..set };
         s.num_sets = i + 1;
     }
     s.long_term_present = b.flag()?;

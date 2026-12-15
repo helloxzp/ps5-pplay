@@ -1837,3 +1837,32 @@ fn random_timely_traces_stay_within_the_cap() {
         }
     }
 }
+
+#[test]
+fn burst_pacing_keeps_the_decode_budget_on_a_jittery_stream() {
+    use super::super::present::BurstPacer;
+    for jitter in [0, 8_000, 14_000] {
+        let input = Trace::new(3).frames(60.0, jitter, 7, SECOND, 30.0).glass(Glass::After(26_000));
+        let mut paced = input.clone();
+        paced.arrivals.sort_by_key(|a| a.t);
+        let mut clock = BurstPacer::default();
+        let mut added = 0;
+        for a in &mut paced.arrivals {
+            let at = (clock.turn(a.t as f64 / 1e6) * 1e6).round() as Us;
+            assert!((a.t..=a.t + 8_000).contains(&at));
+            added += at - a.t;
+            a.t = at;
+        }
+        let before = input.run().real_drops();
+        let after = paced.run().real_drops();
+        eprintln!("jitter {jitter} us: {before} -> {after} drops, mean wait {} us", added / 1800);
+        if jitter == 0 {
+            assert_eq!((added, after), (0, 0));
+        } else {
+            assert!(after <= before);
+            if jitter == 14_000 {
+                assert!(after < before, "a burst should benefit from pacing");
+            }
+        }
+    }
+}

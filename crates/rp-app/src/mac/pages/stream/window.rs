@@ -315,7 +315,7 @@ impl PictureView {
         });
         let refresh = screen.as_ref().map_or(60, |s| s.maximumFramesPerSecond());
         let range = |key| int(key, 0);
-        let keys: [(&str, Retained<NSNumber>); 9] = [
+        let keys: [(&str, Retained<NSNumber>); 10] = [
             ("rpUpscale", NSNumber::new_bool(int(s::SUPER_RESOLUTION, 0) != 0 || int(s::SUPER_SAMPLING, 0) != 0)),
             ("rpDeband", NSNumber::new_bool(bool(s::DEBAND, false))),
             ("rpChroma", NSNumber::new_bool(bool(s::CHROMA, false))),
@@ -331,6 +331,7 @@ impl PictureView {
             })),
             ("rpSharpen", NSNumber::new_isize(if built_in { int(s::SHARPEN, 0) as isize } else { 0 })),
             ("rpRefresh", NSNumber::new_f64(refresh as f64)),
+            ("rpFrameGen120", NSNumber::new_bool(bool(s::HIGH_RATE, false) && refresh >= 120)),
             ("rpFrameGen", NSNumber::new_bool(bool(s::GENERATED_FRAMES, false) && refresh >= 60)),
         ];
         for (key, value) in keys {

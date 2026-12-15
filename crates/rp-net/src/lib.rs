@@ -40,19 +40,49 @@ pub fn mark_stream_socket(sock: &UdpSocket) -> io::Result<()> {
 const RECV_BUFFER: usize = 8 << 20;
 const RECV_BUFFER_MIN: usize = 1 << 20;
 
-/// Gives the stream socket room for a burst of packets held up by the network. Returns the
-/// size the OS settled on (Linux reports double what was asked); an error when even
-/// [`RECV_BUFFER_MIN`] was refused.
-pub fn enlarge_receive_buffer(sock: &UdpSocket) -> io::Result<usize> {
+/// Allow a 350 ms Wi-Fi burst plus two measured round trips. Reserve twice
+/// the payload for parity, audio and per-datagram accounting. Keep the 4 MiB
+/// that macOS already accepted on short links. This is capacity, not a wait.
+fn receive_target(kbps: u32, rtt_us: u64) -> usize {
+    let span = 350_000 + 2 * rtt_us.min(1_000_000);
+    let bytes = (u64::from(kbps) * span).div_ceil(4_000);
+    bytes.clamp(4 << 20, RECV_BUFFER as u64) as usize
+}
+
+/// Target, successful request and value reported by the kernel, in bytes.
+#[derive(Debug)]
+pub struct ReceiveBuffer {
+    pub target: usize,
+    pub requested: usize,
+    pub actual: usize,
+}
+
+/// Never shrink an existing buffer. On refusal, try the previous power of
+/// two so an intermediate target cannot bypass the known 4 MiB fallback.
+pub fn tune_receive_buffer(sock: &UdpSocket, kbps: u32, rtt_us: u64) -> io::Result<ReceiveBuffer> {
+    let target = receive_target(kbps, rtt_us);
+    set_receive_buffer(sock, target)
+}
+
+fn set_receive_buffer(sock: &UdpSocket, target: usize) -> io::Result<ReceiveBuffer> {
     let sock = socket2::SockRef::from(sock);
-    let mut size = RECV_BUFFER;
+    let existing = sock.recv_buffer_size()?;
+    let mut requested = target;
     loop {
-        match sock.set_recv_buffer_size(size) {
-            Ok(()) => return sock.recv_buffer_size(),
-            Err(e) if size / 2 < RECV_BUFFER_MIN => return Err(e),
-            Err(_) => size /= 2,
+        if requested <= existing {
+            return Ok(ReceiveBuffer { target, requested: 0, actual: existing });
+        }
+        match sock.set_recv_buffer_size(requested) {
+            Ok(()) => return Ok(ReceiveBuffer { target, requested, actual: sock.recv_buffer_size()? }),
+            Err(e) if requested <= RECV_BUFFER_MIN => return Err(e),
+            Err(_) => requested = requested.next_power_of_two() / 2,
         }
     }
+}
+
+/// Request maximum capacity for callers without path measurements.
+pub fn enlarge_receive_buffer(sock: &UdpSocket) -> io::Result<usize> {
+    set_receive_buffer(sock, RECV_BUFFER).map(|b| b.actual)
 }
 
 /// `<sys/socket.h>`: `SO_NET_SERVICE_TYPE 0x1116`, `NET_SERVICE_TYPE_VI 3` (interactive video).
@@ -373,6 +403,18 @@ mod ifaddrs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_receive_capacity_tracks_path_and_preserves_existing_room() {
+        assert_eq!(receive_target(15_000, 4_000), 4 << 20);
+        assert_eq!(receive_target(50_000, 50_000), 5_625_000);
+        assert_eq!(receive_target(u32::MAX, u64::MAX), RECV_BUFFER);
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let first = tune_receive_buffer(&sock, 50_000, 50_000).unwrap();
+        let second = tune_receive_buffer(&sock, 15_000, 4_000).unwrap();
+        eprintln!("high {first:?}, low {second:?}");
+        assert!(second.actual >= first.actual);
+    }
 
     #[test]
     fn the_stream_socket_gets_room_for_a_burst() {

@@ -85,7 +85,11 @@ const REST_MAX: u32 = 2_400;
 const LEAD: f64 = 0.002;
 
 /// How many slots a frame may wait behind before generated frames are skipped to catch up.
-const MAX_SLOTS_AHEAD: f64 = 2.0;
+/// The wait only ever grows by itself (a frame that comes early pushes the grid on), so this
+/// bound is the delay a stream settles at. Measured on a 30 fps game shown at 60, built-in
+/// 120 Hz display (2026-12-16), decode to glass and generated frames skipped of about 150:
+/// 2.0: 49 ms, 6 to 8; 1.0: 32 ms, 1 to 17; 0.5: 24 ms, 18 to 28; 0: 15 ms, 65 to 91.
+const MAX_SLOTS_AHEAD: f64 = 1.0;
 
 /// How far before the asked-for time a slot may lie and still be taken, as a share of a slot.
 const SLOT_EARLY: f64 = 0.25;
@@ -322,6 +326,11 @@ impl Pacer {
         self.behind
     }
 
+    #[cfg(target_vendor = "apple")]
+    pub(crate) fn resting(&self) -> bool {
+        self.rest > 0
+    }
+
     pub fn frame(&mut self, arrival: Arrival) -> Step {
         let Arrival { at_us, seen, shown, able } = arrival;
         (self.asked, self.takes_over) = (false, false);
@@ -468,6 +477,20 @@ impl Pacer {
             (self.rest_len, self.behind) = (REST_FRAMES, false);
         }
         false
+    }
+
+    /// In the 60→120 path, give the midpoint the current refresh and the
+    /// original the next one. Smooth up to 2 ms of early arrival. When a
+    /// midpoint has less than half a refresh left, hand on the original alone.
+    #[cfg(any(target_vendor = "apple", test))]
+    pub(crate) fn place_fast(&mut self, made: bool, now: f64, decoded: f64) -> Slots {
+        const STEP: f64 = 1.0 / 120.0;
+        let midpoint = (self.last_at + STEP).clamp(now, now + 0.002);
+        let deadline = (midpoint + STEP).min(decoded + STEP + 0.002);
+        let room = made && now - self.last_at >= STEP * 0.5 && deadline - midpoint >= STEP * 0.5;
+        let real = if room { deadline } else { now.max(self.last_at) };
+        self.last_at = real;
+        Slots { generated: room.then_some(midpoint), real, skipped: made && !room }
     }
 
     /// Gives the frame in hand, and the generated one in front of it when `made`, the next
@@ -677,19 +700,19 @@ const CROWDED_SHOWS: u32 = 30;
 /// the targets is the spacing on the glass, in a window too (measured, 2026-12-13).
 #[derive(Debug)]
 pub struct LinkPacer {
-    period: StreamPeriod,
+    source: crate::presentation::SourceCadence,
     /// The time between callbacks, learned from their targets; and the last callback's.
     tick: f64,
     last_tick: f64,
-    /// The target of the last callback that showed a frame (0: none yet).
-    last_shown: f64,
+    /// Ideal target on the stream clock, before rounding to a display tick.
+    phase: f64,
     /// Shows in a row that found more than one frame queued.
     crowded: u32,
 }
 
 impl Default for LinkPacer {
     fn default() -> Self {
-        Self { period: StreamPeriod::default(), tick: 1.0 / 120.0, last_tick: 0.0, last_shown: 0.0, crowded: 0 }
+        Self { source: Default::default(), tick: 1.0 / 120.0, last_tick: 0.0, phase: 0.0, crowded: 0 }
     }
 }
 
@@ -877,28 +900,35 @@ pub struct LinkTick {
 impl LinkPacer {
     /// A decoded frame was queued at `at` (seconds).
     pub fn arrived(&mut self, at: f64) {
-        self.period.arrived(at);
+        self.source.observe(at);
     }
 
     /// A callback for the refresh at `target` (seconds) finds `queued` frames waiting.
     pub fn tick(&mut self, target: f64, queued: usize) -> LinkTick {
+        let idle = LinkTick { drop: 0, show: false };
+        if !target.is_finite() || target <= self.last_tick {
+            return idle;
+        }
         let since = target - self.last_tick;
         self.last_tick = target;
         if since > 0.001 && since < 0.1 {
             // Down at once (a faster screen), up slowly (a skipped callback is not a slower one).
             self.tick = if since < self.tick { since } else { self.tick + 0.01 * (since - self.tick) };
         }
-        let idle = LinkTick { drop: 0, show: false };
         if queued == 0 {
             self.crowded = 0;
             return idle;
         }
-        if self.last_shown > 0.0 && target - self.last_shown < self.period.period - self.tick / 2.0 {
+        // Carry the fraction of a refresh across ticks (e.g. 60 fps on 90 Hz).
+        // After a missed slot re-anchor, so a stall never produces a catch-up burst.
+        let next = self.phase + self.source.period();
+        let slack = self.tick * 0.5;
+        if self.phase > 0.0 && target + slack < next {
             return idle;
         }
         self.crowded = if queued > 1 { self.crowded + 1 } else { 0 };
         let drop = if self.crowded >= CROWDED_SHOWS { queued - 1 } else { 0 };
-        self.last_shown = target;
+        self.phase = if self.phase == 0.0 || target > next + self.tick * 0.75 { target } else { next };
         LinkTick { drop, show: true }
     }
 }
@@ -911,6 +941,70 @@ mod tests {
     };
 
     const HALF: f64 = 1.0 / 120.0;
+
+    #[test]
+    fn fast_midpoints_have_a_decode_deadline_and_never_pass_a_real_frame() {
+        let mut p = super::Pacer::new(true);
+        let mut previous = 0.0;
+        for i in 0..600 {
+            let decoded = 1.0 + f64::from(i) / 60.0;
+            let now = decoded + 0.0005;
+            let pair = p.place_fast(true, now, decoded);
+            let mid = pair.generated.unwrap();
+            assert!(previous < mid && mid >= now && mid < pair.real);
+            assert!(pair.real <= decoded + 0.010334);
+            previous = pair.real;
+        }
+        let burst = p.place_fast(true, previous - 0.001, previous - 0.002);
+        assert!(burst.skipped && burst.generated.is_none());
+        assert_eq!(burst.real, previous);
+        let slow = p.place_fast(true, 12.02, 12.0);
+        assert!(slow.skipped && slow.generated.is_none());
+        assert_eq!(slow.real, 12.02);
+        let cut = p.place_fast(false, 12.04, 12.04);
+        assert!(!cut.skipped && cut.generated.is_none());
+        assert_eq!(cut.real, 12.04);
+    }
+
+    #[test]
+    fn link_preserves_fractional_refreshes_and_rejects_bad_ticks() {
+        for hz in [60., 90., 120.] {
+            let mut p = super::LinkPacer::default();
+            let mut shows = 0;
+            for n in 0..(hz as usize * 10) {
+                let t = 10.0 + n as f64 / hz;
+                shows += usize::from(p.tick(t, 1).show);
+                assert!(!p.tick(t, 1).show);
+                assert!(!p.tick(f64::NAN, 1).show);
+            }
+            assert_eq!(shows, 600, "at {hz} Hz");
+            assert!(p.tick(25.0, 1).show);
+            assert!(!p.tick(25.001, 1).show);
+        }
+    }
+
+    #[test]
+    fn link_adapts_between_30_and_60_without_dropping_steady_video() {
+        let mut p = super::LinkPacer::default();
+        let mut queue = 0;
+        for (part, interval) in [2, 4, 2].into_iter().enumerate() {
+            let mut shown = 0;
+            for i in 0..360 {
+                let t = 10.0 + (part * 360 + i) as f64 / 120.;
+                if i % interval == 0 {
+                    p.arrived(t);
+                    queue += 1;
+                }
+                let step = p.tick(t, queue);
+                queue -= step.drop + usize::from(step.show);
+                if i >= 120 {
+                    assert_eq!(step.drop, 0);
+                    shown += usize::from(step.show);
+                }
+            }
+            assert_eq!(shown, 240 / interval);
+        }
+    }
 
     #[test]
     fn slots_fall_mid_refresh_at_or_after_the_earliest_time() {

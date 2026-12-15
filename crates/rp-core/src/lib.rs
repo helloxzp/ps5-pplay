@@ -234,6 +234,8 @@ pub struct Counters {
     /// Complete frames emitted by the assembler.
     pub frames: u64,
     pub fec: u64,
+    /// Video frames completed after a packet of the next frame arrived.
+    pub reordered: u64,
     pub corrupt: u64,
     /// Whole H.265 frames held back from the decoder because they predict from a picture
     /// that never arrived (loss concealment).

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const PROBE_CAP: Duration = Duration::from_secs(8);
 /// [`PROBE_CAP`] on the punched PSN socket, where the console answers at once or not at all
 /// and the connect is already waiting.
-const PSN_FIRST_ANSWER_CAP: Duration = Duration::from_millis(1500);
+const SHORT_FIRST_ANSWER_CAP: Duration = Duration::from_millis(1500);
 /// Cap once pings answer: the MTU search on a slow path with a reduced MTU (500 ms step
 /// timeout, 3 tries per failing step, both directions) needs more than [`PROBE_CAP`].
 const PROBE_CAP_REACHABLE: Duration = Duration::from_secs(20);
@@ -45,6 +45,25 @@ impl Probe {
     }
 }
 
+/// Direct peers in Tailscale's address space may be behind a userspace
+/// forwarder. Its local tunnel MTU need not describe the path to the peer.
+/// The IPv4 range is shared with other CGNAT networks.
+pub(super) fn overlay_peer(host: IpAddr) -> bool {
+    match host.to_canonical() {
+        IpAddr::V4(ip) => matches!(ip.octets(), [100, 64..=127, _, _]),
+        IpAddr::V6(ip) => matches!(ip.segments(), [0xfd7a, 0x115c, 0xa1e0, ..]),
+    }
+}
+
+/// Leave margin below 1280 on forwarded paths. Preserve smaller probe
+/// results and use the same limits for the launch spec and BIG fragments.
+pub(super) fn limit_overlay_mtu(mut net: SenkushaResult) -> SenkushaResult {
+    const OVERLAY_MTU: u32 = 1200;
+    net.mtu_in = net.mtu_in.min(OVERLAY_MTU);
+    net.mtu_out = net.mtu_out.min(OVERLAY_MTU);
+    net
+}
+
 /// Runs the probe; `abort` (ctrl ended) cuts it short as [`Outcome::Aborted`].
 pub(crate) fn run(host: IpAddr, stop: &AtomicBool, abort: &AtomicBool, tag: u32, rng: u64) -> Outcome {
     outcome(measure_at(SocketAddr::new(host, senkusha::PORT), stop, abort, tag, rng), abort)
@@ -52,10 +71,10 @@ pub(crate) fn run(host: IpAddr, stop: &AtomicBool, abort: &AtomicBool, tag: u32,
 
 /// Runs the probe on a socket the stream will use afterwards: the second hole punched
 /// through PSN, connected to the console, which answers there before the switch to the
-/// stream connection. A console that does not answer within [`PSN_FIRST_ANSWER_CAP`] is
+/// stream connection. A console that does not answer within [`SHORT_FIRST_ANSWER_CAP`] is
 /// not waited for: the stream has a fallback, and the connect should not stall on it.
 pub(crate) fn run_on(sock: &UdpSocket, stop: &AtomicBool, abort: &AtomicBool, tag: u32, rng: u64) -> Outcome {
-    outcome(measure_on(sock, PSN_FIRST_ANSWER_CAP, stop, abort, tag, rng), abort)
+    outcome(measure_on(sock, SHORT_FIRST_ANSWER_CAP, stop, abort, tag, rng), abort)
 }
 
 fn outcome(measured: Result<SenkushaResult, String>, abort: &AtomicBool) -> Outcome {
@@ -72,7 +91,10 @@ fn measure_at(addr: SocketAddr, stop: &AtomicBool, abort: &AtomicBool, tag: u32,
     let sock = UdpSocket::bind((any, 0)).map_err(|e| format!("bind: {e}"))?;
     // Connected, so ICMP frag-needed reaches us as an error on a later call (see rp-net).
     sock.connect(addr).map_err(|e| format!("connect: {e}"))?;
-    measure_on(&sock, PROBE_CAP, stop, abort, tag, rng)
+    // A forwarded UDP 9297 may have no listener, even with a working
+    // stream port. Do not keep the control session waiting for eight seconds.
+    let cap = if overlay_peer(addr.ip()) { SHORT_FIRST_ANSWER_CAP } else { PROBE_CAP };
+    measure_on(&sock, cap, stop, abort, tag, rng)
 }
 
 /// The probe over a connected socket, which is left as it was found: don't-fragment off,
@@ -331,6 +353,26 @@ mod tests {
             }
         });
         (addr, h)
+    }
+
+    #[test]
+    fn overlay_address_boundaries_and_mapped_addresses() {
+        for addr in ["100.64.0.0", "100.127.255.255", "::ffff:100.64.1.2", "fd7a:115c:a1e0::42"] {
+            assert!(overlay_peer(addr.parse().unwrap()), "{addr}");
+        }
+        for addr in ["100.63.255.255", "100.128.0.0", "192.168.1.2", "fd7a:115c:a1e1::42", "::1"] {
+            assert!(!overlay_peer(addr.parse().unwrap()), "{addr}");
+        }
+    }
+
+    #[test]
+    fn overlay_fallback_and_smaller_asymmetric_probes() {
+        let fallback = limit_overlay_mtu(SenkushaResult::fallback());
+        assert_eq!((fallback.mtu_in, fallback.mtu_out), (1200, 1200));
+        let partial = SenkushaResult { mtu_in: 1180, mtu_out: 1400, rtt_us: 55000, ..fallback };
+        assert_eq!(limit_overlay_mtu(partial), SenkushaResult { mtu_out: 1200, ..partial });
+        let narrow = SenkushaResult { mtu_out: 1070, ..fallback };
+        assert_eq!(limit_overlay_mtu(narrow), narrow);
     }
 
     #[test]

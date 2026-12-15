@@ -153,6 +153,17 @@ impl FrameAssembler {
         self.buf.capacity()
     }
 
+    /// The next frame can wait briefly if a single source or parity unit
+    /// would complete this one. Never stall for a gap or a profile change.
+    pub fn can_reorder_before(&self, next: &AvHeader) -> bool {
+        self.cur.is_some_and(|c| {
+            !c.done
+                && c.frame_index.wrapping_add(1) == next.frame_index
+                && c.adaptive_stream_index == next.adaptive_stream_index
+                && c.source_received + c.fec_received + 1 == c.source_expected
+        })
+    }
+
     /// When [`FrameAssembler::poll`] must run next to enforce the deadline: that long after the
     /// current frame's latest unit, not its first. The console paces a frame's units at the
     /// stream's bitrate, so a 200 KB frame at 30 Mbps takes about 55 ms to arrive whole. Counted

@@ -655,6 +655,15 @@ impl App {
     }
 
     fn hide_cover(&mut self) {
+        if std::env::var_os("RP_STATS_LOG").is_some() {
+            let screen = self.window.window.screen();
+            eprintln!(
+                "event cover hidden screen={:?} fps={:?} frame={:?}",
+                screen.as_ref().map(|s| s.localizedName().to_string()),
+                screen.as_ref().map(|s| s.maximumFramesPerSecond()),
+                self.window.window.frame()
+            );
+        }
         if self.cover.take().is_some() {
             self.window.cover(None);
         }
@@ -825,6 +834,9 @@ impl App {
 
     /// Shows a notice for a few seconds; a newer one replaces it and restarts the clock.
     pub fn show_toast(&mut self, symbol: &'static str, text: String) {
+        if std::env::var_os("RP_STATS_LOG").is_some() {
+            eprintln!("event toast {text}");
+        }
         self.toasts += 1;
         let id = self.toasts;
         self.toast = Some((id, symbol, text));

@@ -136,23 +136,37 @@ fn the_delivered_set_forgets_pocs_older_than_its_ring() {
 }
 
 /// The cut live capture through `admit`: exactly the AUs its analysis lists as tainted (121 and
-/// 240, the ones right after a drop) are skipped, and no run lasts long enough to want an IDR.
+/// 240, the ones right after a drop) are not passed as they came, and no run lasts long enough
+/// to want an IDR. Without rewriting they are skipped; with it each goes on predicting from the
+/// picture before the lost one, and nothing is skipped.
 #[test]
-fn on_the_live_capture_only_the_aus_after_each_drop_are_skipped() {
+fn on_the_live_capture_only_the_aus_after_each_drop_are_skipped_or_rewritten() {
     let (header, aus) = super::phase0_cut();
-    let mut g = RefGate::new(false);
-    g.configure(&header);
-    let mut skipped = vec![];
-    for (i, au) in aus.iter().enumerate() {
-        let t = i as u64 * FRAME_US;
-        // One frame index per picture, plus one for each real drop before it.
-        let index = (i + 1 + [121, 240].iter().filter(|&&d| d <= i).count()) as u16;
-        if !g.admit(t, index, au) {
-            skipped.push(i);
+    for rewrite in [false, true] {
+        let mut g = RefGate::new(false);
+        g.rewrite = rewrite;
+        g.configure(&header);
+        let (mut skipped, mut rewritten) = (vec![], vec![]);
+        for (i, au) in aus.iter().enumerate() {
+            let t = i as u64 * FRAME_US;
+            // One frame index per picture, plus one for each real drop before it.
+            let index = (i + 1 + [121, 240].iter().filter(|&&d| d <= i).count()) as u16;
+            match g.admit(t, index, au).map(<[u8]>::to_vec) {
+                None => skipped.push(i),
+                Some(out) if out != *au => {
+                    let (was, now) = (g.refs.picture(au).unwrap(), g.refs.picture(&out).unwrap());
+                    // The lost picture is one before; the stand-in is the one before that.
+                    assert_eq!((was.used_st.as_slice(), now.used_st.as_slice()), (&[was.poc - 1][..], &[was.poc - 2][..]));
+                    assert_eq!(out.len(), au.len());
+                    rewritten.push(i);
+                }
+                Some(_) => {}
+            }
+            assert!(!g.wants_idr(t + FRAME_US), "au {i}: skipped {skipped:?}");
         }
-        assert!(!g.wants_idr(t + FRAME_US), "au {i}: skipped {skipped:?}");
+        let tainted = vec![121, 240];
+        assert_eq!((skipped, rewritten), if rewrite { (vec![], tainted) } else { (tainted, vec![]) });
     }
-    assert_eq!(skipped, [121, 240]);
 }
 
 /// A CRA that does not start a coded video sequence keeps the POC running, but pictures before

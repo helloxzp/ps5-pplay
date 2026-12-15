@@ -75,13 +75,14 @@ impl Bench {
     pub fn counters(&self) -> String {
         let (r, io) = (&self.replay, &self.io);
         let mean_us = r.net.latency_sum_us.checked_div(r.net.frames).unwrap_or(0);
-        let rows: [(&str, u64); 23] = [
+        let rows: [(&str, u64); 24] = [
             ("records", r.records),
             ("av_packets", r.av),
             ("av_bytes", r.net.av_bytes),
             ("frames", r.net.frames),
             ("frames_idr", io.idr_frames),
             ("frames_recovered_by_fec", r.net.fec),
+            ("frames_reordered", r.net.reordered),
             ("frames_corrupt", r.net.corrupt),
             ("frames_skipped_waiting_idr", r.asm_skipped),
             ("frames_concealed", r.net.concealed),

@@ -20,6 +20,7 @@ pub const BAR_PINNED: &str = "stream.barPinned";
 pub const PICTURE_FIT: &str = "picture.fit";
 pub const HDR: &str = "stream.hdr";
 pub const SHARPEN: &str = "picture.sharpen";
+pub const HIGH_RATE: &str = "picture.generatedFrames120";
 pub const GENERATED_FRAMES: &str = "picture.generatedFrames";
 pub const DEBAND: &str = "picture.deband";
 /// Settings › Enhancement › Vertical Sync: the picture waits for the display's refresh.

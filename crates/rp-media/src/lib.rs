@@ -28,6 +28,8 @@ pub mod dedup;
 pub mod latency;
 pub mod motion;
 pub mod pace;
+mod presentation;
+pub use presentation::DisplayRate;
 pub mod skip;
 pub mod sps;
 pub mod upscale;
@@ -243,6 +245,10 @@ pub struct SinkStats {
     pub frames_decoded: u64,
     /// Frames handed to the compositor. Always 0 for a headless sink.
     pub frames_presented: u64,
+    /// Frames without an original input timestamp, excluded from latency means.
+    pub untimed_presented: u64,
+    /// Untimed presentation callbacks with a nonzero compositor timestamp.
+    pub untimed_on_glass: u64,
     /// `dropped_waiting_idr + dropped_by_decoder + dropped_no_drawable + dropped_superseded`.
     pub frames_dropped: u64,
     /// Non-IDR frames dropped while the sink needed an IDR.
@@ -309,6 +315,11 @@ pub struct SinkStats {
     pub total_us_sum: u64,
     /// decoded → on glass, for the frames the compositor reported a display time for.
     pub frames_on_glass: u64,
+    /// Video-only presentation windows, including generated frames where available.
+    pub display_rate: DisplayRate,
+    /// Decode to compositor display timestamp, in 1 ms buckets. Excludes generated frames.
+    pub glass_p50_us: u64,
+    pub glass_p95_us: u64,
     /// Presented frames for which the system reported no display time: handed over, but not
     /// confirmed on screen (on macOS this is what a fully covered window produces).
     /// `frames_presented - frames_on_glass - frames_glass_unreported` got no report at all.
@@ -375,14 +386,14 @@ impl SinkStats {
     /// Average decoded → presented.
     pub fn avg_present_us(&self) -> u64 {
         self.present_us_sum
-            .checked_div(self.frames_presented)
+            .checked_div(self.frames_presented.saturating_sub(self.untimed_presented))
             .unwrap_or(0)
     }
 
     /// Average `arrival` → presented (headless: → decoded).
     pub fn avg_total_us(&self) -> u64 {
         let n = if self.frames_presented > 0 {
-            self.frames_presented
+            self.frames_presented.saturating_sub(self.untimed_presented)
         } else {
             self.frames_decoded
         };
@@ -392,7 +403,7 @@ impl SinkStats {
     /// Average decoded → on glass.
     pub fn avg_glass_us(&self) -> u64 {
         self.glass_us_sum
-            .checked_div(self.frames_on_glass)
+            .checked_div(self.frames_on_glass.saturating_sub(self.untimed_on_glass))
             .unwrap_or(0)
     }
 
@@ -456,6 +467,8 @@ impl SinkStats {
             decode_us_sum: self.decode_us_sum.saturating_sub(earlier.decode_us_sum),
             present_us_sum: self.present_us_sum.saturating_sub(earlier.present_us_sum),
             total_us_sum: self.total_us_sum.saturating_sub(earlier.total_us_sum),
+            untimed_on_glass: self.untimed_on_glass.saturating_sub(earlier.untimed_on_glass),
+            untimed_presented: self.untimed_presented.saturating_sub(earlier.untimed_presented),
             frames_on_glass: self.frames_on_glass.saturating_sub(earlier.frames_on_glass),
             frames_glass_unreported: self
                 .frames_glass_unreported
@@ -469,6 +482,18 @@ impl SinkStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_pictures_do_not_dilute_latency() {
+        let sample = |n| SinkStats {
+            frames_presented: 2 * n, frames_on_glass: 2 * n,
+            untimed_presented: n, untimed_on_glass: n,
+            present_us_sum: 10 * n, total_us_sum: 20 * n, glass_us_sum: 30 * n,
+            ..Default::default()
+        };
+        let delta = sample(9).since(&sample(5));
+        assert_eq!((delta.avg_present_us(), delta.avg_total_us(), delta.avg_glass_us()), (10, 20, 30));
+    }
 
     #[test]
     fn codec_maps_to_colour_and_pixel_format() {

@@ -460,7 +460,7 @@ fn play(m: &mut MediaRx, io: &mut ScriptIo, t0: u64, frames: &[(AvHeader, Vec<u8
 }
 
 #[test]
-fn h265_after_each_real_drop_only_the_frame_that_uses_the_lost_picture_is_skipped() {
+fn h265_after_each_real_drop_the_frame_that_uses_the_lost_picture_is_rewritten_not_skipped() {
     let (mut m, mut io) = (media_h265(false, None), ScriptIo::default());
     let aus = h265_setup(&mut m, &mut io);
     io.take();
@@ -469,38 +469,36 @@ fn h265_after_each_real_drop_only_the_frame_that_uses_the_lost_picture_is_skippe
     let asked = play(&mut m, &mut io, 1_000_000, &frames);
     // AU 121 sits at frame index 123 (one gap before it), AU 240 at 243.
     assert_eq!(asked, [Ask::Corrupt { from: 122, to: 122 }, Ask::Corrupt { from: 242, to: 242 }], "no IDR ask");
-    let want: Vec<u16> = frames.iter().map(|f| f.0.frame_index).filter(|&i| i != 123 && i != 243).collect();
+    // They go to the decoder predicting from the picture before the lost one.
+    let want: Vec<u16> = frames.iter().map(|f| f.0.frame_index).collect();
     assert_eq!(delivered(&mut io), want);
     let s = m.sample(10_000_000, false, LinkFacts::default());
-    assert_eq!((s.net.frames, s.net.corrupt, s.net.concealed, s.asm_skipped), (258, 2, 2, 0));
+    assert_eq!((s.net.frames, s.net.corrupt, s.net.concealed, s.asm_skipped), (260, 2, 0, 0));
 }
 
 #[test]
-fn h265_a_dependent_chain_is_skipped_whole_and_asks_for_one_idr() {
+fn h265_a_dependent_chain_passes_rewritten_and_asks_for_one_idr() {
     let (mut m, mut io) = (media_h265(false, None), ScriptIo::default());
     let aus = h265_setup(&mut m, &mut io);
     io.take();
-    // AU 100 is lost as well. Every picture after it predicts from the one before, so 101..=118
-    // all depend on it (300 ms); then the capture's second IDR (AU 53) and the frames after it.
+    // AU 100 is lost as well, and this console never heals it: every picture after it predicts
+    // from the one before, so 101..=118 all depend on it (300 ms); then the capture's second IDR
+    // (AU 53) and the frames after it.
     let mut order: Vec<usize> = (0..=118).filter(|&i| i != 100).collect();
     order.extend(53..=60);
     let frames = h265_frames(&aus, &order, &[101]);
     let t0 = 1_000_000;
     let asked = play(&mut m, &mut io, t0, &frames);
     assert_eq!(asked, [Ask::Corrupt { from: 101, to: 101 }, Ask::Idr], "one IDR ask for the whole run");
+    // AU 101 is rewritten to predict from AU 99 and the rest of the chain predicts from it: all
+    // of it reaches the decoder, tainted.
     let got = delivered(&mut io);
     let first = order.iter().position(|&i| i == 101).unwrap();
-    let chain: Vec<u16> = frames[first..first + 18].iter().map(|f| f.0.frame_index).collect();
-    assert!(got.iter().all(|i| !chain.contains(i)), "the whole chain is held back: {got:?}");
-    assert_eq!(got.len(), order.len() - chain.len());
-    let tail: Vec<u16> = frames[frames.len() - 8..].iter().map(|f| f.0.frame_index).collect();
-    assert_eq!(got[got.len() - 8..], tail, "the IDR and what follows it");
-    // The ask goes out with AU 108, the first picture more than 8 POCs past the last delivered
-    // one (AU 99): from there only an IRAP can pass, so it is asked at once, before the 150 ms
-    // run bound (AU 110).
+    assert_eq!(got, frames.iter().map(|f| f.0.frame_index).collect::<Vec<u16>>());
+    // The ask goes out with AU 110, when the tainted run reaches the 150 ms bound.
     let (mut m, mut io) = (media_h265(false, None), ScriptIo::default());
     h265_setup(&mut m, &mut io);
-    let at = first + 7;
+    let at = first + 9;
     assert!(!play(&mut m, &mut io, t0, &frames[..at]).contains(&Ask::Idr));
     assert_eq!(play(&mut m, &mut io, t0 + at as u64 * FRAME_US, &frames[at..at + 1]), [Ask::Idr]);
 }
@@ -524,18 +522,18 @@ fn h265_a_header_that_does_not_parse_passes_until_a_loss_then_waits_for_an_irap(
 }
 
 #[test]
-fn h265_drop_frame_every_conceals_the_frames_that_use_the_dropped_one() {
+fn h265_drop_frame_every_rewrites_the_frame_that_uses_the_dropped_one() {
     // Non-IDR #30 is AU 30. The capture's console never heard of this drop, so every later
-    // picture still predicts from it: 31 and 32 are held back.
+    // picture still predicts from it: 31 is rewritten, and 32 passes on it.
     let (mut m, mut io) = (media_h265(false, Some(30)), ScriptIo::default());
     let aus = h265_setup(&mut m, &mut io);
     io.take();
     let order: Vec<usize> = (0..=32).collect();
     let asked = play(&mut m, &mut io, 1_000_000, &h265_frames(&aus, &order, &[]));
     assert_eq!(asked, [Ask::Corrupt { from: 31, to: 31 }]);
-    assert_eq!(delivered(&mut io), (1..=30).collect::<Vec<u16>>());
+    assert_eq!(delivered(&mut io), (1..=33).filter(|&i| i != 31).collect::<Vec<u16>>());
     let s = m.sample(5_000_000, false, LinkFacts::default());
-    assert_eq!((s.net.corrupt, s.net.concealed), (1, 2));
+    assert_eq!((s.net.corrupt, s.net.concealed), (1, 0));
 }
 
 /// The escape hatch: H.265 with `idr_wait_on_loss` behaves as before concealment.
@@ -556,7 +554,7 @@ fn h265_with_idr_wait_on_loss_asks_for_an_idr_and_skips_until_one_comes() {
 }
 
 /// The H.265 frame path with concealment allocates nothing after warm-up either: real AUs,
-/// real drops, a dependent chain that asks for IDRs, and the IDR that ends it.
+/// real drops, rewritten frames, a dependent chain that asks for IDRs, and the IDR that ends it.
 #[test]
 fn h265_concealment_allocates_nothing_after_warm_up() {
     let (mut m, mut io) = (media_h265(false, None), CountIo::default());
@@ -580,7 +578,7 @@ fn h265_concealment_allocates_nothing_after_warm_up() {
     let n = crate::alloc_count::counted(|| run(&mut m, &mut io, hot));
     assert_eq!(n, 0, "allocations after warm-up");
     let s = m.sample(t, false, LinkFacts::default());
-    assert!(idr_asks >= 1 && s.net.concealed > 50 && io.frames > 150, "{idr_asks} IDR asks, {} concealed, {} frames", s.net.concealed, io.frames);
+    assert!(idr_asks >= 1 && s.net.concealed == 0 && io.frames > 250, "{idr_asks} IDR asks, {} concealed, {} frames", s.net.concealed, io.frames);
 }
 
 
@@ -632,4 +630,102 @@ fn h265_after_a_profile_switch_a_loss_waits_for_an_irap() {
     let asked = play(&mut m, &mut io, 1_000_000, &frames);
     assert_eq!(asked, [Ask::Corrupt { from: 122, to: 123 }, Ask::Idr]);
     assert_eq!(delivered(&mut io), (1..=121).collect::<Vec<u16>>(), "AU 122 held back");
+}
+
+#[test]
+fn a_late_tail_saves_both_frames_without_delaying_audio() {
+    let (mut m, mut io) = (media(), ScriptIo::default());
+    m.configure(&info(), &mut io);
+    io.take();
+    feed(&mut m, 100, &video(1, 0, 0, 2, &IDR[..3]), &mut io);
+    feed(&mut m, 900, &video(2, 0, 0, 2, &P[..3]), &mut io);
+    feed(&mut m, 950, &video(2, 0, 1, 2, &P[3..]), &mut io);
+    feed(&mut m, 990, &pkt(1, false, 0), &mut io);
+    assert_eq!(io.take(), [Call::Audio(1)]);
+    assert_eq!(m.next_deadline(), Some(2400));
+    feed(&mut m, 1200, &video(1, 0, 1, 2, &IDR[3..]), &mut io);
+    assert_eq!(io.take(), [
+        Call::Frame { index: 1, idr: Some(true), data: IDR.to_vec(), first_unit_us: 100 },
+        Call::Frame { index: 2, idr: Some(false), data: P.to_vec(), first_unit_us: 900 },
+    ]);
+    assert!(asks(&mut m).is_empty());
+    assert_eq!(m.next_deadline(), None);
+    let sample = m.sample(1400, false, LinkFacts::default());
+    assert_eq!((sample.net.reordered, sample.net.latency_sum_us), (1, 1400));
+    assert_eq!(m.sample(1500, false, LinkFacts::default()).net.reordered, 0);
+}
+
+#[test]
+fn a_missing_tail_cannot_hold_the_next_keyframe_past_its_budget() {
+    let (mut m, mut io) = (media(), ScriptIo::default());
+    m.configure(&info(), &mut io);
+    io.take();
+    feed(&mut m, 100, &video(1, 0, 0, 2, &P), &mut io);
+    feed(&mut m, 500, &frame(2, 0, &IDR), &mut io);
+    assert!(!m.poll(1999, false, &mut io));
+    assert!(m.poll(2000, false, &mut io));
+    assert_eq!(asks(&mut m), [Ask::Corrupt { from: 1, to: 1 }, Ask::Idr]);
+    assert_eq!(io.take(), [Call::Frame { index: 2, idr: Some(true), data: IDR.to_vec(), first_unit_us: 500 }]);
+    feed(&mut m, 2001, &video(1, 0, 1, 2, &P), &mut io);
+    assert!(io.take().is_empty());
+    assert_eq!(m.next_deadline(), None);
+}
+
+#[test]
+fn too_many_early_units_flush_without_growth() {
+    let (mut m, mut io) = (media(), ScriptIo::default());
+    m.configure(&info(), &mut io);
+    feed(&mut m, 0, &video(1, 0, 0, 2, &P), &mut io);
+    for i in 0..5 {
+        feed(&mut m, 1 + i as u64, &video(2, 0, i, 5, &IDR), &mut io);
+    }
+    assert_eq!(asks(&mut m), [Ask::Corrupt { from: 1, to: 1 }, Ask::Idr]);
+    assert_eq!(m.next_deadline(), None);
+    assert_eq!(m.sample(10, false, LinkFacts::default()).net.frames, 1);
+}
+
+#[test]
+fn parity_after_the_next_frame_recovers_the_missing_source() {
+    let (mut m, mut io) = (media(), ScriptIo::default());
+    m.configure(&info(), &mut io);
+    io.take();
+    let mut coded = [0u8; 48];
+    coded[2..5].copy_from_slice(&IDR[..3]);
+    coded[18..21].copy_from_slice(&IDR[3..]);
+    rp_proto::fec::encode(&mut coded, 5, 16, 2, 1).unwrap();
+    let mut h = video(1, 0, 0, 3, &[]).0;
+    h.units_in_frame_fec = 1;
+    m.av(100, &h, &coded[..5], &mut io);
+    feed(&mut m, 200, &frame(2, 0, &P), &mut io);
+    h.unit_index = 2;
+    m.av(500, &h, &coded[32..37], &mut io);
+    assert_eq!(io.take(), [
+        Call::Frame { index: 1, idr: Some(true), data: IDR.to_vec(), first_unit_us: 100 },
+        Call::Frame { index: 2, idr: Some(false), data: P.to_vec(), first_unit_us: 200 },
+    ]);
+    let s = m.sample(600, false, LinkFacts::default());
+    assert_eq!((s.net.frames, s.net.fec, s.net.reordered, s.net.corrupt), (2, 1, 1, 0));
+    assert!(asks(&mut m).is_empty());
+}
+
+#[test]
+fn cross_frame_reordering_matches_in_order_delivery_through_sequence_wrap() {
+    let (mut m, mut io) = (media(), ScriptIo::default());
+    m.configure(&info(), &mut io);
+    io.take();
+    for n in 0..1000u64 {
+        let t = n * 33_333;
+        let idx = 65001u16.wrapping_add((n * 2) as u16);
+        let next = idx.wrapping_add(1);
+        feed(&mut m, t, &video(idx, 0, 0, 2, &IDR[..3]), &mut io);
+        feed(&mut m, t + 100, &frame(next, 0, &P), &mut io);
+        feed(&mut m, t + 101 + n, &video(idx, 0, 1, 2, &IDR[3..]), &mut io);
+        assert_eq!(io.take(), [
+            Call::Frame { index: idx, idr: Some(true), data: IDR.to_vec(), first_unit_us: t },
+            Call::Frame { index: next, idr: Some(false), data: P.to_vec(), first_unit_us: t + 100 },
+        ]);
+        assert!(asks(&mut m).is_empty());
+    }
+    let s = m.sample(34_000_000, false, LinkFacts::default());
+    assert_eq!((s.net.frames, s.net.reordered, s.net.corrupt), (2000, 1000, 0));
 }

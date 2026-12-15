@@ -91,6 +91,7 @@ pub(crate) struct Link {
     asks: Vec<Ask>,
     meter: LinkMeter,
     v: bool,
+    trace: bool,
 }
 
 impl Link {
@@ -119,12 +120,14 @@ impl Link {
             asks: vec![],
             meter: LinkMeter::default(),
             v: cfg.verbose,
+            trace: cfg.verbose || std::env::var_os("RP_STATS_LOG").is_some(),
         })
     }
 
     /// Sends INIT.
     pub(crate) fn connect<I: StreamIo>(&mut self, now_us: u64, io: &mut I) {
         self.start_us = now_us;
+        log!(self.trace, "stream stage=takion_init");
         self.takion.connect(now_us, &mut Tx::new(io));
     }
 
@@ -286,8 +289,8 @@ impl Link {
     }
 
     fn send_big<I: StreamIo>(&mut self, now_us: u64, io: &mut I) -> Result<(), End> {
-        log!(self.v, "takion connected; sending BIG");
         let big = self.hs.start().map_err(End::BigBuild)?;
+        log!(self.trace, "stream stage=big bytes={} mtu={}", big.payload.len(), self.path_mtu);
         self.takion
             .send_data_fragmented(now_us, self.path_mtu, big.channel, &big.payload, &mut Tx::new(io))
             .map_err(|err| End::Send { what: "send BIG", err })?;
@@ -335,6 +338,7 @@ impl Link {
         // Profiles first, so AV released by set_crypt can be assembled.
         for ev in &evs {
             if let StreamEvent::StreamInfo(si) = ev {
+                log!(self.trace, "stream stage=streaminfo profiles={}", si.video_profiles.len());
                 up(LinkEvent::StreamInfo(si), io, &mut self.asks);
             }
         }
@@ -344,7 +348,7 @@ impl Link {
                     self.send(now_us, &m, io)?;
                 }
                 StreamEvent::CryptReady { local, remote } => {
-                    log!(self.v, "BANG accepted; crypto installed");
+                    log!(self.trace, "stream stage=bang_accepted");
                     let mut rx = Rx {
                         io: &mut *io,
                         up: &mut *up,
@@ -377,7 +381,7 @@ impl Link {
         io: &mut I,
         up: &mut F,
     ) -> Result<(), End> {
-        log!(self.v, "stream connected at {} ms after takion start", now_us.saturating_sub(self.start_us) / 1000);
+        log!(self.trace, "stream connected at {} ms after takion start", now_us.saturating_sub(self.start_us) / 1000);
         self.connected = true;
         self.next_hb = Some(now_us + HEARTBEAT_US);
         up(LinkEvent::Connected, io, &mut self.asks);

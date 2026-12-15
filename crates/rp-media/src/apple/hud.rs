@@ -132,6 +132,7 @@ pub(super) type Done = Retained<ProtocolObject<dyn MTLSharedEvent>>;
 pub(super) struct Hud {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    motion: Option<Motion>,
     luma: Pipeline,
     chroma: Pipeline,
     /// Signalled by each pass with the next value up; `None` and every pass is waited for.
@@ -144,6 +145,15 @@ pub(super) struct Hud {
     /// The luma and CbCr textures of the pixel buffers seen, by the address of their
     /// IOSurface. A texture holds on to its surface, so an address stays that surface's.
     textures: HashMap<usize, (Texture, Texture)>,
+    /// The frames are 10-bit (P010, an HDR stream): 16-bit planes in place of 8-bit ones.
+    wide: bool,
+}
+
+struct Motion {
+    vectors: Pipeline,
+    y: Pipeline,
+    uv: Pipeline,
+    field: Texture,
 }
 
 impl Hud {
@@ -153,10 +163,26 @@ impl Hud {
         if std::env::var(ENV).as_deref() == Ok("0") {
             return None;
         }
+        Self::build(done, None, false)
+    }
+
+    /// [`Hud::new`] with the motion passes of `midpoint.metal` before it, for frames of `size`;
+    /// `wide` for 10-bit ones.
+    pub(super) fn block_match(done: Option<Done>, size: (usize,usize), wide: bool) -> Option<Self> {
+        Self::build(done, Some(size), wide)
+    }
+
+    fn build(done: Option<Done>, size: Option<(usize,usize)>, wide: bool) -> Option<Self> {
+        let [y_format, uv_format] = plane_formats(wide);
         let device = MTLCreateSystemDefaultDevice()?;
+        let source = if size.is_some() {
+            format!("{SHADER}\n{}", include_str!("midpoint.metal"))
+        } else {
+            SHADER.to_owned()
+        };
         let queue = device.newCommandQueue()?;
         let library = device
-            .newLibraryWithSource_options_error(&NSString::from_str(SHADER), None)
+            .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .inspect_err(|e| eprintln!("rp-media: the still-picture shader does not compile: {e}"))
             .ok()?;
         let pipeline = |fragment: &str, format: MTLPixelFormat| {
@@ -167,14 +193,32 @@ impl Hud {
             // SAFETY: index 0 is always a valid colour attachment slot.
             let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
             attachment.setPixelFormat(format);
-            attachment.setBlendingEnabled(true);
+            attachment.setBlendingEnabled(fragment.starts_with("hud_"));
             attachment.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
             attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
             device.newRenderPipelineStateWithDescriptor_error(&descriptor).ok()
         };
-        let luma = pipeline("hud_luma", MTLPixelFormat::R8Unorm)?;
-        let chroma = pipeline("hud_chroma", MTLPixelFormat::RG8Unorm)?;
+        let luma = pipeline("hud_luma", y_format)?;
+        let chroma = pipeline("hud_chroma", uv_format)?;
+        let motion = if let Some((w,h)) = size {
+            // SAFETY: one private renderable texel per tile, rounded up at the edges.
+            let desc = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::RGBA16Float, w.div_ceil(8), h.div_ceil(8), false,
+                )
+            };
+            desc.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
+            desc.setStorageMode(MTLStorageMode::Private);
+            Some(Motion {
+                vectors: pipeline("midpoint_motion", MTLPixelFormat::RGBA16Float)?,
+                y: pipeline("midpoint_plane", y_format)?,
+                uv: pipeline("midpoint_plane", uv_format)?,
+                field: device.newTextureWithDescriptor(&desc)?,
+            })
+        } else { None };
         Some(Self {
+            motion,
+            wide,
             device,
             queue,
             luma,
@@ -198,6 +242,13 @@ impl Hud {
     ) -> Option<u64> {
         let (a, b, target) = (self.planes(earlier)?, self.planes(now)?, self.planes(made)?);
         let commands = self.queue.commandBuffer()?;
+        if let Some(m) = &self.motion
+            && (!self.draw(&commands, &m.vectors, &m.field, &[&a.0, &b.0])
+                || !self.draw(&commands, &m.y, &target.0, &[&a.0, &b.0, &m.field, &a.0])
+                || !self.draw(&commands, &m.uv, &target.1, &[&a.1, &b.1, &m.field, &a.0]))
+        {
+            return None;
+        }
         let drawn = self.draw(&commands, &self.luma, &target.0, &[&a.0, &b.0])
             && self.draw(&commands, &self.chroma, &target.1, &[&a.0, &b.0, &a.1, &b.1]);
         if !drawn {
@@ -267,10 +318,6 @@ impl Hud {
         true
     }
 
-    /// Drops the textures kept, and with them the hold on their pixel buffers' memory.
-    pub(super) fn forget(&mut self) {
-        self.textures.clear();
-    }
 
     /// The luma and CbCr planes of an NV12 pixel buffer as textures on its IOSurface, made
     /// the first time the buffer is seen.
@@ -290,7 +337,7 @@ impl Hud {
 
     /// Plane 0 (luma) or 1 (CbCr) of `image`, to read from or to draw into.
     fn plane(&self, image: &CVImageBuffer, surface: &IOSurfaceRef, plane: usize) -> Option<Texture> {
-        let format = [MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm][plane];
+        let format = plane_formats(self.wide)[plane];
         // SAFETY: a 2D descriptor of the plane's own size.
         let descriptor = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -307,6 +354,16 @@ impl Hud {
     }
 }
 
+/// The texture formats of a biplanar frame's luma and CbCr planes: 8-bit NV12, or `wide`,
+/// 10-bit P010, whose samples sit in the high bits of 16.
+fn plane_formats(wide: bool) -> [MTLPixelFormat; 2] {
+    if wide {
+        [MTLPixelFormat::R16Unorm, MTLPixelFormat::RG16Unorm]
+    } else {
+        [MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use objc2_core_video::{
@@ -320,8 +377,13 @@ mod tests {
     const SIZE: (usize, usize) = (64, 32);
 
     /// Runs `each` over the bytes of every texel of `plane`: one for luma, two for CbCr.
-    fn texels(image: &CVImageBuffer, plane: usize, mut each: impl FnMut(usize, usize, &mut [u8])) {
-        let (width, height, bytes) = [(SIZE.0, SIZE.1, 1), (SIZE.0 / 2, SIZE.1 / 2, 2)][plane];
+    fn texels(image: &CVImageBuffer, plane: usize, each: impl FnMut(usize, usize, &mut [u8])) {
+        texels_of(image, plane, 1, each);
+    }
+
+    /// [`texels`] for samples of `sample` bytes: 2 in a 10-bit frame, the low byte first.
+    fn texels_of(image: &CVImageBuffer, plane: usize, sample: usize, mut each: impl FnMut(usize, usize, &mut [u8])) {
+        let (width, height, bytes) = [(SIZE.0, SIZE.1, sample), (SIZE.0 / 2, SIZE.1 / 2, 2 * sample)][plane];
         // SAFETY: the buffer is locked around the access, and each row holds at least
         // `width * bytes` bytes at its stride.
         unsafe {
@@ -409,6 +471,71 @@ mod tests {
             });
         }
         assert_eq!(objc2_metal::MTLSharedEvent::signaledValue(&*done), 3);
+    }
+
+    #[test]
+    fn block_motion_moves_a_ramp_halfway_and_preserves_stationary_text() {
+        let mut hud = Hud::block_match(None, SIZE, false).expect("Metal motion");
+        let make = |shift: usize| {
+            let image = output_buffer(SIZE).unwrap();
+            texels(&image, 0, |x, y, t| {
+                t[0] = if x < 16 { if x == 7 || y == 6 { 230 } else { 20 } }
+                       else { 20 + 3 * x.saturating_sub(shift) as u8 };
+            });
+            texels(&image, 1, |_, _, t| t.copy_from_slice(&[95, 150]));
+            image
+        };
+        let made = output_buffer(SIZE).unwrap();
+        assert_eq!(hud.protect(&make(0), &make(8), &made), Some(0));
+        texels(&made, 0, |x, y, t| {
+            if (32..48).contains(&x) {
+                let want = 20 + 3 * (x - 4) as u8;
+                assert!(t[0].abs_diff(want) <= 1, "midpoint {x},{y}: {}", t[0]);
+            } else if x == 7 || (x < 12 && y == 6) {
+                assert_eq!(t[0], 230, "stationary stroke");
+            }
+        });
+        texels(&made, 1, |_, _, t| assert_eq!(t, [95, 150]));
+    }
+
+    /// The same ramp in a 10-bit frame (P010, an HDR stream's): 16-bit planes all the way.
+    #[test]
+    fn block_motion_moves_a_ten_bit_ramp_halfway() {
+        use objc2_core_video::{CVPixelBufferPool, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange};
+        let pool = super::super::framegen::output_pool(SIZE, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+            .expect("a pool of 10-bit buffers");
+        let buffer = || {
+            let mut raw = std::ptr::null_mut();
+            // SAFETY: a valid pool; a successful create hands over one reference.
+            unsafe {
+                assert_eq!(CVPixelBufferPool::create_pixel_buffer(None, &pool, std::ptr::NonNull::from(&mut raw)), 0);
+                objc2_core_foundation::CFRetained::from_raw(std::ptr::NonNull::new(raw).expect("a buffer"))
+            }
+        };
+        let mut hud = Hud::block_match(None, SIZE, true).expect("Metal motion");
+        // The 8-bit level `v` as a 10-bit sample in the high bits of 16.
+        let wide = |v: u8| ((v as u16) << 8).to_le_bytes();
+        let make = |shift: usize| {
+            let image = buffer();
+            texels_of(&image, 0, 2, |x, y, t| {
+                let v = if x < 16 { if x == 7 || y == 6 { 230 } else { 20 } }
+                        else { 20 + 3 * x.saturating_sub(shift) as u8 };
+                t.copy_from_slice(&wide(v));
+            });
+            texels_of(&image, 1, 2, |_, _, t| t.copy_from_slice(&[wide(95), wide(150)].concat()));
+            image
+        };
+        let made = buffer();
+        assert_eq!(hud.protect(&make(0), &make(8), &made), Some(0));
+        texels_of(&made, 0, 2, |x, y, t| {
+            let got = u16::from_le_bytes([t[0], t[1]]);
+            if (32..48).contains(&x) {
+                let want = (20 + 3 * (x - 4) as u16) << 8;
+                assert!(got.abs_diff(want) <= 256, "midpoint {x},{y}: {got}");
+            } else if x == 7 || (x < 12 && y == 6) {
+                assert!(got.abs_diff(230 << 8) <= 64, "stationary stroke {x},{y}: {got}");
+            }
+        });
     }
 
     #[test]

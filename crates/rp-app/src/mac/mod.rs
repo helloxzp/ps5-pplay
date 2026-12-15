@@ -285,6 +285,10 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
         verbose: std::env::var_os("RP_VERBOSE").is_some(),
         // Diagnostic: `RP_RECORD=<file.rprec>` records the stream's media for rp-bench.
         record: std::env::var_os("RP_RECORD").map(Into::into),
+        // Diagnostic: with `RP_STATS_LOG=1`, where each second's dropped frames went too.
+        report: std::env::var_os("RP_STATS_LOG").map(|_| drop_report()),
+        // Diagnostic: `RP_DROP_FRAME_EVERY=<n>` drops every nth frame, to see loss concealment.
+        drop_frame_every: std::env::var("RP_DROP_FRAME_EVERY").ok().and_then(|n| n.parse().ok()),
         ..Default::default()
     };
     let started: Arc<dyn Stream> = Arc::new(Session::start_with(cfg, Arc::new(Events(Mutex::new(tx))), Box::new(sink), tuning));
@@ -411,6 +415,47 @@ fn keep_for_report(event: &SessionEvent) {
         eprintln!("{line}");
     }
     report::note(line);
+}
+
+/// `RP_STATS_LOG`'s second line each second: the frames in and out of the sink and, of those
+/// not shown, why (as `rp play` prints them), with the slowest frame to the glass.
+fn drop_report() -> rp_core::ReportHook {
+    let mut prev = rp_core::Report::default();
+    let mut draws = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
+    Box::new(move |r: &rp_core::Report| {
+        let s = r.sink.since(&prev.sink);
+        let all = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
+        eprintln!(
+            "drops overlay_draws={} net_fps={:.1} lost={} fec={} reordered={} corrupt={} concealed={} decoded={} presented={} pool={} gated={} idr_wait={} decoder={} superseded={} replaced_held={} {} \
+             claim_shown_p90_ms={:.1} claim_shown_max_ms={:.1}",
+            all - std::mem::replace(&mut draws, all),
+            r.net.frames as f64 / r.interval.as_secs_f64().max(1e-6),
+            r.net.lost,
+            r.net.fec,
+            r.net.reordered,
+            r.net.corrupt,
+            r.net.concealed,
+            s.frames_decoded,
+            s.frames_presented,
+            r.dropped_pool - prev.dropped_pool,
+            r.dropped_gated - prev.dropped_gated,
+            s.dropped_waiting_idr,
+            s.dropped_by_decoder,
+            s.dropped_superseded,
+            s.replaced_held,
+            s.skips.log_fields(),
+            r.sink.claim_shown_p90_us as f64 / 1000.0,
+            r.sink.max_claim_to_shown_us as f64 / 1000.0,
+        );
+        let rate = s.display_rate;
+        if rate.windows > prev.sink.display_rate.windows {
+            eprintln!(
+                "display fps={} min={} max={} windows={} glass_p50_us={} glass_p95_us={}",
+                rate.current, rate.min, rate.max, rate.windows, s.glass_p50_us, s.glass_p95_us,
+            );
+        }
+        prev = *r;
+    })
 }
 
 /// Loops `data` into the sink at 60 fps until told to stop.

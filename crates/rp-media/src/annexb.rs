@@ -31,18 +31,8 @@ pub fn nals(data: &[u8]) -> NalIter<'_> {
 
 /// Index of the first `00 00 01` at or after `from`, or `data.len()`.
 fn find_start_code(data: &[u8], from: usize) -> usize {
-    let mut i = from;
-    while i + 3 <= data.len() {
-        // The third byte decides how far we can skip: anything above 1 rules out a start code
-        // beginning at i, i+1 or i+2.
-        match data[i + 2] {
-            1 if data[i] == 0 && data[i + 1] == 0 => return i,
-            0 => i += 1,
-            1 => i += 3,
-            _ => i += 3,
-        }
-    }
-    data.len()
+    // Search the payload in vector-sized chunks on supported targets.
+    memchr::memmem::find(&data[from..], &[0, 0, 1]).map_or(data.len(), |i| from + i)
 }
 
 impl<'a> Iterator for NalIter<'a> {
@@ -306,6 +296,20 @@ mod tests {
             v.extend_from_slice(nal);
         }
         v
+    }
+
+    #[test]
+    fn start_codes_across_vector_boundaries_and_escaped_payloads() {
+        for offset in 0..64 {
+            let mut bytes = vec![0x80; offset];
+            bytes.extend_from_slice(&[0, 0, 3, 1, 0, 0, 0, 1]);
+            bytes.extend_from_slice(HEVC_P);
+            bytes.extend_from_slice(&[0, 0]);
+            for from in 0..=bytes.len() {
+                let expected = bytes[from..].windows(3).position(|w| w == [0, 0, 1]);
+                assert_eq!(find_start_code(&bytes, from), expected.map_or(bytes.len(), |i| from + i));
+            }
+        }
     }
 
     #[test]

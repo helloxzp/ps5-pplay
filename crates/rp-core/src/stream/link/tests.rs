@@ -155,7 +155,7 @@ fn the_handshake_sends_its_messages_in_order_and_asks_go_out_at_connect() {
 
 #[test]
 fn big_is_fragmented_to_the_path_mtu() {
-    for (mtu, pieces) in [(MTU, 1), (700, 3), (500, 4)] {
+    for (mtu, pieces) in [(MTU, 1), (1200, 2), (700, 3), (500, 4)] {
         let mut p = Peer::new(mtu);
         p.link.connect(0, &mut p.io);
         p.sent();

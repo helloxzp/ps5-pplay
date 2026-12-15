@@ -362,6 +362,13 @@ mod macos {
 
     fn report(s: &SinkStats, submit_us: &mut [u64], need_idr: bool) {
         let (p50, p99) = percentiles(submit_us);
+        let rate = s.display_rate;
+        if rate.windows != 0 {
+            println!(
+                "display fps={} min={} max={} windows={} glass_p50_us={} glass_p95_us={}",
+                rate.current, rate.min, rate.max, rate.windows, s.glass_p50_us, s.glass_p95_us,
+            );
+        }
         println!(
             "frames {:>3} decoded {:>3} presented {:>3} | avg decode {:>5} us  decode->present {:>5} us  \
              decode->glass {:>6} us  arrival->presented {:>5} us | drops {} (drawable {}) errors {} \

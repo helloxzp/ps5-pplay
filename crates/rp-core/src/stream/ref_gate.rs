@@ -3,7 +3,9 @@
 //!
 //! [`RefGate`] reads each assembled access unit's slice header ([`rp_proto::hevc`]) and keeps
 //! the POCs delivered to the decoder since the last IRAP. A frame passes when
-//! every short-term picture it predicts from was delivered; otherwise it is skipped, and its POC
+//! every short-term picture it predicts from was delivered; otherwise it is rewritten to predict
+//! from a delivered picture its RPS still holds ([`hevc::retarget`]), or, when that cannot be
+//! done, skipped: its POC
 //! never joins the set, so what predicts from it is skipped too. The decoder therefore never
 //! gets a frame with a missing reference, and its own failure path keeps meaning a real decoder
 //! failure. An IDR is asked for only when skipping goes on ([`IDR_AFTER_US`]).
@@ -40,6 +42,10 @@ pub(crate) struct RefGate {
     /// reference).
     lost: bool,
     delivered: [i64; DELIVERED],
+    /// Per delivered POC: it was rewritten to another reference, or predicts from one that was.
+    tainted: [bool; DELIVERED],
+    /// The rewritten access unit `admit` hands out.
+    copy: Vec<u8>,
     len: usize,
     next: usize,
     /// Frame index of the last access unit judged, and the POC of the last one whose POC was
@@ -51,6 +57,11 @@ pub(crate) struct RefGate {
     /// never sees the skipped ones.
     last_delivered: Option<i64>,
     run: Option<Run>,
+    /// Set by `judge` when it turned a frame down for a missing reference without counting
+    /// the skip: the delivered POC the frame could predict from instead. `admit` settles it.
+    retarget: Option<i64>,
+    /// Off with `RP_REF_SKIP` set: frames with a missing reference are skipped, never rewritten.
+    rewrite: bool,
     v: bool,
 }
 
@@ -61,12 +72,16 @@ impl RefGate {
             blind: true,
             lost: false,
             delivered: [0; DELIVERED],
+            tainted: [false; DELIVERED],
+            copy: vec![],
             len: 0,
             next: 0,
             last_index: None,
             last_poc: None,
             last_delivered: None,
             run: None,
+            retarget: None,
+            rewrite: std::env::var_os("RP_REF_SKIP").is_none(),
             v: verbose,
         }
     }
@@ -86,14 +101,38 @@ impl RefGate {
         self.lost = true;
     }
 
-    /// Whether the access unit `au`, frame `frame_index`, assembled at `now_us`, may go to the
-    /// decoder.
-    pub(crate) fn admit(&mut self, now_us: u64, frame_index: u16, au: &[u8]) -> bool {
+    /// What of the access unit `au`, frame `frame_index`, assembled at `now_us`, goes to the
+    /// decoder: `au` itself, a copy made to predict from a delivered picture (as chiaki's
+    /// videoreceiver.c does: it shows artifacts for a frame, where a skip shows a stutter), or
+    /// nothing.
+    ///
+    /// A rewritten picture and all that predict from it are tainted: they pass, but the run
+    /// goes on until a picture predicts from clean ones only, so artifacts the console does
+    /// not heal by itself still end in an IDR after [`IDR_AFTER_US`].
+    pub(crate) fn admit<'a>(&'a mut self, now_us: u64, frame_index: u16, au: &'a [u8]) -> Option<&'a [u8]> {
         let index_delta = self.last_index.map(|l| frame_index.wrapping_sub(l));
         self.last_index = Some(frame_index);
+        // Room for a copy of the largest frame so far is kept, so a rewrite allocates nothing.
+        self.copy.clear();
+        self.copy.reserve(au.len());
         let pic = self.refs.picture(au);
         let irap = || hevc::first_slice_type(au).is_some_and(hevc::is_irap);
-        self.judge(now_us, pic, index_delta, irap)
+        if self.judge(now_us, pic, index_delta, irap) {
+            return Some(au);
+        }
+        let (to, p) = self.retarget.take().zip(pic.ok())?;
+        self.copy.extend_from_slice(au);
+        // Parsed again: the flips must read back as exactly the wanted reference. Parsing the
+        // same trailing picture twice leaves the POC chain as it was.
+        let wanted = |q: Pic| q.poc == p.poc && q.used_st.as_slice() == [to] && !q.used_lt();
+        if hevc::retarget(&mut self.copy, &p, to) && self.refs.picture(&self.copy).is_ok_and(wanted) {
+            log!(self.v, "concealed loss: POC {} now predicts from {to}", p.poc);
+            self.deliver(p.poc, true);
+            self.run.get_or_insert(Run { start_us: now_us, skipped: 0, blind: false, idr_asked: false });
+            return Some(&self.copy);
+        }
+        self.skip(now_us, false);
+        None
     }
 
     /// [`Self::admit`] on a parsed picture. `index_delta`: frame indexes since the last access
@@ -108,7 +147,7 @@ impl RefGate {
                 (self.len, self.next) = (0, 0);
                 self.blind = false;
                 self.intra(now_us);
-                self.deliver(p.poc);
+                self.deliver(p.poc, false);
                 true
             }
             Ok(p) if !self.blind => {
@@ -137,16 +176,31 @@ impl RefGate {
                     self.skip(now_us, true);
                     return false;
                 }
-                let refs_here = p.used_st.as_slice().iter().all(|r| self.delivered[..self.len].contains(r));
+                let (mut refs_here, mut tainted) = (true, false);
+                for r in p.used_st.as_slice() {
+                    match self.delivered[..self.len].iter().position(|d| d == r) {
+                        Some(i) => tainted |= self.tainted[i],
+                        None => refs_here = false,
+                    }
+                }
                 if refs_here && !(p.used_lt() && self.lost) {
-                    self.deliver(p.poc);
-                    self.end_run(now_us);
+                    self.deliver(p.poc, tainted);
+                    if !tainted {
+                        self.end_run(now_us);
+                    }
                     return true;
                 }
                 // A used long-term picture is not resolved to a POC: after a loss it may be the
                 // lost one.
                 self.lost = true;
-                self.skip(now_us, false);
+                // The nearest delivered picture its RPS still holds can stand in for a missing
+                // short-term one: `admit` tries that, and skips when it cannot.
+                let delivered = &self.delivered[..self.len];
+                let stand_in = |r: hevc::Rps| r.neg().map(|(d, _)| p.poc + i64::from(d)).find(|poc| delivered.contains(poc));
+                self.retarget = p.rps.filter(|_| self.rewrite && !p.used_lt()).and_then(stand_in);
+                if self.retarget.is_none() {
+                    self.skip(now_us, false);
+                }
                 false
             }
             Ok(_) | Err(HevcError::BeforeIrap) => self.judge_blind(now_us),
@@ -176,9 +230,10 @@ impl RefGate {
         true
     }
 
-    fn deliver(&mut self, poc: i64) {
+    fn deliver(&mut self, poc: i64, tainted: bool) {
         self.last_delivered = Some(poc);
         self.delivered[self.next] = poc;
+        self.tainted[self.next] = tainted;
         self.next = (self.next + 1) % DELIVERED;
         self.len = (self.len + 1).min(DELIVERED);
     }

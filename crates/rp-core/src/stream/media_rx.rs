@@ -5,6 +5,8 @@
 //! reaches the outside world only through [`StreamIo`], and what it wants sent to the
 //! console leaves as [`Ask`]s for the caller to send.
 
+mod reorder;
+
 use super::io::{Configure, LinkFacts, NetSample, StreamIo};
 use super::ref_gate::RefGate;
 use crate::idr::IdrPacer;
@@ -44,7 +46,7 @@ pub enum Ask {
 }
 
 pub struct MediaRx {
-    asm: FrameAssembler,
+    asm: reorder::Video,
     /// Loss tracking for congestion control: video units and audio, not haptics.
     loss: PacketStats,
     /// Audio and haptics each get their own [`AudioReceiver`]: their frame indexes are
@@ -85,7 +87,7 @@ impl MediaRx {
     pub fn new(cfg: MediaConfig) -> Self {
         let conceal = cfg.codec.is_h265() && !cfg.idr_wait_on_loss;
         Self {
-            asm: FrameAssembler::new(FrameAssemblerConfig {
+            asm: reorder::Video::new(FrameAssemblerConfig {
                 codec: Some(cfg.codec),
                 deadline_us: cfg.deadline_us,
                 conceal_loss: conceal,
@@ -170,7 +172,7 @@ impl MediaRx {
     pub fn poll(&mut self, now_us: u64, needs_idr: bool, io: &mut impl StreamIo) -> bool {
         let expired = self.asm.next_deadline().is_some_and(|d| now_us >= d);
         let out = &mut self.out;
-        self.asm.poll(now_us, &mut |ev| out.on_frame_event(now_us, ev, io));
+        self.asm.poll(now_us, &mut self.loss, &mut |ev| out.on_frame_event(now_us, ev, io));
         // The concealment's fallback goes through the same pacer as the decoder's requests.
         let gate_wants = self.out.gate.as_ref().is_some_and(|g| g.wants_idr(now_us));
         if self.connected && self.pacer.poll(now_us, needs_idr || gate_wants) {
@@ -209,8 +211,10 @@ impl MediaRx {
     /// The stream's network facts at `now_us`: its media counters and the assembler's skips,
     /// with what the link measured.
     pub fn sample(&mut self, now_us: u64, stream_end: bool, link: LinkFacts) -> NetSample {
-        let skipped = self.asm.stats.frames_skipped_waiting_idr;
-        self.out.net.sample(now_us, stream_end, skipped, link)
+        let skipped = self.asm.skipped();
+        let mut sample = self.out.net.sample(now_us, stream_end, skipped, link);
+        sample.net.reordered = self.asm.take_reordered();
+        sample
     }
 
     /// Size of the first frame's profile, once video arrived.
@@ -241,7 +245,7 @@ impl Out {
                 self.switch_profile(f.adaptive_stream_index, io);
                 if self.got_video.is_none() {
                     log!(
-                        self.v,
+                        self.v || std::env::var_os("RP_STATS_LOG").is_some(),
                         "first frame assembled at {} ms after takion start (idr {:?}, {} B)",
                         now_us.saturating_sub(self.start_us) / 1000,
                         f.is_idr,
@@ -264,13 +268,15 @@ impl Out {
                         return;
                     }
                 }
-                if let Some(g) = self.gate.as_mut()
-                    && !g.admit(now_us, f.frame_index, f.data)
-                {
+                let data = match self.gate.as_mut() {
+                    Some(g) => g.admit(now_us, f.frame_index, f.data),
+                    None => Some(f.data),
+                };
+                let Some(data) = data else {
                     self.net.concealed();
                     return;
-                }
-                io.frame(&f);
+                };
+                io.frame(&rp_proto::frame::Frame { data, ..f });
                 let lat = now_us.saturating_sub(f.first_unit_us);
                 self.net.frame(now_us, f.recovered_by_fec as u64, lat);
             }

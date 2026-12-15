@@ -65,17 +65,22 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
             .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(70) })
             // The scroll reaches into the right margin, and its bar runs there, clear of the
             // content: over the content it covered the fields' right edges.
-            .inner_margin(egui::Margin { left: INSET as i8, right: SCROLL_MARGIN as i8, top: INSET as i8, bottom: INSET as i8 })
+            // The top and bottom insets are inside the scroll, so what is drawn past a control's
+            // edge (the ring about a focused button) is not cut off by the scroll's clip.
+            .inner_margin(egui::Margin { left: INSET as i8, right: SCROLL_MARGIN as i8, top: 0, bottom: 0 })
             .show(ui, |ui| {
                 ui.set_width(width - INSET - SCROLL_MARGIN);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // Taller than the window allows: it scrolls, as a sheet's form does.
                 // The Area's own height is last frame's, so the scroll's is set outright.
-                let tallest = rect.height() - 52.0 - 40.0 - 2.0 * INSET;                // Not shrunk to the content's width (egui's default), which put the bar back on
+                let tallest = rect.height() - 52.0 - 40.0;
+                // Not shrunk to the content's width (egui's default), which put the bar back on
                 // the content's edge.
                 egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(tallest).min_scrolled_height(tallest).show(ui, |ui| {
                     ui.set_width(width - 2.0 * INSET);
+                    ui.add_space(INSET);
                     content(ui, fade);
+                    ui.add_space(INSET);
                 });
             });
     });

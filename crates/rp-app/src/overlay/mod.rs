@@ -58,6 +58,10 @@ pub fn install() {
     });
 }
 
+/// Frames the overlay has been drawn into, the picture's and its own redraws alike: the Mac
+/// app's `RP_STATS_LOG` sets it against the frames shown.
+pub static DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct Overlay {
     ctx: egui::Context,
     painter: paint::Painter,
@@ -79,6 +83,7 @@ impl rp_media::apple::overlay::Overlay for Overlay {
         hdr: bool,
         backdrop: Backdrop,
     ) {
+        DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let link = link::link();
         let (json, inputs) = link.take();
         if let Some((seen, images)) = link.images_since(self.images_seen) {

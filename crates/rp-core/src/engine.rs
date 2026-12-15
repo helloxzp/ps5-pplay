@@ -180,6 +180,7 @@ struct Composed {
 fn add(c: &mut Counters, d: &Counters) {
     c.frames += d.frames;
     c.fec += d.fec;
+    c.reordered += d.reordered;
     c.corrupt += d.corrupt;
     c.concealed += d.concealed;
     c.lost += d.lost;
@@ -979,16 +980,19 @@ fn stream(
     let Level { height, kbps: bitrate } = level;
     let width = cx.tuning.width.filter(|_| height == cfg.height).unwrap_or(height * 16 / 9);
     let fps = cfg.fps.max(1);
+    let overlay = cx.remote.is_none() && probe::overlay_peer(cfg.host);
+    let trace = v || std::env::var_os("RP_STATS_LOG").is_some();
+    log!(trace, "stream stage=ctrl_ready overlay={overlay}");
     if let Probe::Pending = cx.probe {
         let t = Instant::now();
         let (tag, rng) = (u32::from_le_bytes(random()?), u64::from_le_bytes(random()?));
         match probe::run(cfg.host, &cx.inner.stop, ctrl_done, tag, rng) {
             Outcome::Measured(r) => {
-                log!(v, "senkusha: rtt {} us, mtu in {} out {}, pings {}/{}, {} ms", r.rtt_us, r.mtu_in, r.mtu_out, r.pings_ok, r.pings_sent, t.elapsed().as_millis());
+                log!(trace, "senkusha: rtt {} us, mtu in {} out {}, pings {}/{}, {} ms", r.rtt_us, r.mtu_in, r.mtu_out, r.pings_ok, r.pings_sent, t.elapsed().as_millis());
                 cx.probe = Probe::Measured(r);
             }
             Outcome::Failed(e) => {
-                log!(v, "senkusha failed ({e}); using defaults");
+                log!(trace, "stream stage=probe_failed elapsed_ms={} error={e}", t.elapsed().as_millis());
                 cx.probe = Probe::Failed;
             }
             Outcome::Aborted(e) => log!(v, "senkusha cut short ({e}); using defaults for this attempt"),
@@ -999,8 +1003,10 @@ fn stream(
     }
     let probe = cx.probe.result();
     let net = probe.unwrap_or_else(|| if cx.remote.is_some() { remote::unmeasured() } else { SenkushaResult::fallback() });
+    let net = if overlay { probe::limit_overlay_mtu(net) } else { net };
     // The launch spec takes mtu_in; BIG uses min(in, out).
     let path_mtu = net.mtu_in.min(net.mtu_out);
+    log!(trace, "stream stage=mtu measured={} launch={} big={path_mtu}", probe.is_some(), net.mtu_in);
     let handshake_key: [u8; 16] = random()?;
     let ecdh = loop {
         if let Ok(e) = Ecdh::from_private_bytes(&random()?) {
@@ -1033,8 +1039,8 @@ fn stream(
     if let Err(e) = rp_net::mark_stream_socket(&sock) {
         log!(v, "wifi priority not set: {e}");
     }
-    match rp_net::enlarge_receive_buffer(&sock) {
-        Ok(bytes) => log!(v, "udp receive buffer {} KB", bytes / 1024),
+    match rp_net::tune_receive_buffer(&sock, bitrate, net.rtt_us) {
+        Ok(b) => log!(trace, "udp SO_RCVBUF target={} requested={} actual={}", b.target, b.requested, b.actual),
         Err(e) => log!(v, "udp receive buffer left at the default: {e}"),
     }
     // A VPN on the route is only worth turning off when the console is reachable without it:
@@ -1098,6 +1104,22 @@ fn stream(
     log!(v, "stream: {width}x{height}@{fps} {codec:?} {bitrate} kbps");
     let halts = Halts { ctrl_done, inner: cx.inner, lan };
     let ended = drive(&mut s, &mut io, &sock, halts, base);
+    if trace {
+        let cause = match &ended.end {
+            End::HandshakeTimeout(_) => "handshake_timeout",
+            End::CtrlEnded { .. } => "ctrl_closed",
+            End::ConsoleClosed { .. } => "console_closed",
+            End::LinkSilent { .. } => "udp_silent",
+            End::NoVideo => "no_video",
+            End::TakionClosed { .. } => "takion_closed",
+            End::Handshake(_) | End::BigBuild(_) => "handshake_error",
+            End::Send { .. } | End::RecvFailed { .. } => "udp_error",
+            End::Stopped { .. } => "stopped",
+            End::NewPicture | End::StepDown => "restart",
+            End::Shell(_) | End::Setup(_) => "setup_error",
+        };
+        eprintln!("stream stage=end cause={cause} elapsed_ms={}", us_since(base).saturating_sub(start_us) / 1000);
+    }
     // The halts and the silence the driver saw, as the loop logged them.
     let line = match &ended.end {
         End::Stopped { .. } => Some("stop requested; ending stream".to_string()),

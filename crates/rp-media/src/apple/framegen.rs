@@ -2,7 +2,10 @@
 //! 30 is presented at 60. On when the layer's owner sets the boolean `rpFrameGen` on the
 //! layer (read per frame), or when `RP_MEDIA_FRAMEGEN=1` asks for it.
 //!
-//! Asked for, frames are only generated while the game renders 30 pictures a second, or the
+//! On macOS `rpFrameGen120` also permits 60→120 on a fast display. If the system
+//! interpolator is unavailable, Metal estimates half-displacements on the luma plane; 10-bit
+//! (HDR) frames, which the system interpolator does not take, always go that way.
+//! By default frames are only generated while the game renders 30 pictures a second, or the
 //! stream itself is 30 frames a second (see [`crate::pace`]). A game at a real 60 gains little from a picture in between and pays for it
 //! with delay on everything pressed, so its frames go straight to the presenter from the
 //! decode callback, exactly as with generated frames off; this module only watches them, to
@@ -51,6 +54,7 @@ use objc2_core_video::{
     CVImageBuffer, CVPixelBufferCreate, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType,
     CVPixelBufferGetWidth, kCVPixelBufferIOSurfacePropertiesKey,
     kCVPixelBufferMetalCompatibilityKey, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
 };
 use objc2_foundation::{NSArray, NSNumber};
 use objc2_quartz_core::CACurrentMediaTime;
@@ -94,6 +98,8 @@ const REFRESH_POLL: u32 = 60;
 struct Due {
     /// A decoded frame, as opposed to a generated one.
     real: bool,
+    /// The show thread owns the deadline. Commit immediately when it wakes.
+    fast: bool,
     /// [`FrameGen::epoch`] when the frame was taken from the decoder.
     epoch: u64,
     frame: Frame,
@@ -144,9 +150,9 @@ impl FrameGen {
     /// `Some` when this system has the processor.
     pub(super) fn new() -> Option<Arc<Self>> {
         // macOS and iPadOS before 26 have no such class, and objc2 panics on a missing one.
-        objc2::runtime::AnyClass::get(c"VTLowLatencyFrameInterpolationConfiguration")?;
+        let native = objc2::runtime::AnyClass::get(c"VTLowLatencyFrameInterpolationConfiguration").is_some();
         // SAFETY: a class property that takes no arguments.
-        let supported = unsafe { VTLowLatencyFrameInterpolationConfiguration::isSupported() };
+        let supported = cfg!(target_os = "macos") || (native && unsafe { VTLowLatencyFrameInterpolationConfiguration::isSupported() });
         supported.then(|| {
             Arc::new(Self {
                 newest: Mutex::new(None),
@@ -281,7 +287,7 @@ impl FrameGen {
     /// Queues `frame`, taken at `epoch`, to be presented at `at` (seconds on the
     /// `CACurrentMediaTime` clock). When the second thread is stuck the oldest frames give way:
     /// a generated frame's buffer is written again [`OUTPUTS`] frames later.
-    fn schedule(&self, counters: &Counters, epoch: u64, at: f64, real: bool, mut frame: Frame) {
+    fn schedule(&self, counters: &Counters, epoch: u64, at: f64, real: bool, fast: bool, mut frame: Frame) {
         frame.times.present_at = at;
         let mut due = lock(&self.due);
         // Taken before frames went straight to the presenter again: too old to show.
@@ -289,7 +295,7 @@ impl FrameGen {
             self.count(counters, gone, real);
             return;
         }
-        due.push_back(Due { real, epoch, frame });
+        due.push_back(Due { real, fast, epoch, frame });
         for _ in 0..pace::evictions(due.len()) {
             if let Some(old) = due.pop_front() {
                 self.count(counters, Gone::Superseded, old.real);
@@ -341,9 +347,14 @@ impl FrameGen {
                 None => POLL.as_secs_f64(),
             };
             if wait <= 0.0 {
-                if let Some(Due { real, epoch, mut frame }) = due.pop_front() {
+                if let Some(Due { real, fast, epoch, mut frame }) = due.pop_front() {
                     drop(due);
                     let at = frame.times.present_at;
+                    // A second deadline in Core Animation can queue the drawable
+                    // for another refresh. Keep the original time for the late check.
+                    if fast {
+                        frame.times.present_at = 0.0;
+                    }
                     frame.queued = Instant::now();
                     let verdict = DueFrame {
                         real,
@@ -391,6 +402,8 @@ impl FrameGen {
         let mut before: Option<CFRetained<CVImageBuffer>> = None;
         let mut detector = Detector::default();
         let mut pacer = Pacer::new(self.always);
+        let mut high_rate = false;
+        let mut slow_frames = 0;
         let trace = std::env::var(TRACE_ENV).as_deref() == Ok("1");
         // When the first frame arrived, for the trace's times.
         let mut started_us = None;
@@ -399,15 +412,23 @@ impl FrameGen {
         let (mut refresh, mut refresh_age) = (REFRESH_HZ, 0u32);
 
         while let Some((Taken { frame, shown }, shared, epoch)) = self.take(shared) {
+            let high = shared.flight.as_ref().is_some_and(|f| f.high_rate());
+            if high != high_rate {
+                high_rate = high;
+                pacer = Pacer::new(self.always || high);
+                before = None;
+                detector.reset();
+                refresh_age = 0;
+            }
             let image = frame.image.clone();
             let looked = Instant::now();
             let seen = look(&mut detector, &image);
             let looked_us = looked.elapsed().as_micros() as u64;
             // Gets the processor ready on the first frame, which is only watched unless frames
             // are generated at any rate: the model's load then costs nothing on screen.
-            let able = autoreleasepool(|_| interpolator.warm(&mut hud, &image));
+            let able = autoreleasepool(|_| interpolator.warm(&mut hud, &image, &shared));
             let step = pacer.frame(Arrival { at_us: frame.times.arrival_us, seen, shown, able });
-            self.generating.store(pacer.generating(), Relaxed);
+            self.generating.store(pacer.generating() || (high && able && !pacer.resting()), Relaxed);
             // A run that finds the processor too slow shows here with the next frame.
             shared.counters.framegen_behind.store(pacer.behind(), Relaxed);
             report.repeats += u32::from(step.repeat);
@@ -445,7 +466,17 @@ impl FrameGen {
                 Turn::Show { between } => between,
             };
 
-            let made = before.as_ref().filter(|_| between).and_then(|earlier| {
+            let fast = high && !pacer.generating();
+            // Two slow originals in a row: leave a refresh free to drain the
+            // compositor. Never sacrifice a source picture to make up the rate.
+            let delayed = fast && shared.counters.last_glass_us.load(Relaxed) > 30_000;
+            slow_frames = if delayed { slow_frames + 1 } else { 0 };
+            let drain = slow_frames >= 2;
+            if drain {
+                slow_frames = 0;
+                report.skipped += u32::from(between);
+            }
+            let made = before.as_ref().filter(|_| between && !drain).and_then(|earlier| {
                 let started = Instant::now();
                 let made = autoreleasepool(|_| interpolator.make(&mut hud, &shared, earlier, &image));
                 // The look for a repeat counts: it is time this frame's turn took.
@@ -464,7 +495,12 @@ impl FrameGen {
                 refresh = asked.unwrap_or(REFRESH_HZ);
             }
             refresh_age = (refresh_age + 1) % REFRESH_POLL;
-            let slots = pacer.place(made.is_some(), now, anchor, refresh);
+            let slots = if fast {
+                let age = shared.us(Instant::now()).saturating_sub(frame.times.decoded_us);
+                pacer.place_fast(made.is_some(), now, now - age as f64 / 1e6)
+            } else {
+                pacer.place(made.is_some(), now, anchor, refresh)
+            };
             report.skipped += u32::from(slots.skipped);
             if let Some(((made, ready), at)) = made.zip(slots.generated) {
                 let between = Frame {
@@ -478,34 +514,56 @@ impl FrameGen {
                     },
                     queued: Instant::now(),
                 };
-                self.schedule(&shared.counters, epoch, at, false, between);
+                self.schedule(&shared.counters, epoch, at, false, fast, between);
             }
             // Through the second thread even when nothing is waiting for its slot: it is the
             // only one that presents, so frames stay in order.
-            self.schedule(&shared.counters, epoch, slots.real, true, frame);
+            self.schedule(&shared.counters, epoch, slots.real, true, fast, frame);
             before = Some(image);
             report.frame(self, pacer.behind());
         }
     }
 }
 
-/// What `image` is next to the last new picture `detector` saw. Only for the pictures the
-/// processor takes (8-bit NV12); with any other the detector starts over.
+/// Whether a frame can be generated between two of pixel format `format`, and whether they are
+/// 10-bit (`Some(true)`): 8-bit NV12 by either interpolator, P010 (an HDR stream) by the Metal
+/// one alone, which only macOS falls back to.
+fn takes(format: u32) -> Option<bool> {
+    if format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
+        Some(false)
+    } else if format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange && cfg!(target_os = "macos") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// What `image` is next to the last new picture `detector` saw. Only for the pictures an
+/// interpolator takes ([`takes`]); with any other the detector starts over.
 fn look(detector: &mut Detector, image: &CVImageBuffer) -> Seen {
-    let nv12 = CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-    let locked = nv12.then(|| Locked::new(image)).flatten();
-    let Some(luma) = locked.as_ref().and_then(|locked| locked.plane(0)) else {
+    let wide = takes(CVPixelBufferGetPixelFormatType(image));
+    let locked = wide.and_then(|_| Locked::new(image));
+    let Some(mut luma) = locked.as_ref().and_then(|locked| locked.plane(0)) else {
         detector.reset();
         return Seen::default();
     };
+    if wide == Some(true) && luma.width > 0 && luma.stride >= luma.width * 2 {
+        // P010: two bytes a sample, the low one first. Read as bytes from the first high byte,
+        // every fourth byte the detector takes is the high byte of every second sample: the
+        // picture in 8-bit levels, sampled twice as closely across.
+        luma.bytes = &luma.bytes[1..];
+        luma.width = luma.width * 2 - 1;
+    }
     detector.look(&luma)
 }
 
-/// The interpolator for the frame size last seen, or the fact that this size cannot have one.
+/// The interpolator for the frame size last seen (and, for the last two, whether 10-bit), or
+/// the fact that such frames cannot have one.
 enum Slot {
     Unbuilt,
     Built(Interpolator),
-    Refused((usize, usize)),
+    Metal(((usize, usize), bool), CFRetained<objc2_core_video::CVPixelBufferPool>),
+    Refused(((usize, usize), bool)),
 }
 
 /// A frame's size and pixel format.
@@ -521,32 +579,44 @@ impl Slot {
     /// Starting it loads a model, which may take longer than a frame: called for frames that
     /// are only watched too, so the wait falls where the decode callback is still presenting
     /// and not on the first frames handed over for generating.
-    fn warm(&mut self, hud: &mut Option<Option<Hud>>, image: &CVImageBuffer) -> bool {
+    fn warm(&mut self, hud: &mut Option<Option<Hud>>, image: &CVImageBuffer, shared: &Shared) -> bool {
         let (size, format) = layout(image);
-        if format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange {
+        let Some(wide) = takes(format) else {
             return false;
-        }
+        };
         match self {
-            Slot::Built(interpolator) if interpolator.size == size => {}
-            Slot::Refused(refused) if *refused == size => {}
+            Slot::Built(interpolator) if interpolator.size == size && !wide => {}
+            Slot::Refused(refused) if *refused == (size, wide) => {}
+            Slot::Metal(previous, _) if *previous == (size, wide) => {}
             _ => {
                 // The frames of the size before are gone, and their textures with them.
-                if let Some(Some(hud)) = hud {
-                    hud.forget();
-                }
-                *self = match Interpolator::new(size) {
+                *hud = None;
+                // VideoToolbox's interpolator takes 8-bit frames only.
+                *self = match (!wide).then(|| Interpolator::new(size)).flatten() {
                     Some(interpolator) => {
                         eprintln!("rp-media: frame generation ready, {}x{}", size.0, size.1);
                         Slot::Built(interpolator)
                     }
+                    None if cfg!(target_os = "macos") => {
+                        let event = shared.presenter.as_ref().and_then(|p| lock(p).ready_event());
+                        *hud = Some(Hud::block_match(event, size, wide));
+                        match output_pool(size, format) {
+                            Some(pool) if matches!(hud, Some(Some(_))) => {
+                                let depth = if wide { "10-bit" } else { "8-bit" };
+                                eprintln!("rp-media: Metal motion interpolation {}x{} {depth}", size.0, size.1);
+                                Slot::Metal((size, wide), pool)
+                            }
+                            _ => Slot::Refused((size, wide)),
+                        }
+                    }
                     None => {
                         eprintln!("rp-media: frame generation refused {}x{}", size.0, size.1);
-                        Slot::Refused(size)
+                        Slot::Refused((size, wide))
                     }
                 };
             }
         }
-        matches!(self, Slot::Built(_))
+        matches!(self, Slot::Built(_) | Slot::Metal(..))
     }
 
     /// The picture halfway between `earlier` and `now`, with the value the presenter's event
@@ -559,10 +629,23 @@ impl Slot {
         earlier: &CVImageBuffer,
         now: &CVImageBuffer,
     ) -> Option<(CFRetained<CVImageBuffer>, u64)> {
-        if layout(earlier) != layout(now) || !self.warm(hud, now) {
+        if layout(earlier) != layout(now) || !self.warm(hud, now, shared) {
             return None;
         }
         let size = layout(now).0;
+        if let Slot::Metal(_, pool) = self {
+            let mut raw = ptr::null_mut();
+            // SAFETY: a new retained reference from the pool. Recycled only after
+            // interpolation and presentation have both released the buffer.
+            let status = unsafe {
+                objc2_core_video::CVPixelBufferPool::create_pixel_buffer(None, pool, NonNull::from(&mut raw))
+            };
+            let raw = NonNull::new(raw).filter(|_| status == 0)?;
+            // SAFETY: the successful create above transfers ownership.
+            let output = unsafe { CFRetained::from_raw(raw) };
+            let ready = hud.as_mut()?.as_mut()?.protect(earlier, now, &output)?;
+            return Some((output, ready));
+        }
         let Slot::Built(interpolator) = self else {
             return None;
         };
@@ -575,7 +658,7 @@ impl Slot {
         let made = interpolator.make(hud, earlier, now);
         if made.is_none() {
             eprintln!("rp-media: frame generation failed, off for {}x{}", size.0, size.1);
-            *self = Slot::Refused(size);
+            *self = Slot::Refused((size, false));
         }
         made
     }
@@ -592,6 +675,11 @@ struct Interpolator {
 
 impl Interpolator {
     fn new(size: (usize, usize)) -> Option<Self> {
+        objc2::runtime::AnyClass::get(c"VTLowLatencyFrameInterpolationConfiguration")?;
+        // SAFETY: the class is present and the query takes no arguments.
+        if !unsafe { VTLowLatencyFrameInterpolationConfiguration::isSupported() } {
+            return None;
+        }
         // SAFETY: an initialiser that answers nil for sizes it does not take.
         let configuration = unsafe {
             VTLowLatencyFrameInterpolationConfiguration::initWithFrameWidth_frameHeight_numberOfInterpolatedFrames(
@@ -676,6 +764,28 @@ impl Drop for Interpolator {
     fn drop(&mut self) {
         // SAFETY: ends the session this object started; no call is in flight on this thread.
         unsafe { self.processor.endSession() };
+    }
+}
+
+/// A pool of IOSurface-backed, Metal-compatible buffers of `size` and pixel format `format`
+/// (NV12 or P010) for the Metal interpolator to draw into.
+pub(super) fn output_pool(size: (usize, usize), format: u32) -> Option<CFRetained<objc2_core_video::CVPixelBufferPool>> {
+    use objc2_core_video::{CVPixelBufferPool, kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferPixelFormatTypeKey};
+    use objc2_core_foundation::CFNumber;
+    // SAFETY: read-only CoreVideo keys.
+    let keys = unsafe { [kCVPixelBufferWidthKey, kCVPixelBufferHeightKey, kCVPixelBufferPixelFormatTypeKey,
+        kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey] };
+    let width = CFNumber::new_i32(size.0 as i32);
+    let height = CFNumber::new_i32(size.1 as i32);
+    let format = CFNumber::new_i32(format as i32);
+    let props = CFDictionary::<CFString, CFType>::empty();
+    let values: [&CFType; 5] = [width.as_ref(), height.as_ref(), format.as_ref(), props.as_ref(), CFBoolean::new(true).as_ref()];
+    let attrs = CFDictionary::from_slices(&keys, &values);
+    let mut raw = ptr::null_mut();
+    // SAFETY: attributes describe an IOSurface-backed biplanar buffer; Create transfers ownership.
+    unsafe {
+        let status = CVPixelBufferPool::create(None, None, Some(attrs.as_opaque()), NonNull::from(&mut raw));
+        NonNull::new(raw).filter(|_| status == 0).map(|p| CFRetained::from_raw(p))
     }
 }
 

@@ -183,16 +183,24 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             }
             option(rows, &tr("Super Resolution"), s::SUPER_RESOLUTION, SUPER_RESOLUTION, None);
             option(rows, &tr("Super Sampling"), s::SUPER_SAMPLING, SUPER_SAMPLING, None);
-            // `GeneratedFramesReach`: macOS 26's frame interpolation, on a screen of 60 Hz or more.
-            // ponytail: doesn't ask VideoToolbox whether this Mac supports it.
-            let fast: Vec<String> = screens().into_iter().filter(|s| s.2 >= 60).map(|s| s.1).collect();
-            if macos_26() && !fast.is_empty() {
-                let mut note = tr("Turns 30 fps games into 60. Adds about 20 ms to what you press.");
-                if fast.len() < screens().len() {
-                    note += &trf(" Works while the game is on %@.", &[&fast.join(&crate::tr::system(" or ", "或"))]);
-                }
+            let displays = screens();
+            if displays.iter().any(|s| s.2 >= 60) {
+                let note = crate::tr::system(
+                    "Interpolate 30 fps games up to 60 fps, in SDR and HDR. Adds input latency.",
+                    "将 30 帧游戏补至最高 60 帧，SDR 与 HDR 均可，会增加操作延迟。",
+                );
                 if rows.toggle(&tr("Smoother motion"), &note, s::GENERATED_FRAMES, false) {
                     changed(s::GENERATED_FRAMES);
+                }
+                if bool(s::GENERATED_FRAMES, false) && displays.iter().any(|s| s.2 >= 120) {
+                    let title = crate::tr::system("Up to 120 fps (experimental)", "最高 120 帧（实验性）");
+                    let note = crate::tr::system(
+                        "Interpolate 60 fps games on 120 Hz displays. Fast motion may distort fine details.",
+                        "在 120 Hz 屏幕上为 60 帧游戏插帧。快速移动时细节可能失真。",
+                    );
+                    if rows.toggle(&title, &note, s::HIGH_RATE, false) {
+                        changed(s::HIGH_RATE);
+                    }
                 }
             }
         },
@@ -270,11 +278,6 @@ fn screens() -> Vec<(bool, String, isize)> {
             (built_in, screen.localizedName().to_string(), screen.maximumFramesPerSecond())
         })
         .collect()
-}
-
-fn macos_26() -> bool {
-    let version = objc2_foundation::NSOperatingSystemVersion { majorVersion: 26, minorVersion: 0, patchVersion: 0 };
-    objc2_foundation::NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(version)
 }
 
 // MARK: Controller

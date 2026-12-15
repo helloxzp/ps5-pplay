@@ -88,6 +88,22 @@ const PLAYOUT_MAX_MS: i64 = 250;
 /// none on its layer; it wins over the layer's.
 const BUFFER_ENV: &str = "RP_MEDIA_BUFFER";
 
+/// Separate closely spaced decodes without adding a standing playback delay.
+/// At 60 Hz a 14 ms target drains about 2.7 ms per regular frame. The cap
+/// applies to each decode independently, even after a long network stall.
+#[derive(Default)]
+pub(super) struct BurstPacer {
+    last: Option<f64>,
+}
+
+impl BurstPacer {
+    pub(super) fn turn(&mut self, ready: f64) -> f64 {
+        let at = self.last.map_or(ready, |last| (last + 0.014).clamp(ready, ready + 0.008));
+        self.last = Some(at);
+        at
+    }
+}
+
 /// What [`Flight::pace`] says to do with a decoded frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Pace {
@@ -461,7 +477,18 @@ impl Presenting {
     /// Steps the policy with `event` and moves the frames it decided about: `hand` is the
     /// event's own frame, if it brings one.
     pub(super) fn apply(&mut self, now: Us, event: Event, hand: Option<Slot>) -> Applied {
-        let step = self.policy.step(now, event);
+        // The overlay sampled idle before taking the queue lock. Recheck under the
+        // policy lock so a competing video frame cannot be evicted by a redraw.
+        let step = if hand.as_ref().is_some_and(|s| s.frame.times.redraw) && !self.policy.snapshot().idle {
+            Step { decision: Decision::Idle, evicted: None, kick: false }
+        } else if hand.as_ref().is_some_and(|s| s.kind == Kind::Generated && s.frame.times.present_at == 0.0)
+            && self.held.as_ref().is_some_and(|s| s.kind == Kind::Real)
+        {
+            // A low-latency midpoint cannot displace an original awaiting a drawable.
+            Step { decision: Decision::Skip(Skip::GeneratedLate), evicted: None, kick: false }
+        } else {
+            self.policy.step(now, event)
+        };
         let mut applied = Applied {
             step,
             draw: None,
@@ -576,6 +603,8 @@ pub(super) struct Flight {
     next_id: AtomicU64,
     /// Decode-complete time of the frame in each recent drawable, by `drawableID % 8`.
     decoded_at: [AtomicU64; 8],
+    /// Overlay-only redraws must not inflate the measured video rate.
+    redraw: [std::sync::atomic::AtomicBool; 8],
     /// When the drawable of each recent slot was claimed (µs since the epoch, at least 1; 0
     /// before the first), by `drawableID % 8`.
     claimed_at: [AtomicU64; 8],
@@ -584,6 +613,8 @@ pub(super) struct Flight {
     shown_host: AtomicU64,
     /// Where decoded frames go on a fast screen's refreshes (see [`Flight::pace`]).
     pacer: Mutex<crate::pace::RefreshPacer>,
+    /// Last target for the low-latency Mac path, independent of buffered playback.
+    burst: Mutex<BurstPacer>,
     /// The playback buffer's turns (see [`Flight::pace`]).
     playout: Mutex<crate::pace::Playout>,
 }
@@ -687,9 +718,11 @@ impl Presenter {
             slot_changed: Condvar::new(),
             next_id: AtomicU64::new(0),
             decoded_at: Default::default(),
+            redraw: Default::default(),
             claimed_at: Default::default(),
             shown_host: AtomicU64::new(0),
             pacer: Mutex::default(),
+            burst: Mutex::default(),
             playout: Mutex::default(),
         });
         // SAFETY: a class method that takes a valid device.
@@ -986,6 +1019,7 @@ impl Presenter {
         // 0 marks a frame that is not timed (see `FrameTimes::timed`).
         let decoded_us = if times.timed { times.decoded_us } else { 0 };
         self.flight.decoded_at[slot].store(decoded_us, Relaxed);
+        self.flight.redraw[slot].store(times.redraw, Relaxed);
         self.flight.claimed_at[slot].store(claimed_us.max(1), Relaxed);
         let on_presented = self
             .on_presented
@@ -1006,6 +1040,9 @@ impl Presenter {
         let presented_us = shared.us(Instant::now()) + (wait.max(0.0) * 1e6) as u64;
         if !times.redraw {
             counters.presented.fetch_add(1, Relaxed);
+            if !times.timed {
+                counters.untimed_presented.fetch_add(1, Relaxed);
+            }
         }
         if times.timed {
             Counters::record(
@@ -1247,6 +1284,7 @@ impl Flight {
     }
 
     /// When to present `frame`:
+    /// - On a Mac at lowest latency, separate bursts by up to 8 ms ([`BurstPacer`]).
     /// - With a playback buffer asked for (`rpBuffer`, milliseconds,
     ///   [`crate::pace::Playout`]), its turn in the buffer, on any screen; [`Pace::Drop`] for a
     ///   frame the buffer has no room for.
@@ -1271,13 +1309,17 @@ impl Flight {
                 None => return Pace::Drop,
             }
         }
+        let override_pace = env_parse::<u8>(PACE_ENV);
+        if cfg!(target_os = "macos") && depth == Some(0.0) && override_pace.is_none() {
+            at = at.max(lock(&self.burst).turn(ready));
+        }
         let refresh = self.refresh_hz();
         // Only with a buffer asked for: it holds each frame 10 ms on average (decode to glass
         // 35 against 25 ms in a window on a 120 Hz screen, PPLAY, 2026-12-14), and Lowest
         // Latency, the default, is for the picture straight out. Without it the picture goes 55
         // to 65 fps by turns (seen 2026-12-13); Balanced and Smoothest keep it even.
         let fast = depth != Some(0.0) && refresh.is_some_and(|hz| hz >= PACE_MIN_REFRESH);
-        if env_parse::<u8>(PACE_ENV).map_or(fast, |v| v != 0) {
+        if override_pace.map_or(fast, |v| v != 0) {
             at = lock(&self.pacer).slot(free, at, self.last_shown(), refresh.unwrap_or(120.0));
         }
         // Less than half a millisecond ahead is not worth a wait.
@@ -1285,6 +1327,10 @@ impl Flight {
     }
 
     /// Whether the layer's owner asks for generated frames right now.
+    pub(super) fn high_rate(&self) -> bool {
+        layer_flag(&self.layer, ns_string!("rpFrameGen120")) && self.refresh_hz().is_some_and(|hz| hz >= 120.0)
+    }
+
     pub(super) fn framegen_asked(&self) -> bool {
         framegen_asked(&self.layer)
     }
@@ -1688,8 +1734,14 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
                 let shown_us = now_us.saturating_add_signed(-ago_us);
                 let slot = drawable.drawableID() % flight.decoded_at.len();
                 let decoded_us = flight.decoded_at[slot].load(Relaxed);
+                if !flight.redraw[slot].load(Relaxed) {
+                    lock(&counters.display_meter).shown(shown_at);
+                }
                 counters.on_glass.fetch_add(1, Relaxed);
-                if decoded_us != 0 {
+                if decoded_us == 0 {
+                    counters.untimed_on_glass.fetch_add(1, Relaxed);
+                } else {
+                    counters.glass_latency.record(now_us, shown_us.saturating_sub(decoded_us));
                     Counters::record(
                         &counters.last_glass_us,
                         &counters.glass_us_sum,
@@ -2044,6 +2096,12 @@ pub(super) fn run_display_link(shared: &Arc<Shared>) {
             if link.isPaused() != paused {
                 link.setPaused(paused); // hidden: no callbacks, no drawables
             }
+            // A paused link supplies no callbacks. Visibility and shutdown wake us
+            // without waiting for the 50 ms run-loop timeout.
+            if paused {
+                std::thread::park_timeout(LINK_POLL);
+                continue;
+            }
             // One pool per pass, so each drawable is released as soon as its frame is drawn.
             let ran = autoreleasepool(|_| {
                 let until = NSDate::dateWithTimeIntervalSinceNow(LINK_POLL.as_secs_f64());
@@ -2086,9 +2144,11 @@ mod tests {
             slot_changed: Condvar::new(),
             next_id: AtomicU64::new(0),
             decoded_at: Default::default(),
+            redraw: Default::default(),
             claimed_at: Default::default(),
             shown_host: AtomicU64::new(0),
             pacer: Mutex::default(),
+            burst: Mutex::default(),
             playout: Mutex::default(),
         }
     }
@@ -2125,6 +2185,21 @@ mod tests {
                 f.apply(i * 16_667, Event::Drawn { id }, None);
             }
             assert_eq!(submit(2).step.decision, Decision::Wait);
+            // A stale overlay wake must leave the waiting picture intact.
+            let id = FrameId(99);
+            let kind = Kind::Generated;
+            let times = FrameTimes {
+                arrival_us: 0, decoded_us: 0, timed: false, present_at: 0.0, ready: 0, redraw: true,
+            };
+            let frame = Frame { image: image.clone(), times, queued: Instant::now() };
+            let redraw = f.apply(40_000, Event::Frame { id, kind, hold_us: 0, extra: 0 }, Some(Slot { id, kind, frame }));
+            assert_eq!(redraw.step.decision, Decision::Idle);
+            assert!(redraw.evicted.is_none());
+            assert_eq!(lock(&f.presenting).held_id(), Some(FrameId(2)));
+            let frame = Frame { image: image.clone(), times: FrameTimes { redraw: false, ..times }, queued: Instant::now() };
+            let mid = f.apply(41_000, Event::Frame { id, kind, hold_us: 0, extra: 1 }, Some(Slot { id, kind, frame }));
+            assert_eq!(mid.step.decision, Decision::Skip(Skip::GeneratedLate));
+            assert_eq!(lock(&f.presenting).held_id(), Some(FrameId(2)));
             f.step(50_000, Event::Shown { presented: true });
             if catch_up {
                 std::thread::scope(|scope| {

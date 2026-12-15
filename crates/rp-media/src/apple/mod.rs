@@ -608,6 +608,16 @@ impl VideoSink for VtMetalSink {
             Some(flight) => flight.apply(now, event, None),
             None => lock(&shared.presenting).apply(now, event, None),
         };
+        if on && shared.display_link && let Some(thread) = &self.present_thread {
+            thread.thread().unpark();
+        }
+        if !on && shared.display_link {
+            // A pre-hide frame must not precede the newest picture on resume.
+            let mut queue = lock(&shared.mailbox);
+            shared.counters.skipped_hidden.fetch_add(queue.frames.len() as u64, Relaxed);
+            queue.frames.clear();
+            queue.pacer = Default::default();
+        }
         if applied.passed_over.is_some() {
             shared.counters.skipped_hidden.fetch_add(1, Relaxed);
         }
@@ -638,6 +648,9 @@ impl Drop for VtMetalSink {
             flight.wake_all();
         }
         self.shared.paced.wake.notify_all();
+        if self.shared.display_link && let Some(thread) = &self.present_thread {
+            thread.thread().unpark();
+        }
         for thread in [self.present_thread.take(), self.pace_thread.take()].into_iter().flatten() {
             let _ = thread.join();
         }
@@ -728,7 +741,7 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         let refresh = || Duration::from_secs_f64(1.0 / strong.flight.as_ref().and_then(|f| f.refresh_hz()).unwrap_or(60.0));
         let clear_of_next = |gap: Duration| {
             let now = objc2_quartz_core::CACurrentMediaTime();
-            due.front().is_none_or(|(at, _)| at - now > gap.as_secs_f64() / 2.0)
+            due.front().is_none_or(|(at, _)| at - now > (gap.as_secs_f64() / 2.0).max(0.008))
         };
         if idle
             && { let gap = refresh(); shown.1.elapsed() >= gap && redrawn.elapsed() >= gap && clear_of_next(gap) }
@@ -878,6 +891,11 @@ impl Shared {
         if self.display_link {
             // Queued for the display link, which paces them out (`pace::LinkPacer`).
             let mut mailbox = lock(&self.mailbox);
+            // A decode callback may have left the visibility lock just before hide.
+            if self.hidden() {
+                self.counters.skipped_hidden.fetch_add(1, Relaxed);
+                return;
+            }
             mailbox.pacer.arrived(self.us(Instant::now()) as f64 / 1e6);
             mailbox.frames.push_back(frame);
             if mailbox.frames.len() > LINK_QUEUE_MAX {
@@ -970,6 +988,10 @@ struct Counters {
     last_total_us: AtomicU64,
     total_us_sum: AtomicU64,
     on_glass: AtomicU64,
+    untimed_presented: AtomicU64,
+    untimed_on_glass: AtomicU64,
+    display_meter: Mutex<crate::presentation::DisplayMeter>,
+    glass_latency: crate::latency::LatencyHistogram,
     glass_unreported: AtomicU64,
     last_glass_us: AtomicU64,
     glass_us_sum: AtomicU64,
@@ -1031,6 +1053,11 @@ impl Counters {
             last_total_us: self.last_total_us.load(Relaxed),
             total_us_sum: self.total_us_sum.load(Relaxed),
             frames_on_glass: self.on_glass.load(Relaxed),
+            untimed_presented: self.untimed_presented.load(Relaxed),
+            untimed_on_glass: self.untimed_on_glass.load(Relaxed),
+            display_rate: lock(&self.display_meter).rate,
+            glass_p50_us: self.glass_latency.percentile_us(now_us, 50),
+            glass_p95_us: self.glass_latency.percentile_us(now_us, 95),
             frames_glass_unreported: self.glass_unreported.load(Relaxed),
             last_glass_us: self.last_glass_us.load(Relaxed),
             glass_us_sum: self.glass_us_sum.load(Relaxed),
