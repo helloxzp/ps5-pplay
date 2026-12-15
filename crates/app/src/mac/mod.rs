@@ -267,6 +267,9 @@ fn watch_activity() {
             });
             if front {
                 feedback::reapply();
+            } else {
+                // Another app is in front: it gets its pointer, and no key stays held down.
+                controller::keys::hold(false);
             }
         });
         // SAFETY: no object or queue: the block runs on the posting thread, AppKit's main one.
@@ -506,7 +509,10 @@ fn on_window(event: Event) {
         // Over the quick menu it only closes the menu.
         Event::Click if app.quick_open => app.toggle_quick_menu(),
         Event::Click => {
-            if !settings::bool(settings::KEYBOARD_MOUSE, false) {
+            if settings::bool(settings::KEYBOARD_MOUSE, false) {
+                // A click on the game takes the pointer for it (Option-Command gives it back).
+                controller::keys::hold(app.playing_since.is_some());
+            } else {
                 app.toggle_chrome();
             }
         }

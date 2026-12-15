@@ -37,8 +37,8 @@ pub fn set_session(session: Option<Arc<dyn Stream>>) {
 }
 
 /// Sends the pad's state with the screen's buttons on it, as the settings shape it
-/// (`Controllers.composed`).
-fn send() {
+/// (`Controllers.composed`), and what the keyboard and mouse hold on top ([`super::keys`]).
+pub(super) fn send() {
     let (last, held) = *PAD.lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
     let Reading { mut state, fingers, mut motion, pressed, kind } =
@@ -90,6 +90,7 @@ fn send() {
         let console = if session.kind() == session::Kind::Ps4 { playstation::proto::discovery::Console::Ps4 } else { playstation::proto::discovery::Console::Ps5 };
         track.apply(&fingers, console, motion, &mut state);
     }
+    super::keys::merge(&mut state);
     session.set_controller(&state);
 }
 

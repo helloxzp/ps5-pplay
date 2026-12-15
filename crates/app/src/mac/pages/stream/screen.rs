@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use super::source::{Connect, Stream};
 use super::window::StreamWindow;
-use crate::mac::controller::{feedback, pad};
+use crate::mac::controller::{feedback, keys, pad};
 use crate::mac::{settings, symbols, with_app};
 use crate::overlay::link;
 use crate::tr::{tr, trf};
@@ -476,6 +476,8 @@ impl App {
             if !self.pinned() {
                 self.chrome_visible = false;
             }
+            // Back in the game: the keys and the mouse play again.
+            keys::hold(self.keyboard_mouse());
             return self.publish();
         }
         if self.playing_since.is_none() {
@@ -484,6 +486,8 @@ impl App {
         self.details_open = false;
         self.hide_task += 1;
         self.quick_open = true;
+        // The menu needs the pointer.
+        keys::hold(false);
         self.publish();
     }
 
@@ -622,6 +626,7 @@ impl App {
     /// with none running (on the failure screen).
     pub fn stop(&mut self) {
         self.stopping = true;
+        keys::hold(false);
         if let Some(stream) = &self.stream {
             stream.stop();
             // The library comes back at once, silent: the session takes a moment to let go (its
@@ -666,6 +671,10 @@ impl App {
         }
         if self.cover.take().is_some() {
             self.window.cover(None);
+            // The game is up: with Keyboard on, the keys and the mouse are its from here.
+            if self.keyboard_mouse() && !self.quick_open {
+                keys::hold(true);
+            }
         }
     }
 
@@ -1073,7 +1082,24 @@ impl App {
               ] }],
               "lead": 24 },
         ]);
-        json!({ "readout": self.readout(status, notice.is_some(), true), "controls": controls })
+        // With Keyboard on, which key is which PS5 button, beside the panel (`KeyGuide`). The
+        // stick's four keys sit together; a button's several keys are a list.
+        let guide = keyboard.then(|| {
+            let rows: Vec<Value> = keys::GUIDE
+                .iter()
+                .map(|(button, icon, inputs)| {
+                    let names: Vec<String> = inputs.iter().map(|k| tr(k)).collect();
+                    json!({ "button": tr(button), "icon": icon, "inputs": names.join(if *button == "Move" { " " } else { ", " }) })
+                })
+                .collect();
+            json!({
+                "title": tr("Keys"),
+                "subtitle": tr("Keyboard & Mouse"),
+                "rows": rows,
+                "footer": tr("Option-Command gives the pointer back"),
+            })
+        });
+        json!({ "readout": self.readout(status, notice.is_some(), true), "controls": controls, "keys": guide })
     }
 
     /// The menu bar's Game menu (`StreamMenu` in CouchjetApp.swift), as `menubar` takes it.

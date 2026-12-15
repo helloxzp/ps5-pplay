@@ -155,7 +155,7 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
         .map(|d| monitor::readout(&painter, &quick.readout, icons, d, Look::Glass, 1.0))
         .find(|(s, _)| s.y <= room.y)
         .unwrap_or_else(|| monitor::readout(&painter, &quick.readout, icons, Detail::Headline, Look::Glass, 1.0));
-    let keys = quick.keys.as_ref().map(|k| key_guide(&painter, k, icons)).filter(|(s, _)| monitor::WIDTH + SPACING + s.x <= room.x);
+    let keys = quick.keys.as_ref().map(|k| key_guide(&painter, k, icons)).filter(|(s, _)| monitor::WIDTH + SPACING + s.x <= room.x && s.y <= room.y);
 
     // Not movable: a movable area takes a press on its background for a drag.
     Area::new(Id::unique("quick")).fixed_pos(Pos2::ZERO).movable(false).interactable(live).order(Order::Middle).show(ctx, |ui| {
