@@ -1033,6 +1033,10 @@ impl Presenter {
         if wait > 0.0 {
             commands.presentDrawable_atTime(drawable, times.present_at);
         } else {
+            // Not `presentDrawable:afterMinimumDuration:`, the call for a variable-refresh
+            // display: tried on the MacBook's ProMotion panel with 8.33 ms (2026-12-16). In a
+            // window decode to glass went from 4.9 to 22.6 ms; full screen it was no faster,
+            // with vertical sync off or on (11.7 against 10.7 and 11.5 ms the same hour).
             commands.presentDrawable(drawable);
         }
         commands.commit();

@@ -482,11 +482,34 @@ pub fn new_window(mtm: MainThreadMarker, spec: WindowSpec) -> Retained<NSWindow>
         && settings::bool(settings::REMEMBER_WINDOW_PLACE, true)
     {
         // AppKit keeps it on a connected display, and saves each move from here.
+        let saved = remembered(mtm, name);
         let name = NSString::from_str(name);
         window.setFrameUsingName(&name);
         window.setFrameAutosaveName(&name);
+        // AppKit also saves the display's usable area with the frame, and moves the window
+        // to the display in use when that area is not what it was: the menu bar shows on the
+        // display with the focus only, so a window left on the MacBook's screen came back on
+        // the monitor the person was typing on (2026-12-16). The place itself still holds.
+        if let Some(frame) = saved {
+            window.setFrame_display(frame, false);
+        }
     }
     window
+}
+
+/// The frame AppKit saved under `name` (`NSWindow Frame <name>`: x, y, width, height, then the
+/// display's area), when its middle is on a display that is connected now.
+fn remembered(mtm: MainThreadMarker, name: &str) -> Option<CGRect> {
+    let key = NSString::from_str(&format!("NSWindow Frame {name}"));
+    let text = objc2_foundation::NSUserDefaults::standardUserDefaults().stringForKey(&key)?.to_string();
+    let n: Vec<f64> = text.split_whitespace().take(4).filter_map(|v| v.parse().ok()).collect();
+    let [x, y, w, h] = n[..] else { return None };
+    let middle = CGPoint::new(x + w / 2.0, y + h / 2.0);
+    let on_a_display = objc2_app_kit::NSScreen::screens(mtm).iter().any(|s| {
+        let r = s.frame();
+        (r.origin.x..r.origin.x + r.size.width).contains(&middle.x) && (r.origin.y..r.origin.y + r.size.height).contains(&middle.y)
+    });
+    (w > 0.0 && h > 0.0 && on_a_display).then(|| CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)))
 }
 
 /// `window` centred on the main window (Settings › Center the Game Window on the Main Window, on by
