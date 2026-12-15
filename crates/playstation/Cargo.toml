@@ -1,12 +1,35 @@
 [package]
 name = "playstation"
-description = "PlayStation Remote Play, whole: the one package an app depends on for it"
+description = "PlayStation Remote Play, whole: the session engine, its wire protocol (proto) and the PlayStation Network account (psn)"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 
 [dependencies]
-# The three crates of this package, in its own folder.
-engine = { path = "engine" }
-proto = { path = "proto" }
-psn = { path = "psn" }
+# The microphone's Opus encoder (`MicEncoder`). The same bundled libopus audio decodes the
+# game's sound with, so it costs no program a second build.
+opus = "0.4.0"
+session = { path = "../session" }
+net = { path = "../net" }
+media = { path = "../media" }
+audio = { path = "../audio" }
+getrandom = "0.4.3"
+
+# proto: the wire protocol.
+aes = "0.9.4"
+base64 = "0.23.1"
+cfb-mode = "0.9.1"
+hmac = "0.13.0"
+sha2 = "0.11.3"
+aes-gcm = "0.11.1"
+k256 = { version = "0.14.0", default-features = false, features = ["arithmetic", "ecdh", "std"] }
+prost = "0.14.6"
+
+# psn: the PlayStation Network account.
+serde_json = "1"
+ureq = { version = "3.5.2", features = ["json", "platform-verifier"] }
+# The push-notification WebSocket. TLS is the rustls + OS verifier that ureq already brings in
+# (same versions, same features); tungstenite only does the WebSocket framing on top.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-platform-verifier = { version = "0.7.1", default-features = false }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }

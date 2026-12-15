@@ -28,7 +28,7 @@
 
 ## 3. 当前结构
 
-### 3.1 `stream()` 全貌（`crates/playstation/engine/src/engine.rs:1210-1654`）
+### 3.1 `stream()` 全貌（`crates/playstation/src/engine.rs:1210-1654`）
 
 | 阶段 | 行 | 做什么 |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ flowchart TB
     DRV["drive(): clock, halts, ReadTimeout, recv, flush, 50 ms linger"]
     LIVE["LiveIo: Pipeline, AudioSink, HapticsOut, EventBatch, MicIn + packetizer, session Meter, input thread"]
   end
-  subgraph Core["Stream (crates/playstation/engine/src/stream/), no IO, no clock"]
+  subgraph Core["Stream (crates/playstation/src/stream/), no IO, no clock"]
     ST["Stream::step(now_us, Input) -> Step, with a private Watchdog"]
     ST --> LK["Link: Takion, handshake, heartbeat, congestion send, DISCONNECT"]
     ST --> MR["MediaRx: assembly, FEC, audio and haptics split, IDR and corrupt asks, counters"]
@@ -126,12 +126,12 @@ flowchart TB
 ## 4. 模块布局
 
 ```
-crates/playstation/engine/src/stream/mod.rs        Stream, Input, Halt, Step, End, Watchdog (private)
-crates/playstation/engine/src/stream/io.rs         StreamIo, Configure, NetSample, InputTx
-crates/playstation/engine/src/stream/link.rs       Link, LinkConfig, LinkEvent
-crates/playstation/engine/src/stream/media_rx.rs   MediaRx, MediaConfig, Ask
-crates/playstation/engine/src/stream/recording.rs  Writer, Reader, Record, replay
-crates/playstation/engine/src/engine/live_io.rs    LiveIo, drive(), the input thread and its InputGuard
+crates/playstation/src/stream/mod.rs        Stream, Input, Halt, Step, End, Watchdog (private)
+crates/playstation/src/stream/io.rs         StreamIo, Configure, NetSample, InputTx
+crates/playstation/src/stream/link.rs       Link, LinkConfig, LinkEvent
+crates/playstation/src/stream/media_rx.rs   MediaRx, MediaConfig, Ask
+crates/playstation/src/stream/recording.rs  Writer, Reader, Record, replay
+crates/playstation/src/engine/live_io.rs    LiveIo, drive(), the input thread and its InputGuard
 crates/bench/                        replay binary, CountIo, generator, golden counters
 ```
 

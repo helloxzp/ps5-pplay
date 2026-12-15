@@ -1,5 +1,5 @@
 //! What a running stream is to the app, whatever protocol brings it there: a PlayStation
-//! through Remote Play (engine), a PC through GameStream (gamestream), a clip from disk.
+//! through Remote Play (playstation), a PC through GameStream (moonlight), a clip from disk.
 //!
 //! The game window, the controllers and the sound talk to a [`Stream`] and listen to
 //! [`SessionEvent`]s; each protocol is one implementation of the trait that sends those
@@ -90,7 +90,7 @@ pub enum SessionEvent {
     /// Link dropped, retrying.
     Reconnecting,
     /// The console asks for its 4-digit login passcode before it starts the session. Answer
-    /// with engine's `Session::submit_passcode`, or cancel with [`Stream::stop`]. `wrong`: the
+    /// with playstation's `Session::submit_passcode`, or cancel with [`Stream::stop`]. `wrong`: the
     /// last passcode sent was refused. Ends with an error if nothing is sent within 3 minutes of
     /// this request (each request, so each wrong passcode, restarts the 3 minutes).
     PasscodeNeeded { wrong: bool },
@@ -143,7 +143,7 @@ pub trait EventSink: Send + Sync + 'static {
 pub struct Picture {
     /// 540 | 720 | 1080 | 1440 | 2160.
     pub height: u32,
-    /// 50 Mbps at 1080p instead of the 30 Mbps preset (engine's `SessionConfig::high_quality`).
+    /// 50 Mbps at 1080p instead of the 30 Mbps preset (playstation's `SessionConfig::high_quality`).
     pub high_quality: bool,
     /// PS5 only; implies H265Hdr.
     pub hdr: bool,

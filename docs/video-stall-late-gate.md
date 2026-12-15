@@ -44,7 +44,7 @@ net  59 fps  decoded  57  presented  57  dropped late 0 pool 0 gated 0  ... deco
 
 ## 帧在哪里被丢掉
 
-`crates/playstation/engine/src/pipeline.rs`，`decode_loop`：当某帧后面排队的帧达到 `LATE_DEPTH`（3）帧或更多时，该帧作为迟到帧被丢弃。这次丢弃会关上 `IdrGate`，之后的每一帧都作为被闸门挡下的帧丢弃，直到下一个关键帧到达。
+`crates/playstation/src/pipeline.rs`，`decode_loop`：当某帧后面排队的帧达到 `LATE_DEPTH`（3）帧或更多时，该帧作为迟到帧被丢弃。这次丢弃会关上 `IdrGate`，之后的每一帧都作为被闸门挡下的帧丢弃，直到下一个关键帧到达。
 
 ## 假设（未验证）
 

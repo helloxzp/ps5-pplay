@@ -57,7 +57,7 @@ fn every_au_of_every_clip_matches_ffmpeg_trace_headers() {
 /// the full 3 MB capture, whose slices were not cut).
 #[test]
 fn a_cut_live_capture_renders_as_before_the_reader_moved() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../playstation/proto/testdata");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../playstation/testdata");
     let a = analyze(&std::fs::read(root.join("phase0_cut.h265")).unwrap()).unwrap();
     assert_eq!(render(&a), std::fs::read_to_string(root.join("phase0_cut.refs")).unwrap());
     let tainted: Vec<usize> = a.aus.iter().filter(|x| x.quality == Quality::Tainted).map(|x| x.n).collect();

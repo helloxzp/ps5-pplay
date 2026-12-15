@@ -329,7 +329,7 @@ pub struct EngineStream {
     /// Shared with the thread that reaches the console through PSN, which fills it.
     slot: Arc<Slot>,
     /// `None` when the microphone is off for this session.
-    mic: Mutex<Option<mic::MicEncoder>>,
+    mic: Mutex<Option<playstation::MicEncoder>>,
     /// Touch ids and the fused pose: both live across `set_controller` calls.
     pad: Mutex<core::pad::PadTrack>,
     /// The sink's newest picture; it outlives the sink, so it still answers after `Ended`.
@@ -520,11 +520,11 @@ impl Drop for EngineStream {
     }
 }
 
-fn mic_encoder(on: bool) -> Result<Option<mic::MicEncoder>, FfiError> {
+fn mic_encoder(on: bool) -> Result<Option<playstation::MicEncoder>, FfiError> {
     if !on {
         return Ok(None);
     }
-    mic::MicEncoder::new(false).map(Some).map_err(|e| FfiError::InvalidConfig { message: format!("microphone encoder: {e}") })
+    playstation::MicEncoder::new(false).map(Some).map_err(|e| FfiError::InvalidConfig { message: format!("microphone encoder: {e}") })
 }
 
 /// Diagnostic: set to anything, the engine logs to stderr as `rp play` does (loss, concealment,

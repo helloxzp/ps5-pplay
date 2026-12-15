@@ -1,47 +1,47 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-module-cycle psn::account,psn::http,psn::remote
+module-cycle playstation::psn::account,psn::http,psn::remote
 # kept after PresentPolicy PR 6 (which removed spawn_probe/probe_if, not a tie): Shared <-> Flight
 # is 41 ties over 3 modules. Flight, settle, draw_slot and presented_handler read Shared's counters,
 # clock and presenter; Presenter::render and framegen (FrameGen, Slot) take &Shared too. Breaking it
 # means a sink context the present path gets instead of Shared: its own change, not narrow methods.
 tangle media::apple::Shared,media::apple::framegen::FrameGen,media::apple::framegen::Report,media::apple::framegen::Slot,media::apple::present::Flight,media::apple::present::Presenter,media::apple::present::Unwound,media::apple::present::draw_slot,media::apple::present::give_up,media::apple::present::on_frame,media::apple::present::on_frame_within,media::apple::present::presented_handler,media::apple::present::settle
-field-leak engine::Inner::cmd_tx
-field-leak engine::Inner::controller
-field-leak engine::Inner::ended
-field-leak engine::Inner::events
-field-leak engine::Inner::input_cv
+field-leak playstation::Inner::cmd_tx
+field-leak playstation::Inner::controller
+field-leak playstation::Inner::ended
+field-leak playstation::Inner::events
+field-leak playstation::Inner::input_cv
 # kept: single-writer atomic flag set by the shell
-field-leak engine::Inner::link
-field-leak engine::Inner::mic
-field-leak engine::Inner::mic_open
-field-leak engine::Inner::mic_q
-field-leak engine::Inner::passcode
+field-leak playstation::Inner::link
+field-leak playstation::Inner::mic
+field-leak playstation::Inner::mic_open
+field-leak playstation::Inner::mic_q
+field-leak playstation::Inner::passcode
 # kept: single-writer atomic flag set by the shell
-field-leak engine::Inner::ps4
-field-leak engine::Inner::stop
-field-leak engine::Inner::video_visible
-field-leak engine::pipeline::Pipeline::shared
-field-leak engine::pipeline::Shared::dropped_gated
-field-leak engine::pipeline::Shared::gate
-field-leak engine::pipeline::Shared::queued
-field-leak engine::pipeline::Shared::sink_needs_idr
-field-leak engine::pipeline::Shared::stats
+field-leak playstation::Inner::ps4
+field-leak playstation::Inner::stop
+field-leak playstation::Inner::video_visible
+field-leak playstation::pipeline::Pipeline::shared
+field-leak playstation::pipeline::Shared::dropped_gated
+field-leak playstation::pipeline::Shared::gate
+field-leak playstation::pipeline::Shared::queued
+field-leak playstation::pipeline::Shared::sink_needs_idr
+field-leak playstation::pipeline::Shared::stats
 # kept: mirrors TcpStream and implements CtrlIo
-field-leak engine::rudp_channel::RudpChannel::read_timeout
+field-leak playstation::rudp_channel::RudpChannel::read_timeout
 field-leak couchjet_ffi::Slot::stop
 field-leak media::apple::Session::vt
 # kept: example-only mode toggle
 field-leak media::apple::VtMetalSink::synchronous
 # kept: take_outgoing is the sans-IO output drain
-field-leak proto::ctrl::Ctrl::out
-field-leak proto::ctrl::Ctrl::remote_port
-field-leak proto::rpcrypt::RpCrypt::ambassador
-field-leak proto::rudp::Link::rudp
-field-leak psn::account::Tokens::account_id
-shallow-module proto::ctrl
-shallow-module psn::holepunch
-wide-directory crates/playstation/engine/src/
-wide-directory crates/playstation/proto/src/
+field-leak playstation::proto::ctrl::Ctrl::out
+field-leak playstation::proto::ctrl::Ctrl::remote_port
+field-leak playstation::proto::rpcrypt::RpCrypt::ambassador
+field-leak playstation::proto::rudp::Link::rudp
+field-leak playstation::psn::account::Tokens::account_id
+shallow-module playstation::proto::ctrl
+shallow-module playstation::psn::holepunch
+wide-directory crates/playstation/src/
+wide-directory crates/playstation/src/proto/
 long-file crates/media/src/apple/present.rs
-long-file crates/playstation/proto/src/takion.rs
+long-file crates/playstation/src/proto/takion.rs

@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Protocols, each one package behind session's Stream: a PlayStation's Remote Play here, a
-# PC's GameStream (gamestream) next.
+# PC's GameStream (moonlight) next.
 playstation = { path = "../playstation" }
 session = { path = "../session" }
 media = { path = "../media" }

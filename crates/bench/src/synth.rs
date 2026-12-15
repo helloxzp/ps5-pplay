@@ -74,7 +74,7 @@ impl Case {
 
     /// H.265 from the cut capture, with the concealment's two settings.
     pub fn h265(drop_frame_every: Option<u32>, idr_wait_on_loss: bool) -> io::Result<Self> {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../playstation/proto/testdata/phase0_cut.h265");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../playstation/testdata/phase0_cut.h265");
         let data = std::fs::read(p)?;
         let (mut header, mut aus) = (vec![], vec![]);
         for nal in playstation::proto::hevc::nal_units(&data) {

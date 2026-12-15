@@ -1,0 +1,18 @@
+[package]
+name = "moonlight"
+description = "GameStream, the protocol Moonlight speaks to Sunshine: our own implementation, none of Moonlight's code"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+aes = "0.9.4"
+sha2 = "0.11.3"
+getrandom = "0.4.3"
+ring = "0.17.14"
+# The client's self-signed certificate (ECDSA P-256, signed through ring).
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# The pinned HTTPS connection to the host, and the host certificate's signatures. Same versions
+# and features as psn already brings in.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["ring", "std"] }

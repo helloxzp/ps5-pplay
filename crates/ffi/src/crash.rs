@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn short_drops_the_home_folder() {
         assert_eq!(short("/Users/someone/.cargo/registry/src/index/foo-1.0/src/lib.rs"), "foo-1.0/src/lib.rs");
-        assert_eq!(short("crates/playstation/engine/src/engine.rs"), "engine/src/engine.rs");
+        assert_eq!(short("crates/playstation/src/engine.rs"), "playstation/src/engine.rs");
         assert_eq!(short("lib.rs"), "lib.rs");
     }
 

@@ -345,11 +345,11 @@ RegistKey、RP-Key、Mac 中任意一个缺失/无效即失败：INVALID_RESPONS
 
 **输入。** 一个与主机建立的 PSN 会话，并且第一个打洞已完成（`psn::Remote::punch`）。`Remote::regist_secret()` 给出 `customData1`（主机发布到会话中）、`data1` 和 `data2`（本客户端随启动命令发送的随机值）以及 8 字节 account id。它们代替 PIN 码。
 
-**请求。** `Request::new_psn`（`crates/playstation/proto/src/regist.rs`）构造与第 1 节相同的头部和载荷，但使用 PSN 推导：`customData1` 按注册密码算法在 counter 0 下加密，bright=`data1`，ambassador=`data2`（AES-CFB128），然后代替 PIN 码异或进 `keys_0` 列；以及 PSN aeropause（`aeropause[i] = ((ambassador[i] - i + w) as u8) ^ keys_1[i*0x20+off]`，PS5 的 `w` = 0x2B，PS4 为 -0x29）。身份始终是 account id。Host 头部写的是打洞套接字的本地地址（读不到时为 `DEFAULT_LOCAL_ADDR`）。`new_psn` 拒绝低于 `PS4_10` 的目标，而引擎总是请求 `PS5_1`，所以这条路径仅限 PS5。
+**请求。** `Request::new_psn`（`crates/playstation/src/proto/regist.rs`）构造与第 1 节相同的头部和载荷，但使用 PSN 推导：`customData1` 按注册密码算法在 counter 0 下加密，bright=`data1`，ambassador=`data2`（AES-CFB128），然后代替 PIN 码异或进 `keys_0` 列；以及 PSN aeropause（`aeropause[i] = ((ambassador[i] - i + w) as u8) ^ keys_1[i*0x20+off]`，PS5 的 `w` = 0x2B，PS4 为 -0x29）。身份始终是 account id。Host 头部写的是打洞套接字的本地地址（读不到时为 `DEFAULT_LOCAL_ADDR`）。`new_psn` 拒绝低于 `PS4_10` 的目标，而引擎总是请求 `PS5_1`，所以这条路径仅限 PS5。
 
 **传输。** 在打洞套接字上进行一次 RUDP 交换（`RudpChannel`）：INIT 和 COOKIE 握手（handshake），请求作为一条会话消息，整个响应在一个数据报中，然后是一个确认（ACK）和主机的 FINISH。响应按第 3 节解析。
 
-**两个调用方，一个辅助函数。** `crates/playstation/engine/src/engine/remote.rs` 中的 `regist_on` 为二者执行上述步骤：
+**两个调用方，一个辅助函数。** `crates/playstation/src/engine/remote.rs` 中的 `regist_on` 为二者执行上述步骤：
 - `rp play --psn`：会话请求和控制登录随后在同一通道上进行。密钥只在该会话中存在。
 - `engine::register_remote`（`rp psn register`）：注册后即停止。没有会话请求，也没有控制连接。它把密钥连同链路一起返回，调用方在丢弃链路之前先保存密钥（丢弃链路会离开 PSN 会话，这是一次网络调用，第二次 Ctrl-C 可能将其打断）。`RegistFile::from_result` 把结果转成一个普通的 `.regist` 文件（target、昵称、MAC、两个密钥），由 `RegistFile::save` 像 PIN 码配对一样保存。
 

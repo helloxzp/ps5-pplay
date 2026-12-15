@@ -871,19 +871,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38818ee44b05cd130535c99758d0c991286c052ffaccf4104d2a096698c7c906"
 
 [[package]]
-name = "engine"
-version = "0.1.0"
-dependencies = [
- "audio",
- "getrandom 0.4.3",
- "media",
- "net",
- "prost",
- "proto",
- "session",
-]
-
-[[package]]
 name = "epaint"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -973,7 +960,6 @@ dependencies = [
  "jni",
  "jni-sys 0.3.1",
  "media",
- "mic",
  "ndk-context",
  "playstation",
  "rustls-platform-verifier",
@@ -1053,19 +1039,6 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "gamestream"
-version = "0.1.0"
-dependencies = [
- "aes",
- "getrandom 0.4.3",
- "rcgen",
- "ring",
- "rustls",
- "rustls-webpki",
- "sha2",
 ]
 
 [[package]]
@@ -1560,14 +1533,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mic"
-version = "0.1.0"
-dependencies = [
- "opus",
- "proto",
-]
-
-[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1581,6 +1546,19 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "moonlight"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "getrandom 0.4.3",
+ "rcgen",
+ "ring",
+ "rustls",
+ "rustls-webpki",
+ "sha2",
 ]
 
 [[package]]
@@ -2207,9 +2185,25 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 name = "playstation"
 version = "0.1.0"
 dependencies = [
- "engine",
- "proto",
- "psn",
+ "aes",
+ "aes-gcm",
+ "audio",
+ "base64",
+ "cfb-mode",
+ "getrandom 0.4.3",
+ "hmac",
+ "k256",
+ "media",
+ "net",
+ "opus",
+ "prost",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde_json",
+ "session",
+ "sha2",
+ "tungstenite",
+ "ureq",
 ]
 
 [[package]]
@@ -2319,34 +2313,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "proto"
-version = "0.1.0"
-dependencies = [
- "aes",
- "aes-gcm",
- "base64",
- "cfb-mode",
- "hmac",
- "k256",
- "prost",
- "session",
- "sha2",
-]
-
-[[package]]
-name = "psn"
-version = "0.1.0"
-dependencies = [
- "base64",
- "getrandom 0.4.3",
- "rustls",
- "rustls-platform-verifier",
- "serde_json",
- "tungstenite",
- "ureq",
 ]
 
 [[package]]

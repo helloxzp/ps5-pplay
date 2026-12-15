@@ -1,5 +1,5 @@
-//! What a game window plays, whatever brings it there: a PlayStation (engine's Remote Play
-//! session), a clip from disk, and next a PC through GameStream (gamestream). The window,
+//! What a game window plays, whatever brings it there: a PlayStation (playstation's Remote Play
+//! session), a clip from disk, and next a PC through GameStream (moonlight). The window,
 //! the controllers and the sound talk to a [`Stream`] (session's) only; each protocol is one
 //! implementation, and [`Connect`] starts it (again, on Try Again).
 

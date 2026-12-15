@@ -22,7 +22,7 @@ Maintained by harness-factory from `.harness/config.json`. Edit the config and r
 - The test PS5 (address in the `ps5-test-console` memory, or `rp discover`) takes one client at a time. It returns 403 (busy) for 10 to 14 s after any client disconnects (measured 2026-11-28), so wait 15 s before reconnecting; `rp` itself retries busy for 14 s. Ask before connecting when other sessions are active.
 - The PS5, the iPad and the phone are one queue: one session at a time drives any of them (connects, or launches over `devicectl`/`adb`, which force-quits another session's run). Get a slot from the session that holds the queue before using any of them, and tell it when you're done.
 - Use `RP_MEDIA_MAX_DRAWABLES=3` for live runs until a 2-drawable run proves 0 drops over 30 s.
-- Several Claude sessions often work here at once, each owning crates (media/net; proto/cli/engine/psn/docs; ffi/mic/apps/apple). Check with the owner before editing another session's files.
+- Several Claude sessions often work here at once, each owning crates (media/net; playstation with its proto and psn, cli, docs; ffi/mic/apps/apple). Check with the owner before editing another session's files.
 - Controller-in-hand checks (rumble, adaptive triggers, mic) and visual picture checks need a person.
 - Before building or changing UI in `site/`, read `site/DESIGN.md`.
 <!-- harness:context:end -->

@@ -71,7 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # uniffi-bindgen is built for this Linux host, and rp-ffi's audio (cpal) links ALSA there.
+      # uniffi-bindgen is built for this Linux host, and ffi's audio (cpal) links ALSA there.
       - name: ALSA headers
         run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev
       - name: Android debug build and unit tests

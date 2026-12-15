@@ -85,7 +85,7 @@ flowchart TD
 - 会话建立时用协商码率和探测 RTT 估算接收容量。按 350ms 加两次 RTT 的数据量留两倍空间，目标限制在 4～8MiB，被拒绝时逐档回退。已足够大的套接字不缩小。接收容量不等于播放缓存。
 - 原有拥塞报告继续按 200ms 周期发送。保持现有持续丢包降档机制，避免一次短暂抖动触发重连。未更改 PS5 协议、码率上限、音频策略和 Wi-Fi 系统配置。
 - 在 `RP_STATS_LOG=1` 下检查 SO_RCVBUF 的 target、requested 和 actual（字节）。requested 为零表示沿用已有容量。每秒的 reordered 统计跨帧后仍拼好的帧，fec 统计经校验恢复且被接纳的帧。两者可能重叠。corrupt 和 concealed 用于区分损坏和参考链受影响的帧。网络 RTT、组帧时间和显示延迟要分别比较。
-- `cargo test -p engine --lib stream::media_rx` 覆盖延后包、时限、容量、序号回绕和音频直通。`cargo test -p bench` 验证回放一致性和热路径无分配。固定 H.264 用例新增 9 次 Poll 记录，组帧总时间仍为 670336 微秒。此用例没有跨帧恢复，收益要用专门的乱序用例或实机日志判断。
+- `cargo test -p playstation --lib stream::media_rx` 覆盖延后包、时限、容量、序号回绕和音频直通。`cargo test -p bench` 验证回放一致性和热路径无分配。固定 H.264 用例新增 9 次 Poll 记录，组帧总时间仍为 670336 微秒。此用例没有跨帧恢复，收益要用专门的乱序用例或实机日志判断。
 
 ## 第四阶段 · 120Hz 插帧延迟
 

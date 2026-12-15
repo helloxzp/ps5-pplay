@@ -68,13 +68,13 @@ flowchart LR
 - **背景：** 除了 PlayStation 的 Remote Play，还要接 PC 的 GameStream（Moonlight 讲的协议）。原先 App 直接依赖 `engine`、`proto`、`psn` 三个包，游戏窗口用到的事件、统计、手柄状态也都是这三个包里的类型，第二个协议只能反过来依赖 PlayStation 的包。
 - **决策：**
   - `session`：零依赖的通用接口。`Stream`（停止、手柄、声音、换画面、休眠、是什么机器）、`SessionEvent`、`SessionStats`、`SessionError`、`EventSink`、`Picture`、手柄状态（`controller`）、震动和扳机效果（`feedback`）、连接评级（`netcheck`）。游戏窗口、手柄和声音只认它。
-  - `playstation`：PlayStation 的唯一入口包。根上是会话引擎（`engine`），`proto` 是线上协议（`proto`），`psn` 是账号和公网（`psn`）。App 只依赖这一个包。
-  - `gamestream`：GameStream，同样实现 `session` 的接口，不依赖任何 PlayStation 的包。
+  - `playstation`：PlayStation 的全部，一个 crate。根上是会话引擎（原 `rp-core`），`playstation::proto` 是线上协议（原 `rp-proto`），`playstation::psn` 是账号和公网（原 `rp-psn`）。App 只依赖这一个包。
+  - `moonlight`：GameStream（Moonlight 讲的协议），同样实现 `session` 的接口，不依赖任何 PlayStation 的包。按协议自己写的，不含 Moonlight 的代码。
   - `net`、`media`、`audio` 两边共用。
-- **没有合并成一个 crate：** `proto`、`engine`、`psn` 仍是三个 crate，躲在入口包后面，目录也在它里面（`crates/playstation/proto`、`engine`、`psn`）。无 IO 的边界（ADR-2）由编译器守着，合并成一个 crate 就只剩约定了；三者的模块名也有冲突（`stream`、`session`、`mic`）。
+- **合并成了一个 crate（2026-12-16）：** 三个 crate 并成 `crates/playstation` 一个，`proto` 和 `psn` 是它的模块（`src/proto`、`src/psn`），测试数据在 `testdata/` 和 `tests/fixtures/`。代价：ADR-2 的无 IO 边界不再由编译器守着，变成约定：`proto` 里不开 socket、不起线程、不读时钟，也不引用引擎；`psn` 不引用引擎和 `proto`。改 `proto` 里一行也要重编整个 crate。
 - **各协议自己管的：** 怎么发现、配对、启动一条串流，差别太大，不抽象。每个协议给 App 一个启动函数，返回 `Arc<dyn Stream>`。
 - **已知不纯的地方：** `session::feedback` 里还留着 Remote Play 的两个载荷解析函数（`Rumble::parse`、`TriggerEffects::parse`）和把触觉音频转成震动的 `HapticsRumble`；`SessionEvent::PasscodeNeeded`、`SessionError::RemotePlayOff` 是 PlayStation 才有的。等 GameStream 的串流写出来，再按它实际需要的样子调整。
-- **谁依赖什么：** `app`、`ffi`、`cli`、`bench` 都只通过 `playstation` 用 PlayStation 的东西。`mic` 例外，仍直接依赖 `proto`：它只要麦克风的打包格式，在入口包的下面，让它依赖整个引擎是倒挂。
+- **谁依赖什么：** `app`、`ffi`、`cli`、`bench` 都只通过 `playstation` 用 PlayStation 的东西。原来的 `mic`（麦克风的 Opus 编码器）也并进来了，是 `playstation::MicEncoder`；它用的 libopus 和 `audio` 解码游戏声音用的是同一份。
 
 ### ADR-3 热路径上不用异步运行时
 - **决策：** 媒体和输入路径使用专用的操作系统线程加 SPSC 环形缓冲区。控制面（注册（registration）HTTP、会话握手（handshake）、以后的 PSN 打洞）如果划算，可以用一个小型异步运行时；这一点等 `net` 扩展时再定。

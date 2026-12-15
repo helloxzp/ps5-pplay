@@ -6,7 +6,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-# Bundles libopus (opusic-sys, static build via cmake); the same build mic uses.
+# Bundles libopus (opusic-sys, static build via cmake); the same build playstation's mic encoder uses.
 opus = "0.4.0"
 cpal = "0.18.2"
 # Wait-free SPSC ring between the network thread and the audio callback.
