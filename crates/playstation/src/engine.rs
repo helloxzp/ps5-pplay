@@ -1125,7 +1125,12 @@ fn stream(
             End::NewPicture | End::StepDown => "restart",
             End::Shell(_) | End::Setup(_) => "setup_error",
         };
-        eprintln!("stream stage=end cause={cause} elapsed_ms={}", us_since(base).saturating_sub(start_us) / 1000);
+        let detail = match &ended.end {
+            End::RecvFailed { msg, .. } => format!(" error=\"udp receive: {msg}\""),
+            End::Send { what, err } => format!(" error=\"{what}: {err}\""),
+            _ => String::new(),
+        };
+        eprintln!("stream stage=end cause={cause} elapsed_ms={}{detail}", us_since(base).saturating_sub(start_us) / 1000);
     }
     // The halts and the silence the driver saw, as the loop logged them.
     let line = match &ended.end {
@@ -1217,6 +1222,17 @@ fn drive(s: &mut Stream, io: &mut LiveIo<'_>, sock: &UdpSocket, halts: Halts<'_>
                 idle = true;
                 continue;
             }
+            // What a UDP socket reports once and then works again: an ICMP error a datagram of
+            // ours drew (port or host unreachable, refused), or the route or interface
+            // blinking (a cable to the Mac's shared Ethernet). The stream goes on; a link that
+            // stays dead ends through silence (`LinkSilent`), as one that drops packets does.
+            // The pause keeps an error that repeats at once from spinning the thread.
+            Err(e) if transient(&e) => {
+                log!(io.verbose() || std::env::var_os("RP_STATS_LOG").is_some(), "udp receive: {e} (going on)");
+                idle = true;
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
             Err(e) => {
                 log!(io.verbose(), "udp receive: {e}");
                 s.step(now(), Input::Halt(Halt::RecvFailed(e.to_string())), io)
@@ -1226,6 +1242,12 @@ fn drive(s: &mut Stream, io: &mut LiveIo<'_>, sock: &UdpSocket, halts: Halts<'_>
             return e;
         }
     }
+}
+
+/// A receive error that does not mean the link is gone; see [`drive`].
+fn transient(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(e.kind(), ConnectionRefused | ConnectionReset | HostUnreachable | NetworkUnreachable | NetworkDown | Interrupted)
 }
 
 impl End {

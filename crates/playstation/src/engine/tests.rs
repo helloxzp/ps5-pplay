@@ -2,6 +2,19 @@ use std::sync::{Mutex, mpsc};
 use std::io::Read;
 use super::*;
 
+/// Receive errors a UDP socket reports once (an ICMP error, the interface blinking) do not
+/// end a stream; anything else still does.
+#[test]
+fn a_refused_or_unreachable_receive_goes_on_and_others_end_the_stream() {
+    use io::ErrorKind::*;
+    for kind in [ConnectionRefused, ConnectionReset, HostUnreachable, NetworkUnreachable, NetworkDown, Interrupted] {
+        assert!(transient(&io::Error::from(kind)), "{kind:?}");
+    }
+    for kind in [PermissionDenied, InvalidInput, NotConnected, Other] {
+        assert!(!transient(&io::Error::from(kind)), "{kind:?}");
+    }
+}
+
 /// A `Fail` as text, so the table below can compare it.
 fn shown(r: Result<(), Fail>) -> String {
     match r {
