@@ -438,7 +438,8 @@ fn drop_report() -> playstation::ReportHook {
         let all = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
         eprintln!(
             "drops overlay_draws={} net_fps={:.1} lost={} fec={} reordered={} corrupt={} concealed={} decoded={} presented={} pool={} gated={} idr_wait={} decoder={} superseded={} replaced_held={} {} \
-             claim_shown_p90_ms={:.1} claim_shown_max_ms={:.1} decode_present_ms={:.2} decode_glass_ms={:.2}",
+             claim_shown_p90_ms={:.1} claim_shown_max_ms={:.1} decode_present_ms={:.2} decode_glass_ms={:.2} \
+             submit_ms={:.3} arrival_present_ms={:.2}",
             all - std::mem::replace(&mut draws, all),
             r.net.frames as f64 / r.interval.as_secs_f64().max(1e-6),
             r.net.lost,
@@ -460,6 +461,10 @@ fn drop_report() -> playstation::ReportHook {
             // Where the display time goes: to the hand-over to the compositor, then to the glass.
             s.avg_present_us() as f64 / 1000.0,
             s.avg_glass_us() as f64 / 1000.0,
+            // The decode chain: how long handing a frame to the decoder kept the decode
+            // thread, and the first packet's arrival to the hand-over to the compositor.
+            s.avg_submit_us() as f64 / 1000.0,
+            s.avg_total_us() as f64 / 1000.0,
         );
         let rate = s.display_rate;
         if rate.windows > prev.sink.display_rate.windows {

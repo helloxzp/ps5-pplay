@@ -1509,6 +1509,9 @@ fn sample_buffer(
             NonNull::from(&mut sample),
         )
     };
+    // No kCMSampleAttachmentKey_DisplayImmediately: the decoder hands frames out in decode
+    // order as they are done whatever it says (tried live 2026-12-16, alternated: decode
+    // 2.08 and 2.16 ms with it, 1.98 and 2.16 without).
     match NonNull::new(sample) {
         // SAFETY: a Create function returned it, so we own one reference.
         Some(sample) if status == 0 => Ok(unsafe { CFRetained::from_raw(sample) }),
