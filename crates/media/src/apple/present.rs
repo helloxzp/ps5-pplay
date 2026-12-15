@@ -145,6 +145,15 @@ const LOCK_PAUSE: Duration = Duration::from_micros(100);
 const HDR_MIN_NITS: f32 = 0.005;
 const HDR_MAX_NITS: f32 = 1000.0;
 
+/// The nits a PQ picture's SDR white stands at on a layer with no EDR metadata: what the
+/// display shows at its headroom is this times the headroom. 100 as Apple's EDR talks give it
+/// for HDR10; not measured here. `RP_MEDIA_PQ_WHITE` tries another, to settle it by eye: too
+/// low and highlights are eased down sooner than the display needs, too high and they clip.
+fn pq_white_nits() -> f32 {
+    static NITS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *NITS.get_or_init(|| env_parse("RP_MEDIA_PQ_WHITE").filter(|n| *n > 0.0).unwrap_or(100.0))
+}
+
 /// The drawable's format for HDR. PQ values lie in 0...1 and the console sends 10 bits of them, so
 /// a 10-bit target holds them all at half the memory of half floats (4K: 33 MB a drawable, not
 /// 66), for the compositor to read too; drawing costs the same (`shader_cost`). iOS keeps half
@@ -274,6 +283,26 @@ static float2 chroma_at(texture2d<float> chroma, float2 uv, bool cubic, bool hal
     return clamp(sum, lo, hi);
 }
 
+// Highlights past what the display can show now ease into its peak (`peak`, nits) instead of
+// clipping there. The compositor does it when given EDR metadata, at 3 ms a frame; this is
+// ConsoleRemote's way (its fragment's transfer mode 3): PQ to nits, untouched up to three
+// quarters of the peak and eased into it above by the brightest channel, and back to PQ.
+static float3 roll_off(float3 pq, float peak) {
+    // ST 2084 code value to nits.
+    float3 p = pow(pq, float3(1.0 / 78.84375));
+    float3 nits = 10000.0 * pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), float3(1.0 / 0.1593017578125));
+    float top = max(nits.r, max(nits.g, nits.b));
+    float knee = 0.75 * peak;
+    if (top <= knee) {
+        return pq;
+    }
+    float over = top - knee;
+    float room = peak - knee;
+    nits *= (knee + over * room / (over + room)) / top;
+    float3 y = pow(nits / 10000.0, float3(0.1593017578125));
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), float3(78.84375));
+}
+
 fragment float4 rp_fragment(VertexOut in [[stage_in]],
                             texture2d<float> luma [[texture(0)]],
                             texture2d<float> chroma [[texture(1)]],
@@ -285,7 +314,9 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
     if (filters.sharpen + filters.deband + filters.cubic <= 0.0) {
         // Nothing asked for: two taps and the matrix, as cheap as the picture gets.
         float3 yuv = float3(raw, chroma_at(chroma, in.uv, false, half_size)) - u.offset.xyz;
-        return float4(saturate(u.y.xyz * yuv.x + u.cb.xyz * yuv.y + u.cr.xyz * yuv.z), 1.0);
+        float3 plain = saturate(u.y.xyz * yuv.x + u.cb.xyz * yuv.y + u.cr.xyz * yuv.z);
+        // `offset.w`: the display's peak in nits for an HDR picture this shader rolls off.
+        return float4(u.offset.w > 0.0 ? roll_off(plain, u.offset.w) : plain, 1.0);
     }
     float2 t = 1.0 / float2(luma.get_width(), luma.get_height());
     float2 pixel = in.position.xy + filters.seed;
@@ -321,7 +352,8 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
     // Dither: the smoothed gradient has steps finer than the target's, and plain rounding
     // would draw the bands again.
     rgb += (grain_noise(pixel) - 0.5) * filters.grain;
-    return float4(saturate(rgb), 1.0);
+    rgb = saturate(rgb);
+    return float4(u.offset.w > 0.0 ? roll_off(rgb, u.offset.w) : rgb, 1.0);
 }
 
 // The CbCr plane enlarged to the Y plane's size through Catmull-Rom, into a target of that size:
@@ -375,6 +407,9 @@ pub(super) struct Presenter {
     color_source: Option<(VideoFormat, bool)>,
     /// The layer's colour choice as last applied (see [`color_key`]).
     color_code: i64,
+    /// An HDR stream shown without the compositor's tone mapping (Lowest Latency): the shader
+    /// rolls its highlights off, see [`Self::peak_nits`].
+    own_roll_off: bool,
     /// [`DEBAND_ENV`] forces debanding on, whatever the layer says.
     deband_forced: bool,
     /// [`CHROMA_ENV`] forces the Catmull-Rom chroma filter on, whatever the layer says.
@@ -740,6 +775,7 @@ impl Presenter {
             uniforms: YuvToRgb::new(8, ColorSpace::Sdr709, false),
             color_source: None,
             color_code: 0,
+            own_roll_off: false,
             deband_forced: std::env::var(DEBAND_ENV).as_deref() == Ok("1"),
             chroma_forced: std::env::var(CHROMA_ENV).as_deref() == Ok("cubic"),
             governor: Governor::new(),
@@ -824,7 +860,15 @@ impl Presenter {
         // HDR: the drawable holds PQ-encoded BT.2020 values as they came out of the decoder; the
         // PQ colour space plus EDR lets the compositor map them to the display.
         self.layer.setWantsExtendedDynamicRangeContent(hdr);
-        let metadata = hdr.then(|| {
+        // The metadata is what asks the compositor to tone-map (roll highlights off to what
+        // the display can show), and that costs time: decode to glass in a window on the
+        // MacBook's 120 Hz panel was 8.0 ms with it and 5.0 ms without, an SDR stream's 4.9
+        // (2026-12-16, alternated). At Lowest Latency it is left out: highlights past the
+        // display's headroom clip instead of rolling off. Read as the stream starts.
+        let lowest_latency = env_parse::<i64>(BUFFER_ENV).unwrap_or_else(|| layer_int(&self.layer, ns_string!("rpBuffer"))) == 0;
+        // In its place the shader eases highlights into the display's peak (`roll_off`).
+        self.own_roll_off = hdr && lowest_latency;
+        let metadata = (hdr && !lowest_latency).then(|| {
             // PQ-encoded (normalised) content: CAEDRMetadata.h says the scale is then taken as
             // 10 000 nits.
             CAEDRMetadata::HDR10MetadataWithMinLuminance_maxLuminance_opticalOutputScale(
@@ -837,6 +881,19 @@ impl Presenter {
         CATransaction::commit();
         CATransaction::flush();
         Ok(())
+    }
+
+    /// The display's peak in nits now, for an HDR picture the shader rolls off itself
+    /// (`roll_off`); 0 for one it leaves alone: SDR, or HDR with the compositor's tone mapping.
+    /// `rpHeadroom` is the layer's key for how far the display goes past SDR white now, in
+    /// hundredths (the app's `NSScreen.maximumExtendedDynamicRangeColorComponentValue`).
+    fn peak_nits(&self) -> f32 {
+        if !self.own_roll_off {
+            return 0.0;
+        }
+        let headroom = layer_int(&self.layer, ns_string!("rpHeadroom")) as f32 / 100.0;
+        // No key (rp play): nothing to roll off into, the display clips as it would.
+        if headroom < 1.0 { 0.0 } else { headroom * pq_white_nits() }
     }
 
     /// The colour menu changed (`rpColor` or `rpColorHdr` on the layer, read per frame): the
@@ -872,6 +929,8 @@ impl Presenter {
         transaction: bool,
     ) -> std::result::Result<(), Skip> {
         self.follow_color_choice();
+        // After it: a new colour choice builds the constants again.
+        self.uniforms.offset[3] = self.peak_nits();
         let counters = &shared.counters;
         let drops = counters.skips.real_drops() + counters.dropped_superseded.load(Relaxed);
         // (deband, cubic chroma): what the layer asks for, unless the governor is resting them.
@@ -2451,6 +2510,8 @@ mod tests {
         pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
         /// What it draws into.
         format: MTLPixelFormat,
+        /// `Uniforms.offset.w`: the display's peak in nits for the shader's roll-off, 0 for none.
+        peak_nits: std::cell::Cell<f32>,
     }
 
     const FILTERS_OFF: Filters = Filters {
@@ -2493,6 +2554,7 @@ mod tests {
                 queue,
                 pipeline,
                 format,
+                peak_nits: std::cell::Cell::new(0.0),
             }
         }
 
@@ -2583,7 +2645,8 @@ mod tests {
                 .renderCommandEncoderWithDescriptor(&pass)
                 .expect("an encoder");
             encoder.setRenderPipelineState(&self.pipeline);
-            let uniforms = YuvToRgb::new(8, ColorSpace::Sdr709, false);
+            let mut uniforms = YuvToRgb::new(8, ColorSpace::Sdr709, false);
+            uniforms.offset[3] = self.peak_nits.get();
             draw_planes(&encoder, &uniforms, filters, luma, chroma);
             encoder.endEncoding();
             commands.commit();
@@ -2622,6 +2685,41 @@ mod tests {
             .map(|y| u32::from(out[(y * width + x) * 4 + c]))
             .sum();
         sum as f32 / height as f32
+    }
+
+    /// The shader's own roll-off for an HDR picture, on a grey ramp read as PQ code values:
+    /// with the display's peak at 1000 nits nothing under 750 nits changes, and what is
+    /// brighter lands between 750 and 1000, still rising.
+    #[test]
+    fn highlights_past_the_display_ease_into_its_peak_and_the_rest_is_left_alone() {
+        let rig = Rig::new(SHADER, "rp_fragment");
+        let size = (64, 16);
+        // Limited-range luma 16..=235 across the width, grey chroma: R = G = B, 0 to 1.
+        let luma = rig.plane(MTLPixelFormat::R8Unorm, size, |x, _| [(16 + x * 219 / 63) as u8]);
+        let chroma = rig.plane(MTLPixelFormat::RG8Unorm, (32, 8), |_, _| [128, 128]);
+        let (plain, _) = rig.draw(&luma, &chroma, size, &FILTERS_OFF);
+        rig.peak_nits.set(1000.0);
+        let (rolled, _) = rig.draw(&luma, &chroma, size, &FILTERS_OFF);
+        // ST 2084, nits to an 8-bit code value.
+        let pq = |nits: f64| {
+            let y = (nits / 10000.0).powf(0.1593017578125);
+            ((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y)).powf(78.84375) * 255.0
+        };
+        let (knee, peak) = (pq(750.0) as f32, pq(1000.0) as f32);
+        let mut last = 0.0;
+        for x in 0..size.0 {
+            let (was, now) = (column(&plain, size, x, 1), column(&rolled, size, x, 1));
+            if was < knee - 1.0 {
+                assert!((now - was).abs() <= 1.0, "column {x}, under the knee: {was} became {now}");
+            } else if was > knee + 1.0 {
+                assert!(now > knee - 1.0 && now < peak + 1.0, "column {x}, over the knee: {was} became {now}");
+                // Just over the knee the easing is less than one 8-bit step.
+                assert!(now <= was && (was < knee + 8.0 || now < was), "column {x}: eased down from {was}, got {now}");
+            }
+            assert!(now >= last - 0.5, "column {x}: the ramp still rises ({last} then {now})");
+            last = now;
+        }
+        assert!(column(&plain, size, 63, 1) > 250.0 && last > knee + 3.0, "the brightest column was over the knee: {last}");
     }
 
     #[test]

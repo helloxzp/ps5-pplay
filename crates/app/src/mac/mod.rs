@@ -276,6 +276,14 @@ fn watch_activity() {
         let observer = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
         std::mem::forget(observer);
     }
+    // The display's brightness (and so its HDR headroom) or arrangement changed: the game's
+    // layer takes its keys again.
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSNotification>| with_app(|app| app.window.picture_changed()));
+    // SAFETY: AppKit's notification name; the block runs on the main thread, as above.
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSApplicationDidChangeScreenParametersNotification), None, None, &block)
+    };
+    std::mem::forget(observer);
 }
 
 /// A session for `cfg` playing into `window`, its events driven to the main thread.

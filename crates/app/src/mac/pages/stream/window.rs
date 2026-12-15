@@ -315,7 +315,11 @@ impl PictureView {
         });
         let refresh = screen.as_ref().map_or(60, |s| s.maximumFramesPerSecond());
         let range = |key| int(key, 0);
-        let keys: [(&str, Retained<NSNumber>); 10] = [
+        // How far the display goes past SDR white now, in hundredths (it changes with the
+        // brightness): the peak an HDR picture's highlights are eased into at Lowest Latency.
+        let headroom = screen.as_ref().map_or(1.0, |s| s.maximumExtendedDynamicRangeColorComponentValue());
+        let keys: [(&str, Retained<NSNumber>); 11] = [
+            ("rpHeadroom", NSNumber::new_isize((headroom * 100.0).round() as isize)),
             ("rpUpscale", NSNumber::new_bool(int(s::SUPER_RESOLUTION, 0) != 0 || int(s::SUPER_SAMPLING, 0) != 0)),
             ("rpDeband", NSNumber::new_bool(bool(s::DEBAND, false))),
             ("rpChroma", NSNumber::new_bool(bool(s::CHROMA, false))),
