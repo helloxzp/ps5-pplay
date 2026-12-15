@@ -58,6 +58,9 @@ const NO_VIDEO_US: u64 = 3 * SECOND_US;
 /// against 1 and 1.
 const FRAME_STALL_US: u64 = SECOND_US;
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A link that answers this fast is a cable, and what the 1080p preset asks for on one.
+const CABLE_RTT_US: u64 = 2_000;
+const CABLE_1080_KBPS: u32 = 50_000;
 /// As chiaki-ng: a wake-up is one UDP packet, resent every second while waiting.
 const WAKE_RESEND: Duration = Duration::from_secs(1);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
@@ -998,6 +1001,16 @@ fn stream(
     let probe = cx.probe.result();
     let net = probe.unwrap_or_else(|| if cx.remote.is_some() { remote::unmeasured() } else { SenkushaResult::fallback() });
     let net = if overlay { probe::limit_overlay_mtu(net) } else { net };
+    // On a cable (a measured round trip under 2 ms) the preset asks for more. The console
+    // sends each frame at the rate asked for, so a frame is here the sooner the more is asked:
+    // receive time was frame size / asked rate in 8 of 10 runs (2026-12-16; 11 ms at
+    // 15 Mbps, 3 to 5 ms at 50, the frames no larger). At 50 a cable lost nothing in four
+    // runs and Wi-Fi lost frames in one of two, so Wi-Fi keeps its 30.
+    let bitrate = if cfg.bitrate_kbps.is_none() && height == 1080 && probe.is_some() && net.rtt_us < CABLE_RTT_US {
+        bitrate.max(CABLE_1080_KBPS)
+    } else {
+        bitrate
+    };
     // The launch spec takes mtu_in; BIG uses min(in, out).
     let path_mtu = net.mtu_in.min(net.mtu_out);
     log!(trace, "stream stage=mtu measured={} launch={} big={path_mtu}", probe.is_some(), net.mtu_in);

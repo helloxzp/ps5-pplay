@@ -165,9 +165,16 @@ fn next_port(sock: &mut UdpSocket) {
 /// Broadcast SRCH for both PS4 and PS5 (or unicast to `target`) and collect replies.
 /// Re-sends every 250 ms so a single lost datagram doesn't hide a console.
 /// Always waits the full `timeout`; [`probe`] returns as soon as one known console answers.
+///
+/// The broadcast goes to 255.255.255.255, which leaves by the default route's interface
+/// only, and to each subnet this device is on: a console cabled to the Mac's shared Ethernet
+/// beside its Wi-Fi answers the second and never hears the first.
 pub fn discover(target: Option<IpAddr>, timeout: Duration) -> io::Result<Vec<Host>> {
-    let dest = target.unwrap_or(IpAddr::V4(Ipv4Addr::BROADCAST));
-    search(dest, [PORT_PS5, PORT_PS4], timeout, None)
+    let dests: Vec<IpAddr> = match target {
+        Some(ip) => vec![ip],
+        None => std::iter::once(Ipv4Addr::BROADCAST).chain(net::broadcast_addresses()).map(IpAddr::V4).collect(),
+    };
+    search(&dests, [PORT_PS5, PORT_PS4], timeout, None)
 }
 
 /// Unicast SRCH to `ip` and return its first parsable reply, or `None` after `timeout`.
@@ -178,11 +185,11 @@ pub fn probe(ip: IpAddr, timeout: Duration) -> io::Result<Option<Host>> {
 
 /// [`probe`] with the destination ports (PS5, PS4) given, so tests can run a fake console.
 fn probe_ports(ip: IpAddr, ports: [u16; 2], timeout: Duration) -> io::Result<Option<Host>> {
-    Ok(search(ip, ports, timeout, Some(ip))?.into_iter().find(|h| h.addr == ip))
+    Ok(search(&[ip], ports, timeout, Some(ip))?.into_iter().find(|h| h.addr == ip))
 }
 
 /// SRCH to `dest` on `ports` (PS5's first) until `timeout`, or until a reply from `until`.
-fn search(dest: IpAddr, ports: [u16; 2], timeout: Duration, until: Option<IpAddr>) -> io::Result<Vec<Host>> {
+fn search(dests: &[IpAddr], ports: [u16; 2], timeout: Duration, until: Option<IpAddr>) -> io::Result<Vec<Host>> {
     let mut sock = bind(None)?;
     sock.set_broadcast(true)?;
     let deadline = Instant::now() + timeout;
@@ -199,9 +206,11 @@ fn search(dest: IpAddr, ports: [u16; 2], timeout: Duration, until: Option<IpAddr
                 sends = 0;
             }
             sends += 1;
-            for (c, port) in [Console::Ps5, Console::Ps4].into_iter().zip(ports) {
-                // Ignore per-send errors (e.g. no PS4 listener); replies are what matter.
-                let _ = sock.send_to(&srch_packet(c), SocketAddr::new(dest, port));
+            for &dest in dests {
+                for (c, port) in [Console::Ps5, Console::Ps4].into_iter().zip(ports) {
+                    // Ignore per-send errors (e.g. no PS4 listener); replies are what matter.
+                    let _ = sock.send_to(&srch_packet(c), SocketAddr::new(dest, port));
+                }
             }
             next_send = Instant::now() + Duration::from_millis(250);
         }

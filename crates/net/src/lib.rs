@@ -317,6 +317,27 @@ pub fn on_physical_lan(peer: IpAddr) -> bool {
         .any(|a| !is_tunnel(&a.name) && a.mask.is_some_and(|m| !m.is_unspecified() && same_subnet(a.ip, peer, m)))
 }
 
+/// The broadcast address of each physical IPv4 subnet this device is on. A search sent to
+/// 255.255.255.255 leaves by one interface only (the default route's), so a console on
+/// another one (a cable to this Mac's shared Ethernet, beside its Wi-Fi) never hears it.
+pub fn broadcast_addresses() -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    for a in ifaddrs::list() {
+        if let (IpAddr::V4(ip), Some(IpAddr::V4(mask))) = (a.ip, a.mask)
+            && !is_tunnel(&a.name)
+            && !ip.is_loopback()
+            && !mask.is_unspecified()
+            && !mask.is_broadcast()
+        {
+            let broadcast = std::net::Ipv4Addr::from_bits(ip.to_bits() | !mask.to_bits());
+            if !out.contains(&broadcast) {
+                out.push(broadcast);
+            }
+        }
+    }
+    out
+}
+
 fn same_subnet(a: IpAddr, b: IpAddr, mask: IpAddr) -> bool {
     match (a, b, mask) {
         (IpAddr::V4(a), IpAddr::V4(b), IpAddr::V4(m)) => a.to_bits() & m.to_bits() == b.to_bits() & m.to_bits(),

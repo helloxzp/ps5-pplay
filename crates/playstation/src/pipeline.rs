@@ -21,8 +21,11 @@ use std::time::{Duration, Instant};
 const POOL: usize = 8;
 /// Initial capacity of each buffer; an IDR at high bitrates can exceed it once (warm-up).
 const BUF_CAPACITY: usize = 1 << 20;
-/// How often the decode thread publishes a `SinkStats` snapshot.
-const STATS_PUBLISH: Duration = Duration::from_millis(100);
+/// How often the decode thread publishes a `SinkStats` snapshot: every frame, in effect. The
+/// rx thread counts presented frames between two snapshots half a second apart and divides by
+/// that half second; at 100 ms a snapshot was up to seven frames old, and a steady 60 read
+/// 52 and 68 in turn (2026-12-16).
+const STATS_PUBLISH: Duration = Duration::from_millis(10);
 /// Poll period until the first frame is presented (first_frame_ms resolution).
 const FIRST_FRAME_POLL: Duration = Duration::from_millis(1);
 const NONE: u64 = u64::MAX;
