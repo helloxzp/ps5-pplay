@@ -116,7 +116,7 @@ pub struct Account {
 }
 
 impl Account {
-    /// The account kept in `~/.config/rp/psn-sign-in.json`, which `rp` and the Mac and iPad
+    /// The account kept in `~/.config/pplay/psn-sign-in.json`, which `rp` and the Mac and iPad
     /// apps share. Makes no request and reads nothing yet.
     pub fn kept() -> Account {
         Account::with_store(Box::new(SignInFile::new()))

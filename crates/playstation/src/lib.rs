@@ -55,7 +55,7 @@ use std::time::Duration;
 pub use engine::remote::{RemoteLink, register_remote};
 pub use mic::encoder::MicEncoder;
 pub use pair::{PairError, Pairing, pair};
-pub use regist_file::{RegistFile, hex};
+pub use regist_file::{RegistFile, config_dir, hex};
 pub use audio::AudioStats;
 pub use media::{SinkStats, VideoSink};
 // What a stream is to the app, whatever protocol brings it: session's, and this crate is

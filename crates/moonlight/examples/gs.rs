@@ -1,7 +1,7 @@
 //! Try a GameStream host (Sunshine) by hand:
 //!   cargo run -p moonlight--example gs -- <host ip>          what the host says
 //!   cargo run -p moonlight--example gs -- <host ip> pair     pair, with a PIN to type there
-//! The client identity and the paired host certificates live in ~/.config/rp/gamestream.
+//! The client identity and the paired host certificates live in ~/.config/pplay/gamestream.
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let host: IpAddr = args.first().and_then(|a| a.parse().ok()).ok_or("usage: gs <host ip> [pair]")?;
-    let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/rp/gamestream");
+    let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config/pplay/gamestream");
     let id = moonlight::Identity::load_or_create(&dir)?;
     let info = moonlight::http::server_info(host, &id)?;
     println!("{info:#?}");

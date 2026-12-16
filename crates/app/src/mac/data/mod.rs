@@ -7,3 +7,4 @@ pub mod profile;
 pub mod psn;
 pub mod report;
 pub mod settings;
+pub mod stutter;

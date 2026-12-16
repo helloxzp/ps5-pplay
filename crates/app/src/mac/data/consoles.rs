@@ -147,7 +147,7 @@ const fn libc_ehostunreach() -> i32 {
 }
 
 pub fn keys_dir() -> std::path::PathBuf {
-    std::path::Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".config/rp")
+    playstation::config_dir().unwrap_or_default()
 }
 
 /// The pairing kept for `console` (`RegistKeys.load`).

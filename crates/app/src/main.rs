@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! couchjet                                    the library
-//! couchjet <console address> <pairing file>   straight into a game, rp's pairing (~/.config/rp/<id>.regist)
+//! couchjet <console address> <pairing file>   straight into a game, rp's pairing (~/.config/pplay/<id>.regist)
 //! couchjet --clip <file.h265>                 a looped clip, no console
 //! ```
 

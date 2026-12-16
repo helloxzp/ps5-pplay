@@ -1,7 +1,7 @@
 //! PlayStation Network (Pairing.swift, SignInFile.swift, PSNSignIn.swift): who is signed in, the
 //! sign-in kept for play over the internet, and Sony's sign-in page in a sheet.
 //!
-//! The sign-in sits where the SwiftUI app keeps it (`~/.config/rp/psn-sign-in.json`, readable
+//! The sign-in sits where the SwiftUI app keeps it (`~/.config/pplay/psn-sign-in.json`, readable
 //! by this user only), and the account in the same settings, so the two apps share one sign-in.
 //! Nothing here reads or writes pairing keys, and nothing is logged.
 
@@ -35,7 +35,7 @@ pub fn account_shown() -> Option<Option<String>> {
     (!id.is_empty()).then(|| Some(settings::string(ONLINE_ID, "")).filter(|n| !n.is_empty()))
 }
 
-/// The sign-in `rp` and the SwiftUI app share: `~/.config/rp/psn-sign-in.json`.
+/// The sign-in `rp` and the SwiftUI app share: `~/.config/pplay/psn-sign-in.json`.
 fn account() -> playstation::psn::Account {
     playstation::psn::Account::kept()
 }

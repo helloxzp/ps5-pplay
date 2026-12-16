@@ -21,7 +21,7 @@ pub fn account_id() -> Result<(), String> {
 /// Sign in and keep the sign-in in the config directory.
 pub fn login() -> Result<(), String> {
     Account::kept().sign_in(&prompt_code()?).map_err(code_hint)?;
-    println!("\nSigned in. The sign-in is saved in ~/.config/rp/psn-sign-in.json; `rp psn logout` removes it.");
+    println!("\nSigned in. The sign-in is saved in ~/.config/pplay/psn-sign-in.json; `rp psn logout` removes it.");
     Ok(())
 }
 

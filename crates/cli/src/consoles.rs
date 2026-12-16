@@ -4,7 +4,6 @@
 //! `consoles.<pid>.<random>.tmp`), creates `consoles.lock` to serialize writers, never reads
 //! another file there, and never opens a regist file at all.
 
-use std::ffi::OsString;
 use std::fs;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
@@ -139,18 +138,9 @@ fn strip_comment(line: &str) -> &str {
     }
 }
 
-/// `$XDG_CONFIG_HOME/rp`, else `$HOME/.config/rp`. The Apple app keeps its pairings in
-/// `~/.config/rp` (`Pairing.swift`), and engine takes the directory as an argument.
-pub fn config_dir_from(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    match xdg.filter(|x| !x.is_empty()) {
-        Some(x) => Some(PathBuf::from(x).join("rp")),
-        None => home.filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".config").join("rp")),
-    }
-}
-
+/// [`playstation::config_dir`], shared with the apps.
 pub fn config_dir() -> Result<PathBuf, String> {
-    config_dir_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
-        .ok_or_else(|| "cannot find the config directory (HOME is not set)".to_string())
+    playstation::config_dir().ok_or_else(|| "cannot find the config directory (HOME is not set)".to_string())
 }
 
 /// No file yet is an empty list. A file over 64 KiB is refused without reading the rest.
@@ -310,14 +300,6 @@ mod tests {
         assert_eq!(c.entries.len(), 2);
         assert!(c.set_default("den") && !c.set_default("nope"));
         assert_eq!(c.default_entry().unwrap().name, "den");
-    }
-
-    #[test]
-    fn config_dir_prefers_xdg() {
-        let o = |s: &str| Some(OsString::from(s));
-        assert_eq!(config_dir_from(o("/x"), o("/h")), Some(PathBuf::from("/x/rp")));
-        assert_eq!(config_dir_from(o(""), o("/h")), Some(PathBuf::from("/h/.config/rp")));
-        assert_eq!(config_dir_from(None, None), None);
     }
 
     #[test]

@@ -525,6 +525,15 @@ fn help(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     let mut copy = false;
     section(ui, None, None, popup, |rows| {
         copy = rows.actions(&tr("Report a problem"), Some(&note), &[(&tr("Copy Report"), true)]).is_some();
+        // Not in the SwiftUI app's catalog: worded here.
+        let (title, note) = (
+            crate::tr::system("Stutter Log", "卡顿日志"),
+            crate::tr::system(
+                "Writes each second that stuttered, with its network figures, to ~/.config/pplay/log/stutter.log. Numbers only: no names or addresses.",
+                "把每一秒卡顿及当时的网络数据写入 ~/.config/pplay/log/stutter.log。只有数字，不含名称和地址。",
+            ),
+        );
+        rows.toggle(&title, &note, s::STUTTER_LOG, true);
     });
     if copy {
         crate::mac::report::copy(crate::mac::library::secrets());

@@ -56,7 +56,7 @@ Swift 共约 1.9 万行，不含生成的 `couchjet_ffi.swift`。行数较多的
 
 `crates/app` 已建好，可执行文件名为 `couchjet`：
 
-- `couchjet <主机地址> <配对文件>`：连接主机串流，配对文件用 `rp` 的（`~/.config/rp/<id>.regist`）。
+- `couchjet <主机地址> <配对文件>`：连接主机串流，配对文件用 `rp` 的（`~/.config/pplay/<id>.regist`）。
 - `couchjet --clip <文件.h265>`：循环播放本地片段，不连接主机，用来检查窗口和浮层。
 - `crates/app/bundle.sh`：打包成 `tmp/app/PPLAY.app`，临时签名。暂用独立的包标识 `dev.couchjet.rs`，与现有 App 并存；第 7 阶段换成 `dev.couchjet.app`。
 

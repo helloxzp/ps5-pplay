@@ -296,8 +296,11 @@ pub(crate) fn start_session(window: &StreamWindow, cfg: SessionConfig) -> Result
         verbose: std::env::var_os("RP_VERBOSE").is_some(),
         // Diagnostic: `RP_RECORD=<file.rprec>` records the stream's media for bench.
         record: std::env::var_os("RP_RECORD").map(Into::into),
-        // Diagnostic: with `RP_STATS_LOG=1`, where each second's dropped frames went too.
-        report: std::env::var_os("RP_STATS_LOG").map(|_| drop_report()),
+        // Each second's frames for the stutter log, and with `RP_STATS_LOG=1` on stderr too.
+        report: {
+            let print = std::env::var_os("RP_STATS_LOG").is_some();
+            (print || data::stutter::on()).then(|| drop_report(cfg.fps, print))
+        },
         // Diagnostic: `RP_DROP_FRAME_EVERY=<n>` drops every nth frame, to see loss concealment.
         drop_frame_every: std::env::var("RP_DROP_FRAME_EVERY").ok().and_then(|n| n.parse().ok()),
         ..Default::default()
@@ -425,18 +428,21 @@ fn keep_for_report(event: &SessionEvent) {
     if std::env::var_os("RP_STATS_LOG").is_some() {
         eprintln!("{line}");
     }
+    data::stutter::event(&line);
     report::note(line);
 }
 
 /// `RP_STATS_LOG`'s second line each second: the frames in and out of the sink and, of those
-/// not shown, why (as `rp play` prints them), with the slowest frame to the glass.
-fn drop_report() -> playstation::ReportHook {
+/// not shown, why (as `rp play` prints them), with the slowest frame to the glass. Also the
+/// stutter log's line, for a second that lost, gave up or didn't show frames of `fps`.
+fn drop_report(fps: u32, print: bool) -> playstation::ReportHook {
     let mut prev = playstation::Report::default();
     let mut draws = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
     Box::new(move |r: &playstation::Report| {
         let s = r.sink.since(&prev.sink);
         let all = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
-        eprintln!(
+        let (pool, gated) = (r.dropped_pool - prev.dropped_pool, r.dropped_gated - prev.dropped_gated);
+        let line = format!(
             "drops overlay_draws={} net_fps={:.1} lost={} fec={} reordered={} corrupt={} concealed={} decoded={} presented={} pool={} gated={} idr_wait={} decoder={} superseded={} replaced_held={} {} \
              claim_shown_p90_ms={:.1} claim_shown_max_ms={:.1} decode_present_ms={:.2} decode_glass_ms={:.2} \
              submit_ms={:.3} arrival_present_ms={:.2}",
@@ -449,8 +455,8 @@ fn drop_report() -> playstation::ReportHook {
             r.net.concealed,
             s.frames_decoded,
             s.frames_presented,
-            r.dropped_pool - prev.dropped_pool,
-            r.dropped_gated - prev.dropped_gated,
+            pool,
+            gated,
             s.dropped_waiting_idr,
             s.dropped_by_decoder,
             s.dropped_superseded,
@@ -466,8 +472,15 @@ fn drop_report() -> playstation::ReportHook {
             s.avg_submit_us() as f64 / 1000.0,
             s.avg_total_us() as f64 / 1000.0,
         );
+        if print {
+            eprintln!("{line}");
+        }
+        let n = &r.net;
+        let given_up = n.lost + n.corrupt + n.concealed + pool + gated > 0;
+        // A second short of the stream's rate (3 frames of slack for a second's edge).
+        data::stutter::second(&line, given_up || s.frames_presented + 3 < u64::from(fps));
         let rate = s.display_rate;
-        if rate.windows > prev.sink.display_rate.windows {
+        if print && rate.windows > prev.sink.display_rate.windows {
             eprintln!(
                 "display fps={} min={} max={} windows={} glass_p50_us={} glass_p95_us={}",
                 rate.current, rate.min, rate.max, rate.windows, s.glass_p50_us, s.glass_p95_us,

@@ -22,13 +22,9 @@ pub(crate) struct SignInFile {
 }
 
 impl SignInFile {
-    /// `$XDG_CONFIG_HOME/rp`, else `$HOME/.config/rp`: where `rp` and the apps keep the pairings.
+    /// In [`crate::config_dir`], beside the pairings.
     pub(crate) fn new() -> SignInFile {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|x| !x.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-        SignInFile { path: base.join("rp/psn-sign-in.json") }
+        SignInFile { path: crate::config_dir().unwrap_or_default().join("psn-sign-in.json") }
     }
 }
 

@@ -229,6 +229,28 @@ impl RegistFile {
     }
 }
 
+/// The one config folder of `rp` and the apps: the pairings, the PSN sign-in, logs.
+/// `$XDG_CONFIG_HOME/pplay`, else `$HOME/.config/pplay` (`rp`, not `pplay`, before 2026-12-16).
+/// None without a home.
+pub fn config_dir() -> Option<PathBuf> {
+    config_dir_from(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+}
+
+fn config_dir_from(xdg: Option<std::ffi::OsString>, home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    match xdg.filter(|x| !x.is_empty()) {
+        Some(x) => Some(PathBuf::from(x).join("pplay")),
+        None => home.filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".config/pplay")),
+    }
+}
+
+#[test]
+fn config_dir_prefers_xdg() {
+    let o = |s: &str| Some(std::ffi::OsString::from(s));
+    assert_eq!(config_dir_from(o("/x"), o("/h")), Some(PathBuf::from("/x/pplay")));
+    assert_eq!(config_dir_from(o(""), o("/h")), Some(PathBuf::from("/h/.config/pplay")));
+    assert_eq!(config_dir_from(None, None), None);
+}
+
 /// The `mac` line of a `.regist` file, if any, keys or not.
 fn mac_of(path: &Path) -> Option<String> {
     Fields::parse(&fs::read_to_string(path).ok()?).mac

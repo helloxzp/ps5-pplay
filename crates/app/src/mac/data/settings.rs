@@ -59,6 +59,8 @@ pub const CENTER_ON_MAIN_WINDOW: &str = "window.centerOnMain";
 pub const QUICK_LAUNCH: &str = "stream.quickLaunch";
 /// A short sound on connect and on disconnect.
 pub const CHIMES: &str = "sound.start";
+/// Settings › Help › Stutter Log (`data::stutter`), on by default.
+pub const STUTTER_LOG: &str = "diagnostics.stutterLog";
 /// The Settings page last open.
 pub const SETTINGS_PAGE: &str = "settings.page";
 
