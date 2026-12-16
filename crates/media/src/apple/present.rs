@@ -149,6 +149,17 @@ const HDR_MAX_NITS: f32 = 1000.0;
 /// display shows at its headroom is this times the headroom. 100 as Apple's EDR talks give it
 /// for HDR10; not measured here. `RP_MEDIA_PQ_WHITE` tries another, to settle it by eye: too
 /// low and highlights are eased down sooner than the display needs, too high and they clip.
+/// `Uniforms.y.w`: the PQ code value of the shader's knee (three quarters of `peak` nits),
+/// a thousandth under it so the shader's own float32 test decides everything near the knee.
+/// -1 with no roll-off: nothing is skipped.
+fn roll_off_floor(peak: f32) -> f32 {
+    if peak <= 0.0 {
+        return -1.0;
+    }
+    let y = (f64::from(0.75 * peak) / 10000.0).powf(0.1593017578125);
+    (((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y)).powf(78.84375) * 0.999) as f32
+}
+
 fn pq_white_nits() -> f32 {
     static NITS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     *NITS.get_or_init(|| env_parse("RP_MEDIA_PQ_WHITE").filter(|n| *n > 0.0).unwrap_or(100.0))
@@ -287,7 +298,14 @@ static float2 chroma_at(texture2d<float> chroma, float2 uv, bool cubic, bool hal
 // clipping there. The compositor does it when given EDR metadata, at 3 ms a frame; this is
 // ConsoleRemote's way (its fragment's transfer mode 3): PQ to nits, untouched up to three
 // quarters of the peak and eased into it above by the brightest channel, and back to PQ.
-static float3 roll_off(float3 pq, float peak) {
+static float3 roll_off(float3 pq, float peak, float knee_pq) {
+    // PQ rises with nits: a pixel whose brightest channel is under the knee's code value is
+    // left alone without the six pow below (`knee_pq` sits a hair under it, so what is near
+    // the knee still takes the full test). Offline on an M4 Max, full screen, paced at 120 Hz:
+    // 0.40 ms of GPU a frame became 0.14 to 0.25 for a typical picture.
+    if (max(pq.r, max(pq.g, pq.b)) <= knee_pq) {
+        return pq;
+    }
     // ST 2084 code value to nits.
     float3 p = pow(pq, float3(1.0 / 78.84375));
     float3 nits = 10000.0 * pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), float3(1.0 / 0.1593017578125));
@@ -315,8 +333,9 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
         // Nothing asked for: two taps and the matrix, as cheap as the picture gets.
         float3 yuv = float3(raw, chroma_at(chroma, in.uv, false, half_size)) - u.offset.xyz;
         float3 plain = saturate(u.y.xyz * yuv.x + u.cb.xyz * yuv.y + u.cr.xyz * yuv.z);
-        // `offset.w`: the display's peak in nits for an HDR picture this shader rolls off.
-        return float4(u.offset.w > 0.0 ? roll_off(plain, u.offset.w) : plain, 1.0);
+        // `offset.w`: the display's peak in nits for an HDR picture this shader rolls off;
+        // `y.w`: the code value under which nothing is (see `roll_off`).
+        return float4(u.offset.w > 0.0 ? roll_off(plain, u.offset.w, u.y.w) : plain, 1.0);
     }
     float2 t = 1.0 / float2(luma.get_width(), luma.get_height());
     float2 pixel = in.position.xy + filters.seed;
@@ -353,7 +372,7 @@ fragment float4 rp_fragment(VertexOut in [[stage_in]],
     // would draw the bands again.
     rgb += (grain_noise(pixel) - 0.5) * filters.grain;
     rgb = saturate(rgb);
-    return float4(u.offset.w > 0.0 ? roll_off(rgb, u.offset.w) : rgb, 1.0);
+    return float4(u.offset.w > 0.0 ? roll_off(rgb, u.offset.w, u.y.w) : rgb, 1.0);
 }
 
 // The CbCr plane enlarged to the Y plane's size through Catmull-Rom, into a target of that size:
@@ -931,6 +950,7 @@ impl Presenter {
         self.follow_color_choice();
         // After it: a new colour choice builds the constants again.
         self.uniforms.offset[3] = self.peak_nits();
+        self.uniforms.y[3] = roll_off_floor(self.uniforms.offset[3]);
         let counters = &shared.counters;
         let drops = counters.skips.real_drops() + counters.dropped_superseded.load(Relaxed);
         // (deband, cubic chroma): what the layer asks for, unless the governor is resting them.
@@ -1095,7 +1115,10 @@ impl Presenter {
             // Not `presentDrawable:afterMinimumDuration:`, the call for a variable-refresh
             // display: tried on the MacBook's ProMotion panel with 8.33 ms (2026-12-16). In a
             // window decode to glass went from 4.9 to 22.6 ms; full screen it was no faster,
-            // with vertical sync off or on (11.7 against 10.7 and 11.5 ms the same hour).
+            // with vertical sync off or on (11.7 against 10.7 and 11.5 ms the same hour). Again
+            // once the compositor no longer tone-mapped HDR, full screen (34 s runs, decode to
+            // glass p50/p95): plain 5.4/8.4 and 5.3/7.6 ms, 8.33 ms 8.4/13.3, 16.67 ms 40 to 44
+            // with 230 to 270 frames dropped. The panel's refresh never followed the stream.
             commands.presentDrawable(drawable);
         }
         commands.commit();
@@ -2512,6 +2535,8 @@ mod tests {
         format: MTLPixelFormat,
         /// `Uniforms.offset.w`: the display's peak in nits for the shader's roll-off, 0 for none.
         peak_nits: std::cell::Cell<f32>,
+        /// `Uniforms.y.w` in place of `roll_off_floor`'s.
+        floor: std::cell::Cell<Option<f32>>,
     }
 
     const FILTERS_OFF: Filters = Filters {
@@ -2555,6 +2580,7 @@ mod tests {
                 pipeline,
                 format,
                 peak_nits: std::cell::Cell::new(0.0),
+                floor: std::cell::Cell::new(None),
             }
         }
 
@@ -2647,6 +2673,7 @@ mod tests {
             encoder.setRenderPipelineState(&self.pipeline);
             let mut uniforms = YuvToRgb::new(8, ColorSpace::Sdr709, false);
             uniforms.offset[3] = self.peak_nits.get();
+            uniforms.y[3] = self.floor.get().unwrap_or(roll_off_floor(uniforms.offset[3]));
             draw_planes(&encoder, &uniforms, filters, luma, chroma);
             encoder.endEncoding();
             commands.commit();
@@ -2720,6 +2747,38 @@ mod tests {
             last = now;
         }
         assert!(column(&plain, size, 63, 1) > 250.0 && last > knee + 3.0, "the brightest column was over the knee: {last}");
+    }
+
+    /// Skipping what is under the knee changes no pixel: a 10-bit ramp through the knee into a
+    /// 10-bit target comes out the same, bit for bit, as with nothing skipped.
+    #[test]
+    fn the_roll_offs_shortcut_under_the_knee_changes_no_pixel() {
+        let rig = Rig::with_format(SHADER, "rp_fragment", MTLPixelFormat::BGR10A2Unorm);
+        let size = (1024, 4);
+        let luma = rig.plane(MTLPixelFormat::R16Unorm, size, |x, _| ((x as u16) << 6).to_le_bytes());
+        let chroma = rig.plane(MTLPixelFormat::RG16Unorm, (512, 2), |_, _| [0, 0x80, 0, 0x80]);
+        // `draw` reads back 8-bit targets only: 4 bytes a pixel here too.
+        let read = || {
+            let (target, _) = rig.render(&luma, &chroma, size, &FILTERS_OFF);
+            let mut out = vec![0u32; size.0 * size.1];
+            // SAFETY: `out` holds `size.1` rows of `size.0 * 4` bytes, the region's size.
+            unsafe {
+                target.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut out[0]).cast(), size.0 * 4, region(size), 0);
+            }
+            out
+        };
+        for peak in [400.0, 1000.0, 1600.0] {
+            rig.peak_nits.set(peak);
+            rig.floor.set(Some(-1.0));
+            let full = read();
+            rig.floor.set(None);
+            let fast = read();
+            let differ = full.iter().zip(&fast).filter(|(a, b)| a != b).count();
+            assert_eq!(differ, 0, "peak {peak}: the shortcut changed pixels");
+            // The ramp crosses the knee: some of it is eased, and some of it is skipped.
+            rig.peak_nits.set(0.0);
+            assert_ne!(read(), full, "peak {peak}: nothing was over the knee");
+        }
     }
 
     #[test]
