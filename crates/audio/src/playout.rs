@@ -107,6 +107,10 @@ pub(crate) struct Playout {
     gain: f32,
     /// Second decode buffer: the frame being trimmed, crossfaded into `pcm`.
     fade: Box<[f32]>,
+    /// The last sample played, per channel: where a fade into silence starts.
+    last: [f32; 8],
+    /// Frames still to ramp in after silence.
+    fade_in: usize,
     /// Least audio left after a callback in this window, in samples.
     low: usize,
     /// Samples played in this window, and the window's length.
@@ -161,6 +165,8 @@ impl Playout {
             relax_after: (RELAX_AFTER_MS / frame_ms).ceil() as usize,
             gain: shared.gain(),
             fade: vec![0.0; frame_samples].into_boxed_slice(),
+            last: [0.0; 8],
+            fade_in: 0,
             low: usize::MAX,
             window: 0,
             window_len: (TRIM_WINDOW_MS / frame_ms) as usize * frame_samples,
@@ -410,15 +416,19 @@ impl Playout {
             if self.pcm_pos < self.pcm_len {
                 let n = (self.pcm_len - self.pcm_pos).min(out.len() - w);
                 out[w..w + n].copy_from_slice(&self.pcm[self.pcm_pos..self.pcm_pos + n]);
+                self.fade_in_over(&mut out[w..w + n]);
                 self.pcm_pos += n;
                 w += n;
+                self.last[..self.channels].copy_from_slice(&out[w - self.channels..w]);
                 continue;
             }
             if self.prefilling {
                 if self.span() >= self.target.max(need) {
                     self.prefilling = false;
+                    // From silence: the sound comes in over a short ramp, not mid-wave.
+                    self.fade_in = self.fade_len();
                 } else {
-                    out[w..].fill(0.0);
+                    self.fade_out_into(&mut out[w..]);
                     break;
                 }
             }
@@ -430,9 +440,41 @@ impl Playout {
                 // Prefill and `watch_low` pause the controller; don't leave it pushing on the
                 // queue it saw before running dry.
                 self.drift.hold();
-                out[w..].fill(0.0);
+                self.fade_out_into(&mut out[w..]);
                 break;
             }
+        }
+    }
+
+    /// Frames of the ramps into and out of silence: 2 ms, a fifth of a 10 ms frame.
+    fn fade_len(&self) -> usize {
+        (self.frame_size / 5).max(1)
+    }
+
+    /// The queue ran dry (or playback has not started): `out` goes from the last sample played
+    /// down to silence over [`Self::fade_len`] frames, then stays silent. Cut off mid-wave, the
+    /// step to zero clicked.
+    fn fade_out_into(&mut self, out: &mut [f32]) {
+        let (ch, len) = (self.channels, self.fade_len());
+        for (k, frame) in out.chunks_mut(ch).enumerate() {
+            let g = 1.0 - (k + 1) as f32 / len as f32;
+            for (s, last) in frame.iter_mut().zip(&self.last[..ch]) {
+                *s = if g > 0.0 { last * g } else { 0.0 };
+            }
+        }
+        self.last = [0.0; 8];
+    }
+
+    /// The first [`Self::fade_len`] frames after silence rise from nothing to full.
+    fn fade_in_over(&mut self, out: &mut [f32]) {
+        let (ch, len) = (self.channels, self.fade_len());
+        for frame in out.chunks_mut(ch) {
+            if self.fade_in == 0 {
+                return;
+            }
+            let g = 1.0 - self.fade_in as f32 / len as f32;
+            frame.iter_mut().for_each(|s| *s *= g);
+            self.fade_in -= 1;
         }
     }
 
@@ -770,6 +812,33 @@ pub(crate) mod tests {
         render_frames(&mut p, 5);
         let s = sh.snapshot();
         assert_eq!((s.frames_decoded, s.plc_frames, s.late_dropped, s.underruns), (5, 0, 0, 0));
+    }
+
+    /// The queue running dry and filling again: no step in the output either way. Before, the
+    /// sound was cut to zero mid-wave and came back mid-wave, two clicks.
+    #[test]
+    fn a_dry_queue_fades_out_and_the_sound_fades_back_in() {
+        let (mut tx, mut p, sh) = setup();
+        let pk = tone(8);
+        for i in 0..3u16 {
+            tx.push(packet(i, &pk[i as usize])).unwrap();
+        }
+        // Three frames in, then callbacks until the queue has run dry.
+        let mut out = Vec::new();
+        while sh.snapshot().underruns == 0 && out.len() < 8 * FRAME * 2 {
+            out.extend(render_frames(&mut p, 1));
+        }
+        assert_eq!(sh.snapshot().underruns, 1);
+        for i in 3..6u16 {
+            tx.push(packet(i, &pk[i as usize])).unwrap();
+        }
+        out.extend(render_frames(&mut p, 3));
+        // Largest change from one sample of a channel to its next: a tone's own steps are
+        // small; a cut to or from silence mid-wave is a jump of the tone's level.
+        let step = out.chunks(2).zip(out.chunks(2).skip(1)).map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs())).fold(0.0f32, f32::max);
+        let tone_step = out[..2 * FRAME * 2].chunks(2).zip(out[..2 * FRAME * 2].chunks(2).skip(1)).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0f32, f32::max);
+        assert!(step <= tone_step * 1.5 + 1e-3, "a jump of {step} against the tone's own {tone_step}");
+        assert!(energy(&out[out.len() - FRAME * 2..]) > 0.01, "the sound is back");
     }
 
     #[test]
