@@ -23,7 +23,7 @@ const FALLBACK_WAIT: Duration = Duration::from_secs(1);
 
 /// Bitrate preset by height when the config leaves it open: 1080p
 /// asks 30 Mbps instead of 15 (a PS5 sends about half of what is asked, see above).
-fn bitrate_preset(height: u32, high_quality: bool) -> u32 {
+pub(super) fn bitrate_preset(height: u32, high_quality: bool) -> u32 {
     match height {
         1080 if high_quality => HIGH_QUALITY_1080_KBPS,
         0..=360 => 2_000,

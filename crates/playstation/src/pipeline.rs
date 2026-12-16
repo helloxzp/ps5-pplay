@@ -6,8 +6,11 @@
 //! queued frames clears in a few ms, while a drop freezes the picture until the next IDR
 //! (250 ms or more, and an IDR dropped that way kept the gate shut for up to 32 s: see
 //! docs/video-stall-late-gate.md). The pool bounds the queue, and so the latency, at `POOL`
-//! frames (about 133 ms at 60 fps, 267 ms at 30 fps); a decoder that falls further behind than
-//! that hits the pool drop above.
+//! frames (about 530 ms at 60 fps); a decoder that falls further behind than that hits the pool
+//! drop above. It is sized for Wi-Fi, not for the decoder, which keeps up with any stream: a
+//! link that stalls hands over everything it held back at once when it comes back. With 8 a
+//! 200 ms stall ended in a burst of about 12 frames, one was dropped, and the picture stood
+//! still 2 s until an IDR came (2026-12-16); stalls there went up to 480 ms.
 
 use crate::idr::IdrGate;
 use crate::lock;
@@ -18,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-const POOL: usize = 8;
+const POOL: usize = 32;
 /// Initial capacity of each buffer; an IDR at high bitrates can exceed it once (warm-up).
 const BUF_CAPACITY: usize = 1 << 20;
 /// How often the decode thread publishes a `SinkStats` snapshot: every frame, in effect. The

@@ -68,6 +68,12 @@ const CABLE_RTT_US: u64 = 2_000;
 /// 150 and 1.7 at 250 (the busiest seconds: 9.6, 6.3, 4.7 and 3.0 ms), no packet lost. At 400
 /// the console ended the stream after 11 s ("video send timeout"); 200 keeps clear of that.
 const CABLE_1080_KBPS: u32 = 200_000;
+/// The same on Wi-Fi at home. At 50 Mbps a busy scene (30 to 50 Mbps used) left the console
+/// no room: frames queued there, round trips went to 100 to 600 ms and frames came in bursts.
+/// Alternated on 5 GHz (2026-12-16, 90 s each): 50 Mbps had 5 to 14 seconds under 57 fps per
+/// run (three runs, two stepped down); 150 had 0 to 1 (three runs, one averaging 34 Mbps).
+/// ConsoleRemote asks for 150 too.
+const WIFI_1080_KBPS: u32 = 150_000;
 /// As chiaki-ng: a wake-up is one UDP packet, resent every second while waiting.
 const WAKE_RESEND: Duration = Duration::from_secs(1);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
@@ -1008,18 +1014,18 @@ fn stream(
     let probe = cx.probe.result();
     let net = probe.unwrap_or_else(|| if cx.remote.is_some() { remote::unmeasured() } else { SenkushaResult::fallback() });
     let net = if overlay { probe::limit_overlay_mtu(net) } else { net };
-    // On a cable (a measured round trip under 2 ms) the preset asks for more. The console
-    // sends each frame at the rate asked for, so a frame is here the sooner the more is asked:
-    // receive time was frame size / asked rate in 8 of 10 runs (2026-12-16; 11 ms at
-    // 15 Mbps, 3 to 5 ms at 50, the frames no larger). At 50 a cable lost nothing in four
-    // runs and Wi-Fi lost frames in one of two, so Wi-Fi keeps its 30.
+    // At home the preset asks for more. The console sends each frame at the rate asked for,
+    // so a frame is here the sooner the more is asked: receive time was frame size / asked
+    // rate in 8 of 10 runs (2026-12-16; 11 ms at 15 Mbps, 3 to 5 ms at 50, the frames no
+    // larger). A step down (under the preset) keeps its rate, or it would undo itself.
     let cable = cx.remote.is_none() && probe.is_some() && net.rtt_us < CABLE_RTT_US;
     // Sound keeps less in hand on a cable: packets come at an even pace there.
     cx.inner.audio.set_steady_link(cable);
-    let bitrate = if cfg.bitrate_kbps.is_none() && height == 1080 && cable {
-        bitrate.max(CABLE_1080_KBPS)
-    } else {
-        bitrate
+    let lift = cfg.bitrate_kbps.is_none() && height == 1080 && bitrate >= policy::bitrate_preset(1080, false);
+    let bitrate = match (lift, cable, cx.remote.is_none()) {
+        (true, true, _) => bitrate.max(CABLE_1080_KBPS),
+        (true, false, true) => bitrate.max(WIFI_1080_KBPS),
+        _ => bitrate,
     };
     // The launch spec takes mtu_in; BIG uses min(in, out).
     let path_mtu = net.mtu_in.min(net.mtu_out);

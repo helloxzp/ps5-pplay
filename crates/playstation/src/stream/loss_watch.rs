@@ -6,12 +6,14 @@ use std::collections::VecDeque;
 const SECOND_US: u64 = 1_000_000;
 /// After a stream connects: skip the IDR burst and the console's own rate settling.
 const WARMUP_US: u64 = 3 * SECOND_US;
-/// Loss over the last 5 s above 2%...
-const WINDOW_S: usize = 5;
+/// Loss over the last 10 s above 2%...
+const WINDOW_S: usize = 10;
 const MAX_LOSS: f64 = 0.02;
-/// ...and above 2% in at least 3 of those seconds, so one burst (a microwave, a neighbour's
-/// scan) does not cost a restart.
-const BAD_SECONDS: usize = 3;
+/// ...and above 2% in at least 6 of those seconds, so one burst (a microwave, a neighbour's
+/// scan) does not cost a restart. A restart puts the screen out for seconds, the console
+/// busy in between; a stall rides out in about as long. 3 of 5 restarted on Wi-Fi stalls of
+/// 2 to 3 s (round trips of 500 to 600 ms, 2026-12-16), the link fine before and after.
+const BAD_SECONDS: usize = 6;
 /// Packets every second of the window must have; fewer and the ratio means nothing (a 1080p
 /// stream sends a few thousand a second).
 const MIN_PACKETS: u64 = 300;
@@ -146,7 +148,7 @@ mod tests {
         let mut w = LossWatch::new(0);
         // 5 of 12 a report: the 40% of the 30 Mbps run on 2026-12-13.
         let at = run_frames(&mut w, 0, 30, 5).expect("steps down");
-        assert!((8..=9).contains(&at), "{at}");
+        assert!((13..=14).contains(&at), "{at}");
     }
 
     #[test]
@@ -166,9 +168,23 @@ mod tests {
     fn sustained_loss_steps_down_after_the_window() {
         let mut w = LossWatch::new(0);
         let at = run(&mut w, 0, 30, 0.05).expect("steps down");
-        // Warmup (3 s) plus a full 5 s window, judged when the next second starts.
-        assert!((8..=9).contains(&at), "{at}");
+        // Warmup (3 s) plus a full 10 s window, judged when the next second starts.
+        assert!((13..=14).contains(&at), "{at}");
         assert_eq!(run(&mut w, 30, 30, 0.05), None, "fires once");
+    }
+
+    /// The Wi-Fi stall of 2026-12-16: three seconds losing 10 to 15% between clean ones.
+    #[test]
+    fn a_stall_of_a_few_seconds_rides_out() {
+        let mut w = LossWatch::new(0);
+        assert_eq!(run(&mut w, 0, 20, 0.0), None);
+        assert_eq!(run(&mut w, 20, 3, 0.15), None);
+        assert_eq!(run(&mut w, 23, 20, 0.0), None);
+        // Two of them 5 s apart still don't make six bad seconds in ten.
+        assert_eq!(run(&mut w, 43, 2, 0.15), None);
+        assert_eq!(run(&mut w, 45, 3, 0.0), None);
+        assert_eq!(run(&mut w, 48, 3, 0.15), None);
+        assert_eq!(run(&mut w, 51, 20, 0.0), None);
     }
 
     #[test]

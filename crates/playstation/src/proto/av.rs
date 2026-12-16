@@ -267,11 +267,13 @@ impl PacketStats {
         }
     }
 
-    /// `(received, lost)`, reproducing its arithmetic exactly: the u16
-    /// sequence span is computed in signed int and converted to u64, and when more packets were
-    /// received than the span the span itself is reported as lost.
+    /// `(received, lost)`; when more packets were received than the sequence span, the span
+    /// itself is reported as lost, as chiaki does. The span is taken modulo 2^16: chiaki's
+    /// signed difference ("TODO: handle wrapping around") went negative each time the numbers
+    /// wrapped, and one report in that second said 49152 packets lost, 75%, of a stream that
+    /// lost none (2026-12-16), which the console takes as congestion.
     pub fn get(&mut self, reset: bool) -> (u64, u64) {
-        let seq_diff = (self.seq_max as i64 - self.seq_min as i64) as u64;
+        let seq_diff = u64::from(self.seq_max.wrapping_sub(self.seq_min));
         let seq_lost = if self.seq_received > seq_diff { seq_diff } else { seq_diff - self.seq_received };
         let received = self.gen_received.wrapping_add(self.seq_received);
         let lost = self.gen_lost.wrapping_add(seq_lost);
@@ -448,5 +450,26 @@ pub(crate) mod tests {
         }
         // max stays 5 (0xfffe is older than 5), received 3 > span 0 -> lost 0
         assert_eq!(s.get(true), (3, 0));
+    }
+
+    /// A report across the wrap of the numbers counts the span through it: 0xfff0 to 0x0010
+    /// is 32, all received, none lost (it was 65504 lost).
+    #[test]
+    fn packet_stats_count_the_span_through_the_wrap() {
+        let mut s = PacketStats::new();
+        // Up to 0xfff0 in steps the comparison counts as forward.
+        for seq in [0x7000u16, 0xe000, 0xfff0] {
+            s.push_seq(seq);
+        }
+        s.get(true);
+        for seq in (0xfff1u16..=0xffff).chain(0..=0x10) {
+            s.push_seq(seq);
+        }
+        assert_eq!(s.get(true), (32, 0));
+        // One missing in the next span, which wraps no more.
+        for seq in (0x11u16..=0x20).filter(|&q| q != 0x18) {
+            s.push_seq(seq);
+        }
+        assert_eq!(s.get(true), (15, 1));
     }
 }
