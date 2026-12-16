@@ -287,11 +287,26 @@ fn attach() {
                 motion.setSensorsActive(streaming);
             }
             let Some(pad) = controller.extendedGamepad() else { continue };
+            // Every button the system has bound to a gesture of its own (PS to Launchpad,
+            // Create to a screenshot) is the game's while the app is in front, as SDL does it:
+            // from the controller's whole input profile, the element the system checks, not
+            // only the gamepad's view of it; and on every look, not only the first.
+            for button in controller.physicalInputProfile().allButtons().allObjects() {
+                if button.isBoundToSystemGesture() && button.preferredSystemGestureState() != GCSystemGestureState::Disabled {
+                    button.setPreferredSystemGestureState(GCSystemGestureState::Disabled);
+                }
+            }
             if SEEN.with_borrow(|seen| seen.contains(&pad)) {
                 continue;
             }
+            // The pad's handlers run on a queue of their own, at the user-interactive class, not
+            // on the main thread: a press waits for no drawing, menu or animation there, as
+            // ConsoleRemote reads its pads on a thread of their own. Probed live in a stream
+            // (2026-12-16, a block every 5 ms, alternated): both wait 0.03 ms on average, but
+            // the main thread's worst second came to 0.7 ms with one wait of 15.5 ms, the
+            // queue's to 0.24 ms with none over 1.1.
+            PAD_QUEUE.with(|q| objc2_game_controller::GCDevice::setHandlerQueue(&*controller, q));
             if let Some(home) = pad.buttonHome() {
-                home.setPreferredSystemGestureState(GCSystemGestureState::Disabled);
                 // `homePressed`: with no game open, PS plays (`quickPlay`). A pad can report
                 // "pressed" as it connects; only a press after a release seen here counts.
                 let armed = std::cell::Cell::new(false);
@@ -302,11 +317,14 @@ fn attach() {
                     if !armed.replace(false) || SESSION.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
                         return;
                     }
-                    let active = objc2::MainThreadMarker::new()
-                        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
-                    if active {
-                        crate::mac::library::quick_play();
-                    }
+                    // The library is the main thread's.
+                    run_on_main(|| {
+                        let active = objc2::MainThreadMarker::new()
+                            .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive());
+                        if active {
+                            crate::mac::library::quick_play();
+                        }
+                    });
                 });
                 home.setPressedChangedHandler(RcBlock::as_ptr(&handler));
             }
@@ -329,9 +347,18 @@ fn attach() {
     }
 }
 
+thread_local! {
+    /// The queue the pads' handlers run on (see `attach`), made once on the main thread.
+    static PAD_QUEUE: dispatch2::DispatchRetained<dispatch2::DispatchQueue> = dispatch2::DispatchQueue::new_with_target(
+        "app.pad",
+        dispatch2::DispatchQueueAttr::SERIAL,
+        Some(&dispatch2::DispatchQueue::global_queue(dispatch2::GlobalQueueIdentifier::QualityOfService(dispatch2::DispatchQoS::UserInteractive))),
+    );
+}
+
 /// The pad as the console reads it. Up is negative on the console's sticks, positive here.
 fn state(pad: &GCExtendedGamepad) -> Reading {
-    // SAFETY: reads of the pad's elements, on the main thread (its handlers' queue).
+    // SAFETY: reads of the pad's elements, on its handlers' queue.
     unsafe { read(pad) }
 }
 

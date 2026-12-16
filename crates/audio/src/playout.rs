@@ -35,6 +35,14 @@ pub(crate) const RING_SLOTS: usize = 64;
 /// Reorder window, in frames.
 const WINDOW: usize = 32;
 pub(crate) const MIN_TARGET: usize = 2;
+/// On a steady link (a cable: `AudioControl::set_steady_link`) the target may go down to one
+/// frame. Live on a cable (2026-12-16, 36 s runs): with the usual windows, sound 24 to 28 ms
+/// behind its arrival against 29 to 32 with a two-frame floor, and no underrun. Relaxing
+/// after 2 s and looking for a surplus every 0.5 s took it to 20 to 24 ms, but with 5 or 6
+/// underruns a run: the target kept falling to one frame and running dry.
+const STEADY_MIN_TARGET: usize = 1;
+const STEADY_RELAX_AFTER_MS: f32 = RELAX_AFTER_MS;
+const STEADY_TRIM_WINDOW_MS: f32 = TRIM_WINDOW_MS;
 pub(crate) const MAX_TARGET: usize = 4;
 /// The target may grow past [`MAX_TARGET`] only to cover arrival gaps seen on this link, and
 /// never past this (100 ms of 10 ms frames).
@@ -101,6 +109,9 @@ pub(crate) struct Playout {
     target: usize,
     clean_frames: usize,
     relax_after: usize,
+    /// [`Self::relax_after`] and [`Self::window_len`] on a steady link.
+    relax_after_steady: usize,
+    window_len_steady: usize,
     gain: f32,
     /// Second decode buffer: the frame being trimmed, crossfaded into `pcm`.
     fade: Box<[f32]>,
@@ -153,9 +164,11 @@ impl Playout {
             gap_prev: 0,
             gap_window: 0,
             gap_window_len: (GAP_WINDOW_MS / 1000.0 * f.rate as f32) as usize * f.channels as usize,
-            target: MIN_TARGET,
+            target: if shared.steady_link.load(Relaxed) { STEADY_MIN_TARGET } else { MIN_TARGET },
             clean_frames: 0,
             relax_after: (RELAX_AFTER_MS / frame_ms).ceil() as usize,
+            relax_after_steady: (STEADY_RELAX_AFTER_MS / frame_ms).ceil() as usize,
+            window_len_steady: (STEADY_TRIM_WINDOW_MS / frame_ms) as usize * frame_samples,
             gain: shared.gain(),
             fade: vec![0.0; frame_samples].into_boxed_slice(),
             low: usize::MAX,
@@ -169,6 +182,23 @@ impl Playout {
         };
         p.publish();
         Ok(p)
+    }
+
+    /// The link is steady (a cable): the tighter floor and windows below hold.
+    fn steady(&self) -> bool {
+        self.shared.steady_link.load(Relaxed)
+    }
+
+    fn min_target(&self) -> usize {
+        if self.steady() { STEADY_MIN_TARGET } else { MIN_TARGET }
+    }
+
+    fn relax_after(&self) -> usize {
+        if self.steady() { self.relax_after_steady } else { self.relax_after }
+    }
+
+    fn window_len(&self) -> usize {
+        if self.steady() { self.window_len_steady } else { self.window_len }
     }
 
     /// Frames from the playout cursor to the newest buffered frame, gaps included.
@@ -365,7 +395,7 @@ impl Playout {
         let queued = self.span() * frame + left;
         self.low = self.low.min(queued.saturating_sub(total));
         self.window += total;
-        if self.window >= self.window_len {
+        if self.window >= self.window_len() {
             self.trim = self.low >= self.target * frame;
             // Set point: the low point a fresh prefill leaves. A trim asked for now will take
             // its frame off the error, so the controller doesn't also chase it.
@@ -376,7 +406,7 @@ impl Playout {
             // fill, never drain. Draining right after a relax spent that margin under repeated
             // stalls (171 underruns against 43 without drift control, in the 30 ms row of
             // `rough_network_for_ten_minutes`).
-            let error = if self.clean_frames < self.relax_after { error.min(0.0) } else { error };
+            let error = if self.clean_frames < self.relax_after() { error.min(0.0) } else { error };
             self.drift.update(error, self.window as f64 / self.samples_per_s);
             self.low = usize::MAX;
             self.window = 0;
@@ -505,7 +535,7 @@ impl Playout {
         self.head = Some(h.wrapping_add(1));
         self.shared.frames_played.fetch_add(1, Relaxed);
         self.clean_frames += 1;
-        if self.clean_frames >= self.relax_after && self.target > MIN_TARGET {
+        if self.clean_frames >= self.relax_after() && self.target > self.min_target() {
             self.target -= 1;
             self.clean_frames = 0;
         }
@@ -579,6 +609,31 @@ pub(crate) mod tests {
         let shared = Arc::new(Shared::new());
         let f = AudioFormat::parse(&PS5_HEADER).unwrap();
         (tx, Playout::new(rx, &f, shared.clone()).unwrap(), shared)
+    }
+
+    /// On a steady link one frame is enough to start; an underrun still raises the target, and
+    /// a clean run brings it back down to the one-frame floor, below the usual two.
+    #[test]
+    fn a_steady_link_plays_from_one_frame_and_relaxes_back_to_it() {
+        let (mut tx, rx) = RingBuffer::new(RING_SLOTS);
+        let shared = Arc::new(Shared::new());
+        shared.steady_link.store(true, Relaxed);
+        let f = AudioFormat::parse(&PS5_HEADER).unwrap();
+        let mut p = Playout::new(rx, &f, shared.clone()).unwrap();
+        let pk = tone(1100);
+        tx.push(packet(0, &pk[0])).unwrap();
+        assert!(energy(&render_frames(&mut p, 1)) > 0.01, "one frame plays at once");
+        assert_eq!(shared.snapshot().target_ms, 10.0);
+        // Nothing for the next callback: an underrun, and the target goes up a frame.
+        render_frames(&mut p, 1);
+        assert_eq!((shared.snapshot().underruns, shared.snapshot().target_ms), (1, 20.0));
+        // Then over 10 s of packets at the pace they play: back to one frame.
+        for i in 1..=1030u16 {
+            tx.push(packet(i, &pk[i as usize])).unwrap();
+            render_frames(&mut p, 1);
+        }
+        assert_eq!(shared.snapshot().target_ms, 10.0, "relaxed after a clean run");
+        assert_eq!(shared.snapshot().underruns, 1);
     }
 
     fn render_frames(p: &mut Playout, frames: usize) -> Vec<f32> {

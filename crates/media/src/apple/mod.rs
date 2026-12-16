@@ -1509,9 +1509,29 @@ fn sample_buffer(
             NonNull::from(&mut sample),
         )
     };
-    // No kCMSampleAttachmentKey_DisplayImmediately: the decoder hands frames out in decode
-    // order as they are done whatever it says (tried live 2026-12-16, alternated: decode
-    // 2.08 and 2.16 ms with it, 1.98 and 2.16 without).
+    // kCMSampleAttachmentKey_DisplayImmediately, as ConsoleRemote sets it: out as soon as
+    // decoded, never held to reorder for display. The decoder hands frames out in decode order
+    // anyway and the console sends no B-frames (live 2026-12-16, alternated: decode 2.08 and
+    // 2.16 ms with it, 1.98 and 2.16 without); it says so should either change.
+    if status == 0
+        && let Some(s) = NonNull::new(sample)
+    {
+        // SAFETY: a live sample buffer of one sample, so its attachments array (created here)
+        // holds one mutable dictionary; key and value are CoreFoundation constants.
+        unsafe {
+            if let Some(list) = s.as_ref().sample_attachments_array(true)
+                && list.count() > 0
+                && let Some(dict) = (list.value_at_index(0) as *const objc2_core_foundation::CFMutableDictionary).as_ref()
+                && let Some(yes) = objc2_core_foundation::kCFBooleanTrue
+            {
+                objc2_core_foundation::CFMutableDictionary::set_value(
+                    Some(dict),
+                    (objc2_core_media::kCMSampleAttachmentKey_DisplayImmediately as *const objc2_core_foundation::CFString).cast(),
+                    (yes as *const objc2_core_foundation::CFBoolean).cast(),
+                );
+            }
+        }
+    }
     match NonNull::new(sample) {
         // SAFETY: a Create function returned it, so we own one reference.
         Some(sample) if status == 0 => Ok(unsafe { CFRetained::from_raw(sample) }),

@@ -36,6 +36,8 @@ objc2-app-kit = "0.3.2"
 objc2-core-graphics = "0.3.2"
 block2 = "0.6.2"
 objc2-game-controller = "0.3.2"
+# The queue the pads' handlers run on.
+dispatch2 = "0.3.1"
 objc2-core-bluetooth = "0.3.2"
 objc2-io-kit = "0.3.2"
 objc2-core-haptics = "0.3.2"

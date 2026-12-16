@@ -13,8 +13,10 @@ use rtrb::{Producer, RingBuffer};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-/// Device buffer to ask for, in frames (5 ms at 48 kHz).
-const DEVICE_BUFFER_FRAMES: u32 = 240;
+/// Device buffer to ask for, in frames (2.5 ms at 48 kHz). 240 (5 ms) until 2026-12-16: the
+/// output figure went from 7 to 5 ms, with no underrun in three live runs; the callback only
+/// copies decoded samples.
+const DEVICE_BUFFER_FRAMES: u32 = 120;
 
 /// Calls `build::<T>(args)` for the sample type `T` of `format`; `other => expr` handles a
 /// format cpal has no type for.

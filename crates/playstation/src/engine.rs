@@ -60,7 +60,14 @@ const FRAME_STALL_US: u64 = SECOND_US;
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A link that answers this fast is a cable, and what the 1080p preset asks for on one.
 const CABLE_RTT_US: u64 = 2_000;
-const CABLE_1080_KBPS: u32 = 50_000;
+///
+/// The rate asked for is the console's pace and its encoder's cap at once, and the encoder
+/// stays far under it: in a busy scene on a cable (2026-12-16, alternated, 35 s each) it used
+/// 15 to 17 Mbps on average and 28 to 44 at most whatever was asked, while the time to
+/// receive a frame went from 6.5 to 6.9 ms at 50 Mbps to 3.6 to 3.9 at 100, 2.4 to 2.7 at
+/// 150 and 1.7 at 250 (the busiest seconds: 9.6, 6.3, 4.7 and 3.0 ms), no packet lost. At 400
+/// the console ended the stream after 11 s ("video send timeout"); 200 keeps clear of that.
+const CABLE_1080_KBPS: u32 = 200_000;
 /// As chiaki-ng: a wake-up is one UDP packet, resent every second while waiting.
 const WAKE_RESEND: Duration = Duration::from_secs(1);
 /// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
@@ -1006,7 +1013,10 @@ fn stream(
     // receive time was frame size / asked rate in 8 of 10 runs (2026-12-16; 11 ms at
     // 15 Mbps, 3 to 5 ms at 50, the frames no larger). At 50 a cable lost nothing in four
     // runs and Wi-Fi lost frames in one of two, so Wi-Fi keeps its 30.
-    let bitrate = if cfg.bitrate_kbps.is_none() && height == 1080 && probe.is_some() && net.rtt_us < CABLE_RTT_US {
+    let cable = cx.remote.is_none() && probe.is_some() && net.rtt_us < CABLE_RTT_US;
+    // Sound keeps less in hand on a cable: packets come at an even pace there.
+    cx.inner.audio.set_steady_link(cable);
+    let bitrate = if cfg.bitrate_kbps.is_none() && height == 1080 && cable {
         bitrate.max(CABLE_1080_KBPS)
     } else {
         bitrate
