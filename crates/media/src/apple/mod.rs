@@ -680,6 +680,8 @@ const PACED_SLEEP_UNDER: Duration = Duration::from_millis(2);
 /// How often the pace thread looks up while the overlay waits to be drawn: a fraction of a
 /// 120 Hz refresh, so a redraw between frames lands near its slot.
 const OVERLAY_POLL: Duration = Duration::from_millis(2);
+/// No frame for this long: the overlay is drawn over the last picture on its own.
+const PAUSED: Duration = Duration::from_millis(34);
 
 /// Decoded frames on their way to the screen, in order, with the time each is due
 /// (`present::Flight::pace`: the playback buffer, a fast screen's refreshes, or 0 for now); the
@@ -735,16 +737,21 @@ fn run_paced(shared: &std::sync::Weak<Shared>) {
         if presented != shown.0 {
             shown = (presented, Instant::now());
         }
-        // While the overlay animates, the newest picture is drawn again between frames, a
-        // refresh after the last one and not just before the next is due: on a 120 Hz screen
-        // the bar slides at 120 steps a second rather than at the stream's uneven 60.
+        // While the overlay animates over a paused stream, the newest picture is drawn again
+        // once a refresh, and not just before a frame that is due.
         let refresh = || Duration::from_secs_f64(1.0 / strong.flight.as_ref().and_then(|f| f.refresh_hz()).unwrap_or(60.0));
         let clear_of_next = |gap: Duration| {
             let now = objc2_quartz_core::CACurrentMediaTime();
             due.front().is_none_or(|(at, _)| at - now > (gap.as_secs_f64() / 2.0).max(0.008))
         };
+        // Only once the stream has paused (no frame for two 60 Hz intervals): while frames come,
+        // the overlay goes with them. Redrawn between frames as well, an open menu put about 110
+        // presents a second onto a 120 Hz screen: each drawable waited behind the one before,
+        // held 13 to 25 ms instead of 7, and with three of them four frames found none free
+        // (2026-12-16; the GPU stayed under 2 ms a frame).
         if idle
-            && { let gap = refresh(); shown.1.elapsed() >= gap && redrawn.elapsed() >= gap && clear_of_next(gap) }
+            && shown.1.elapsed() >= PAUSED
+            && { let gap = refresh(); redrawn.elapsed() >= gap && clear_of_next(gap) }
         {
             // ponytail: nothing to draw over before the first frame; a black picture when the
             // connecting screen moves into the overlay.
