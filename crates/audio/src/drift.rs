@@ -23,6 +23,11 @@ const MAX_CORRECTION: f64 = 500e-6;
 /// Closed-loop time constant: slow enough to ignore packet jitter, fast enough to catch up
 /// with a drifting clock long before the margin runs out.
 const TAU_S: f64 = 20.0;
+/// On a steady link (a cable) the loop also takes a surplus under a frame off, which only the
+/// controller can: at 500 ppm and τ 20 s, 5 ms took over 10 s. 2000 ppm is a pitch shift of
+/// 3.5 cents, and τ 5 s reaches it at 5 ms above the set point.
+const STEADY_MAX_CORRECTION: f64 = 2000e-6;
+const STEADY_TAU_S: f64 = 5.0;
 
 /// Zeroth-order modified Bessel function of the first kind (series).
 fn bessel_i0(x: f64) -> f64 {
@@ -75,7 +80,7 @@ impl Resampler {
             let sum: f64 = h.iter().sum();
             row.iter_mut().zip(&h).for_each(|(c, h)| *c = (h / sum) as f32);
         }
-        let frames = TAPS + (PASS as f64 * (1.0 + MAX_CORRECTION)).ceil() as usize + 2;
+        let frames = TAPS + (PASS as f64 * (1.0 + STEADY_MAX_CORRECTION)).ceil() as usize + 2;
         Resampler {
             channels,
             table: table.into_boxed_slice(),
@@ -147,12 +152,22 @@ pub(crate) struct Controller {
     step: f64,
     kp: f64,
     ki: f64,
+    max: f64,
 }
 
 impl Controller {
     /// `rate`: source frames per second.
     pub fn new(rate: f64) -> Self {
-        Controller { integral: 0.0, step: 1.0, kp: 2.0 / (TAU_S * rate), ki: 1.0 / (TAU_S * TAU_S * rate) }
+        let mut c = Controller { integral: 0.0, step: 1.0, kp: 0.0, ki: 0.0, max: 0.0 };
+        c.set_steady(rate, false);
+        c
+    }
+
+    /// The faster, wider loop of a steady link, or the usual one; the drift estimate stays.
+    pub fn set_steady(&mut self, rate: f64, steady: bool) {
+        let (tau, max) = if steady { (STEADY_TAU_S, STEADY_MAX_CORRECTION) } else { (TAU_S, MAX_CORRECTION) };
+        (self.kp, self.ki, self.max) = (2.0 / (tau * rate), 1.0 / (tau * tau * rate), max);
+        self.integral = self.integral.clamp(-max, max);
     }
 
     /// Holds the step at 1 for good: the comparison runs in tests.
@@ -178,10 +193,10 @@ impl Controller {
         let p = self.kp * error;
         let integral = self.integral + self.ki * error * dt;
         // Anti-windup: don't integrate further into the limit.
-        if (p + integral).abs() <= MAX_CORRECTION || (p + integral).signum() != error.signum() {
-            self.integral = integral.clamp(-MAX_CORRECTION, MAX_CORRECTION);
+        if (p + integral).abs() <= self.max || (p + integral).signum() != error.signum() {
+            self.integral = integral.clamp(-self.max, self.max);
         }
-        self.step = 1.0 + (p + self.integral).clamp(-MAX_CORRECTION, MAX_CORRECTION);
+        self.step = 1.0 + (p + self.integral).clamp(-self.max, self.max);
     }
 }
 

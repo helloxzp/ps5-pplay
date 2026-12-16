@@ -1014,6 +1014,8 @@ fn stream(
     // 15 Mbps, 3 to 5 ms at 50, the frames no larger). At 50 a cable lost nothing in four
     // runs and Wi-Fi lost frames in one of two, so Wi-Fi keeps its 30.
     let cable = cx.remote.is_none() && probe.is_some() && net.rtt_us < CABLE_RTT_US;
+    // Sound keeps less in hand on a cable: packets come at an even pace there.
+    cx.inner.audio.set_steady_link(cable);
     let bitrate = if cfg.bitrate_kbps.is_none() && height == 1080 && cable {
         bitrate.max(CABLE_1080_KBPS)
     } else {

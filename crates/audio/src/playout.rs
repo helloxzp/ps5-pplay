@@ -34,10 +34,13 @@ pub(crate) struct Packet {
 pub(crate) const RING_SLOTS: usize = 64;
 /// Reorder window, in frames.
 const WINDOW: usize = 32;
-/// Two frames even on a cable. A one-frame floor there (2026-12-16, 36 s runs) took sound
-/// from 29 to 32 ms behind its arrival down to 24 to 29, but one run in three had underruns;
-/// keeping half a frame above it stopped those and brought the delay back to 28 to 31.
 pub(crate) const MIN_TARGET: usize = 2;
+/// On a steady link (a cable) the floor is one frame with half a frame kept above it, and the
+/// target comes back down after 3 s instead of 10. A bare one-frame floor (2026-12-16, 36 s
+/// runs) had underruns one run in three; the half frame stopped them, but with the usual 10 s
+/// relax and a 500 ppm controller the queue took most of a run to come down (28 to 31 ms).
+const STEADY_MIN_TARGET: usize = 1;
+const STEADY_RELAX_AFTER_MS: f32 = 3_000.0;
 pub(crate) const MAX_TARGET: usize = 4;
 /// The target may grow past [`MAX_TARGET`] only to cover arrival gaps seen on this link, and
 /// never past this (100 ms of 10 ms frames).
@@ -104,6 +107,9 @@ pub(crate) struct Playout {
     target: usize,
     clean_frames: usize,
     relax_after: usize,
+    relax_after_steady: usize,
+    /// The link was steady when the controller was last set for it.
+    steady_set: bool,
     gain: f32,
     /// Second decode buffer: the frame being trimmed, crossfaded into `pcm`.
     fade: Box<[f32]>,
@@ -163,6 +169,8 @@ impl Playout {
             target: MIN_TARGET,
             clean_frames: 0,
             relax_after: (RELAX_AFTER_MS / frame_ms).ceil() as usize,
+            relax_after_steady: (STEADY_RELAX_AFTER_MS / frame_ms).ceil() as usize,
+            steady_set: false,
             gain: shared.gain(),
             fade: vec![0.0; frame_samples].into_boxed_slice(),
             last: [0.0; 8],
@@ -375,17 +383,26 @@ impl Playout {
         self.low = self.low.min(queued.saturating_sub(total));
         self.window += total;
         if self.window >= self.window_len {
-            self.trim = self.low >= self.target * frame;
+            let steady = self.steady();
+            if steady != self.steady_set {
+                self.drift.set_steady(self.samples_per_s / self.channels as f64, steady);
+                self.steady_set = steady;
+            }
+            // At a one-frame floor the low point a prefill leaves is about nothing, and a packet
+            // a little late runs the queue dry: half a frame more is kept there. The controller
+            // holds the low point at it, and a trim waits until a whole frame lies above it.
+            let margin = if self.target == 1 { frame / 2 } else { 0 };
+            self.trim = self.low >= self.target * frame + margin;
             // Set point: the low point a fresh prefill leaves. A trim asked for now will take
             // its frame off the error, so the controller doesn't also chase it.
-            let set = (self.target - 1 + self.trim as usize) * frame;
+            let set = (self.target - 1 + self.trim as usize) * frame + margin;
             let error = (self.low as f64 - set as f64) / self.channels as f64;
             // Until the target has held for `relax_after` (after an underrun raised it, or after
             // it relaxed), the surplus is what absorbs the next stall: only let the controller
             // fill, never drain. Draining right after a relax spent that margin under repeated
             // stalls (171 underruns against 43 without drift control, in the 30 ms row of
             // `rough_network_for_ten_minutes`).
-            let error = if self.clean_frames < self.relax_after { error.min(0.0) } else { error };
+            let error = if self.clean_frames < self.relax_after() { error.min(0.0) } else { error };
             self.drift.update(error, self.window as f64 / self.samples_per_s);
             self.low = usize::MAX;
             self.window = 0;
@@ -423,7 +440,10 @@ impl Playout {
                 continue;
             }
             if self.prefilling {
-                if self.span() >= self.target.max(need) {
+                // At a one-frame floor playback starts on two: the half frame kept above the
+                // floor (see `watch_low`) is there from the start.
+                let start = self.target + usize::from(self.target == 1);
+                if self.span() >= start.max(need) {
                     self.prefilling = false;
                     // From silence: the sound comes in over a short ramp, not mid-wave.
                     self.fade_in = self.fade_len();
@@ -444,6 +464,19 @@ impl Playout {
                 break;
             }
         }
+    }
+
+    /// The link is steady (a cable): see [`STEADY_MIN_TARGET`].
+    fn steady(&self) -> bool {
+        self.shared.steady_link.load(Relaxed)
+    }
+
+    fn min_target(&self) -> usize {
+        if self.steady() { STEADY_MIN_TARGET } else { MIN_TARGET }
+    }
+
+    fn relax_after(&self) -> usize {
+        if self.steady() { self.relax_after_steady } else { self.relax_after }
     }
 
     /// Frames of the ramps into and out of silence: 2 ms, a fifth of a 10 ms frame.
@@ -550,7 +583,7 @@ impl Playout {
         self.head = Some(h.wrapping_add(1));
         self.shared.frames_played.fetch_add(1, Relaxed);
         self.clean_frames += 1;
-        if self.clean_frames >= self.relax_after && self.target > MIN_TARGET {
+        if self.clean_frames >= self.relax_after() && self.target > self.min_target() {
             self.target -= 1;
             self.clean_frames = 0;
         }
@@ -812,6 +845,26 @@ pub(crate) mod tests {
         render_frames(&mut p, 5);
         let s = sh.snapshot();
         assert_eq!((s.frames_decoded, s.plc_frames, s.late_dropped, s.underruns), (5, 0, 0, 0));
+    }
+
+    /// On a steady link packets at an even pace bring the target down from two frames to one
+    /// in about 3 s, and the queue keeps half a frame above it: no underrun.
+    #[test]
+    fn a_steady_link_comes_down_to_one_frame_and_a_half_in_seconds() {
+        let (mut tx, mut p, sh) = setup();
+        sh.steady_link.store(true, Relaxed);
+        let pk = tone(800);
+        for i in 0..800u16 {
+            tx.push(packet(i, &pk[i as usize])).unwrap();
+            render_frames(&mut p, 1);
+            if i == 450 {
+                assert_eq!(sh.snapshot().target_ms, 10.0, "down to one frame by 4.5 s");
+            }
+        }
+        assert_eq!(sh.snapshot().underruns, 0);
+        // Left after a callback: the half frame of margin, not a whole frame more.
+        let (_, queued) = p.queue_frames();
+        assert!((FRAME as f64 / 3.0..FRAME as f64).contains(&queued), "{queued} frames queued");
     }
 
     /// The queue running dry and filling again: no step in the output either way. Before, the
