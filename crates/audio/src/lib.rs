@@ -219,11 +219,6 @@ impl AudioControl {
     pub fn muted(&self) -> bool {
         self.0.muted.load(Relaxed)
     }
-    /// The link brings packets at an even pace (a cable): the jitter buffer may go down to one
-    /// frame and comes back down sooner after a hiccup. Off by default, and for Wi-Fi.
-    pub fn set_steady_link(&self, steady: bool) {
-        self.0.steady_link.store(steady, Relaxed);
-    }
     pub fn volume(&self) -> f32 {
         f32::from_bits(self.0.gain_bits.load(Relaxed))
     }
@@ -316,8 +311,6 @@ impl AudioSink for NullAudioSink {
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub muted: AtomicBool,
-    /// See [`AudioControl::set_steady_link`].
-    pub steady_link: AtomicBool,
     pub gain_bits: AtomicU32,
     pub haptics_on: AtomicBool,
     /// Haptics strength as f32 bits, 0.0..=1.0; applied by the haptics device callback.
@@ -354,7 +347,6 @@ impl Shared {
     pub fn new() -> Self {
         Shared {
             muted: AtomicBool::new(false),
-            steady_link: AtomicBool::new(false),
             gain_bits: AtomicU32::new(1.0f32.to_bits()),
             haptics_on: AtomicBool::new(true),
             haptics_gain_bits: AtomicU32::new(1.0f32.to_bits()),
