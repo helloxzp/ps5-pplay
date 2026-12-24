@@ -24,6 +24,9 @@ pub trait Stream: Send + Sync {
     fn set_sound(&self, muted: bool, volume: f32);
     /// The controller's own haptics (a DualSense on USB) at `gain`, or rumble instead.
     fn set_haptics(&self, on: bool, gain: f32);
+    /// Whether anyone can see the picture. While not, frames are decoded but neither drawn nor
+    /// counted as dropped.
+    fn set_visible(&self, _visible: bool) {}
     /// Restarts into another picture (size, HDR).
     fn change_picture(&self, picture: Picture) -> Result<(), String>;
     /// Puts the machine to sleep (a PlayStation's rest mode), then ends.

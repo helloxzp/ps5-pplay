@@ -13,7 +13,9 @@ pub const BITRATE_MANUAL: &str = "picture.bitrate.manual";
 pub const BITRATE_MBPS: &str = "picture.bitrate.mbps";
 pub const SOUND_MUTED: &str = "sound.muted";
 pub const SOUND_VOLUME: &str = "sound.volume";
-pub const MUTE_IN_BACKGROUND: &str = "sound.muteInBackground";
+/// The output the game plays on, by its id (`audio::outputs`); empty follows the system's.
+pub const SOUND_OUTPUT: &str = "sound.output";
+pub const MUTE_IN_BACKGROUND:&str = "sound.muteInBackground";
 pub const KEYBOARD_MOUSE: &str = "controls.keyboardMouse";
 pub const PERFORMANCE_MONITOR: &str = "picture.performanceMonitor";
 pub const BAR_PINNED: &str = "stream.barPinned";
@@ -48,6 +50,9 @@ pub const H264: &str = "stream.h264";
 pub const PICTURE_IN_PICTURE: &str = "picture.pip";
 pub const AUTO_FULL_SCREEN: &str = "stream.autoFullScreen";
 pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
+/// Settings › Appearance of the app's windows: `dark` (the default), `light`, or `auto`, the
+/// system's. What is over a game stays dark.
+pub const APPEARANCE: &str = "appearance.mode";
 /// Settings › Background: the main window's moving backdrop, `auto` (one of them, new each
 /// launch), `liquid`, `blades` or `aurora`.
 pub const BACKDROP: &str = "appearance.backdrop";

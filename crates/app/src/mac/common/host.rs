@@ -9,24 +9,24 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSToolbar, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle, NSWorkspace,
+    NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSToolbar, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSString, NSTimer, NSURL};
+use objc2_foundation::{NSString, NSTimer};
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
     MTLLoadAction, MTLPixelFormat, MTLRenderPassDescriptor, MTLStoreAction,
 };
-use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
+use super::view::{every, fill_parent, ground, host_layer, is_light, track_pointer};
 use crate::mac::settings;
 use crate::overlay::paint::{Painter, Place};
+use crate::overlay::theme;
 
 /// Lays out and paints a frame.
 pub type Draw = Box<dyn FnMut(&mut egui::Ui)>;
@@ -43,6 +43,8 @@ struct State {
     started: Instant,
     /// When the next frame is due; none until something happens.
     due: Option<Instant>,
+    /// Drawn light when the app is (Settings › Appearance); else always dark, as over a game.
+    themed: bool,
 }
 
 define_class!(
@@ -174,6 +176,16 @@ define_class!(
             self.paint();
         }
 
+        /// The system went dark or light, or the person chose: drawn again.
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn did_change_appearance(&self) {
+            if let Ok(mut state) = self.ivars().try_borrow_mut()
+                && let Some(state) = &mut *state
+            {
+                state.due = Some(Instant::now());
+            }
+        }
+
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: CGSize) {
             // SAFETY: NSView's own, with the size AppKit gave.
@@ -250,8 +262,13 @@ impl HostView {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(scale as f32);
+        let light = state.themed && is_light(self.mtm());
+        // egui's own parts too: a field's caret and selection, a tooltip, the scroller.
+        state.ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
         let draw = &mut state.draw;
+        theme::set_light(light);
         let mut output = state.ctx.run_ui(input, |ui| draw(ui));
+        theme::set_light(false);
         let primitives = state.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         autoreleasepool(|_| {
             let (Some(drawable), Some(commands)) = (state.layer.nextDrawable(), state.queue.commandBuffer()) else { return };
@@ -296,9 +313,7 @@ fn apply(platform: egui::PlatformOutput) {
                 board.setString_forType(&NSString::from_str(&text), unsafe { NSPasteboardTypeString });
             }
             egui::OutputCommand::OpenUrl(open) => {
-                if let Some(url) = NSURL::URLWithString(&NSString::from_str(&open.url)) {
-                    NSWorkspace::sharedWorkspace().openURL(&url);
-                }
+                super::open_url(&open.url);
             }
             _ => {}
         }
@@ -361,6 +376,23 @@ impl Host {
         attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: if opaque { 1.0 } else { 0.0 } });
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::overlay::fonts::definitions());
+        // As the system's overlay scroller: a thin grey thumb with no track, a little wider and
+        // brighter under the pointer. egui's own went white and 10 points wide.
+        ctx.all_styles_mut(|style| {
+            // On light too, where egui's own leaves the strokes a quarter thinner than AppKit's
+            // (measured on Settings, 2026-12-25).
+            style.visuals.text_options.color_transfer_function = egui::epaint::FontColorTransferFunction::TwoCoverageMinusCoverageSq;
+            style.spacing.scroll = egui::style::ScrollStyle {
+                bar_width: 8.0,
+                floating_width: 5.0,
+                handle_min_length: 28.0,
+                active_background_opacity: 0.0,
+                interact_background_opacity: 0.0,
+                active_handle_opacity: 0.28,
+                interact_handle_opacity: 0.5,
+                ..egui::style::ScrollStyle::floating()
+            };
+        });
         let state = State {
             ctx,
             painter: Painter::new(device.clone())?,
@@ -372,34 +404,18 @@ impl Host {
             modifiers: egui::Modifiers::default(),
             started: Instant::now(),
             due: Some(Instant::now()),
+            themed: false,
         };
         let view: Retained<HostView> = {
             let alloc = HostView::alloc(mtm).set_ivars(RefCell::new(Some(state)));
             // SAFETY: NSView's designated initialiser.
             unsafe { msg_send![super(alloc), initWithFrame: rect] }
         };
-        // A layer-hosting view, as the stream window's.
-        let as_layer: &CALayer = &layer;
-        view.setLayer(Some(as_layer));
-        view.setWantsLayer(true);
-        let options = NSTrackingAreaOptions::MouseMoved
-            | NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        let owner: &AnyObject = &view;
-        // SAFETY: plain initialiser; the view owns the area and outlives it.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(<NSTrackingArea as objc2::AnyThread>::alloc(), rect, options, Some(owner), None)
-        };
-        view.addTrackingArea(&area);
+        host_layer(&view, &layer);
+        track_pointer(&view);
         // Each screen refresh at most: draws only when a frame is due.
         let ticking = view.clone();
-        let block = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| ticking.tick());
-        // SAFETY: the block keeps the view; the timer runs on this (main) thread's loop, in
-        // every mode, so it draws through a live resize too.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block) };
-        // SAFETY: the main run loop, and its common modes constant.
-        unsafe { objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
+        let timer = every(1.0 / 120.0, move || ticking.tick());
         Some(Self { view, timer })
     }
 
@@ -556,15 +572,12 @@ impl HostWindow {
         let rect = CGRect::new(CGPoint::new(0.0, 0.0), window.contentRectForFrameRect(window.frame()).size);
         let backdrop = if backdrop { crate::mac::gloss::Gloss::new(mtm) } else { None };
         let host = Host::new(mtm, rect, backdrop.is_none(), draw)?;
+        if let Some(state) = &mut *host.view.ivars().borrow_mut() {
+            state.themed = true;
+        }
         match &backdrop {
             Some(gloss) => {
-                // `Color.ink` under it all, where the backdrop hasn't drawn yet.
-                window.setBackgroundColor(Some(&objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
-                    3.0 / 255.0,
-                    5.0 / 255.0,
-                    9.0 / 255.0,
-                    1.0,
-                )));
+                window.setBackgroundColor(Some(&ground(mtm)));
                 let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
                 // Under it all, the desktop behind the window, blurred, as a sidebar's material:
                 // what shows wherever the backdrop doesn't cover (the sidebar).
@@ -572,21 +585,13 @@ impl HostWindow {
                 behind.setMaterial(objc2_app_kit::NSVisualEffectMaterial::Sidebar);
                 behind.setBlendingMode(objc2_app_kit::NSVisualEffectBlendingMode::BehindWindow);
                 behind.setState(objc2_app_kit::NSVisualEffectState::FollowsWindowActiveState);
-                // The dark one, as the page is, whatever the system's appearance.
-                // SAFETY: an AppKit constant, read on the main thread.
-                let dark = objc2_app_kit::NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameDarkAqua });
-                objc2_app_kit::NSAppearanceCustomization::setAppearance(&*behind, dark.as_deref());
-                behind.setAutoresizingMask(
-                    objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
-                );
+                fill_parent(&behind);
                 content.addSubview(&behind);
                 // The whole window until the first pass places it beside the sidebar: a point
                 // square, it left the sidebar's grey showing everywhere as the window appeared.
                 gloss.view().setFrame(rect);
                 content.addSubview(&gloss.view());
-                host.view.setAutoresizingMask(
-                    objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
-                );
+                fill_parent(&host.view);
                 content.addSubview(&host.view);
                 window.setContentView(Some(&content));
             }

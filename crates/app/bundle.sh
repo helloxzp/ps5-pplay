@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Builds the Rust app and wraps it as tmp/app/PPLAY.app, signed ad hoc, for running on
-# this Mac. Its own bundle id for now, so it sits beside the SwiftUI app; the in-place swap
-# takes dev.couchjet.app (docs/mac-rust-app.md, phase 7).
+# this Mac. Its own bundle id for now, so it sits beside an installed SwiftUI app
+# (dev.couchjet.app; docs/mac-rust-app.md, phase 7).
 #
 #   crates/app/bundle.sh [--release]
 #
@@ -51,9 +51,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-# The permission prompts in Chinese, as the SwiftUI app's (apps/apple/Mac/zh-Hans.lproj).
+# The permission prompts in Chinese.
 mkdir -p "$app/Contents/Resources/zh-Hans.lproj"
-grep -E '^"NS(Bluetooth|LocalNetwork)' apps/apple/Mac/zh-Hans.lproj/InfoPlist.strings | sed 's/PPlayer/PPLAY/g' > "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings"
+cat > "$app/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" <<'STRINGS'
+"NSBluetoothAlwaysUsageDescription" = "PPLAY 通过蓝牙读取手柄电量，以便在游戏时显示。";
+"NSLocalNetworkUsageDescription" = "PPLAY 会在你的网络中查找 PlayStation 主机，以便你在这台 Mac 上游玩。";
+STRINGS
 # The icon, drawn by crates/app/icon/make.swift.
 cp crates/app/icon/PPLAY.icns "$app/Contents/Resources/"
 codesign --force --sign - "$app"

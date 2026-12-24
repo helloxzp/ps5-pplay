@@ -6,13 +6,15 @@ use egui::epaint::RectShape;
 use egui::epaint::text::TextWrapping;
 use egui::text::LayoutJob;
 use egui::{
-    Area, Color32, Context, CornerRadius, FontFamily, FontId, Galley, Id, LayerId, Order, Painter, Pos2, Rect,
-    Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
+    Area, Color32, Context, CornerRadius, FontFamily, FontId, Galley, Id, LayerId, Order, Painter, Rect,
+    Sense, Stroke, Vec2, pos2, vec2,
 };
 use std::sync::Arc;
 
 use super::paint::BACKDROP;
-use super::ui::{Bar, Icons, SECONDARY, SEMIBOLD};
+use super::parts::{WHOLE, icon as draw_icon, middle, tooltip};
+use super::theme::{BODY, RED, SECONDARY, SEMIBOLD};
+use super::ui::{Bar, Icons};
 
 /// The capsule's top: 2 from the top edge, so that the whole 52-point plate sits in the 54 of
 /// letterbox a 16:9 picture leaves on a 16:10 screen, off the picture. The quick menu's row
@@ -30,8 +32,6 @@ const STATUS_PAD: f32 = 16.0;
 const BATTERY_PAD: f32 = 14.0;
 /// Between a label's icon and its title.
 const LABEL_SPACING: f32 = 6.0;
-/// `.body` on the Mac.
-const BODY: f32 = 13.0;
 /// `.black.opacity(0.72)`.
 const PLATE: Color32 = Color32::from_black_alpha(184);
 /// `.regularMaterial` in the dark, over its blurred backdrop.
@@ -40,12 +40,8 @@ const MATERIAL: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 110);
 /// `.white.opacity(0.14)`, and 0.3 pressed.
 const CIRCLE_FILL: f32 = 0.14;
 const CIRCLE_PRESSED: f32 = 0.30;
-/// `.red` in the dark.
-const RED: Color32 = Color32::from_rgb(255, 69, 58);
 /// A press this long opens the button's menu (`LongPressGesture(minimumDuration: 0.4)`).
 const HOLD: f64 = 0.4;
-/// The pointer rests this long before a tooltip.
-const TOOLTIP_DELAY: f64 = 1.0;
 
 /// One thing in the row, and its width.
 enum Item<'a> {
@@ -115,7 +111,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         draw_icon(painter, tex, g, pos2(at + g.x / 2.0, inner.center().y), fade(Color32::WHITE));
                         at += g.x + LABEL_SPACING;
                     }
-                    let text_top = inner.center().y - title.size().y / 2.0;
+                    let text_top = inner.center().y - middle(&title);
                     let title_width = title.size().x;
                     // Overriding the colour laid out: `galley`'s own only fills in a placeholder,
                     // and the text would stay while the bar fades.
@@ -139,7 +135,7 @@ pub(super) fn draw(ctx: &Context, size: Vec2, bar: &Bar, icons: &Icons, actions:
                         draw_icon(painter, tex, g, pos2(at + g.x / 2.0, rect.center().y), fade(tint));
                         at += g.x + LABEL_SPACING;
                     }
-                    painter.galley_with_override_text_color(pos2(at, rect.center().y - title.size().y / 2.0), title.clone(), fade(Color32::WHITE));
+                    painter.galley_with_override_text_color(pos2(at, rect.center().y - middle(title)), title.clone(), fade(Color32::WHITE));
                     let response = ui.interact(rect, Id::unique("bar.battery"), Sense::hover());
                     tooltip(ctx, &response, &b.help, size);
                 }
@@ -338,53 +334,17 @@ fn press(ctx: &Context, response: &egui::Response, button: &super::ui::Button, f
     opened
 }
 
-/// The system's tooltip, after the pointer rests on `response` for a second: below the pointer,
-/// kept inside the view.
-pub(super) fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
-    let since = response.id.with("hover");
-    if !response.hovered() || text.is_empty() {
-        ctx.data_mut(|d| d.remove_temp::<f64>(since));
-        return;
-    }
-    // As the system's: a click puts it away until the pointer leaves.
-    if ctx.input(|i| i.pointer.any_down()) {
-        ctx.data_mut(|d| d.insert_temp(since, f64::INFINITY));
-        return;
-    }
-    let now = ctx.input(|i| i.time);
-    let start = ctx.data_mut(|d| *d.get_temp_mut_or(since, now));
-    if start.is_infinite() {
-        return;
-    }
-    if now - start < TOOLTIP_DELAY {
-        ctx.request_repaint();
-        return;
-    }
-    let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("bar.tooltip")));
-    let galley = painter.layout(text.to_owned(), FontId::proportional(11.0), Color32::from_white_alpha(230), 300.0);
-    let pad = vec2(7.0, 4.0);
-    let mut rect = Rect::from_min_size(at + vec2(0.0, 22.0), galley.size() + pad * 2.0);
-    rect = rect.translate(vec2((size.x - 4.0 - rect.right()).min(0.0), (size.y - 4.0 - rect.bottom()).min(0.0)));
-    painter.rect(rect, 5.0, Color32::from_rgb(40, 40, 40), Stroke::new(0.5, Color32::from_white_alpha(40)), StrokeKind::Inside);
-    painter.galley(rect.min + pad, galley, Color32::WHITE);
-}
-
 /// A material pill: the blurred picture behind it, darkened as the plate darkens it, then the
 /// material's tint.
 fn glass(painter: &Painter, rect: Rect, alpha: f32) {
     let r = radius(rect);
-    painter.add(RectShape::filled(rect, r, Color32::WHITE.gamma_multiply(alpha)).with_texture(BACKDROP, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
+    painter.add(RectShape::filled(rect, r, Color32::WHITE.gamma_multiply(alpha)).with_texture(BACKDROP, WHOLE));
     painter.rect_filled(rect, r, PLATE.gamma_multiply(alpha));
     painter.rect_filled(rect, r, MATERIAL.gamma_multiply(alpha));
 }
 
 fn radius(rect: Rect) -> CornerRadius {
     CornerRadius::same((rect.height() / 2.0).round() as u8)
-}
-
-fn draw_icon(painter: &Painter, texture: egui::TextureId, size: Vec2, center: Pos2, tint: Color32) {
-    painter.image(texture, Rect::from_center_size(center, size), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
 }
 
 /// `s` in semibold on one line, cut with an ellipsis past `width`.
@@ -397,6 +357,8 @@ fn line(painter: &Painter, s: &str, font: &FontId, color: Color32, width: f32) -
 
 #[cfg(test)]
 mod tests {
+    use egui::Pos2;
+
     use super::super::ui::{Battery, Button, State, Status, draw as draw_state};
     use super::*;
 

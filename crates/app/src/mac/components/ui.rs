@@ -10,19 +10,15 @@ use std::sync::Arc;
 use egui::text::LayoutJob;
 use egui::{Align, Color32, FontFamily, FontId, Galley, Mesh, Painter, Rect, Sense, Shape, Vec2, pos2, vec2};
 
-pub const SECONDARY: Color32 = crate::overlay::ui::SECONDARY;
-pub const SEMIBOLD: f32 = crate::overlay::ui::SEMIBOLD;
-pub const MEDIUM: f32 = 510.0;
-pub const BOLD: f32 = 700.0;
+use crate::overlay::parts;
+use crate::overlay::theme::{ink, light, secondary, wash};
+/// The Mac's type, by the pages' short name for it.
+pub(in crate::mac) use crate::overlay::theme::{ACCENT, BODY, BOLD, CALLOUT, MEDIUM, SEMIBOLD, SUBHEADLINE, TITLE3};
+
 /// The ground of the small windows (Settings, About, Gyroscope Calibration).
-pub const PANEL: Color32 = Color32::from_rgb(30, 30, 30);
-/// The accent colour, as the prominent capsule fills.
-pub const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
-/// The Mac's text styles: `.title3`, `.headline` (semibold), `.body`, `.callout`, `.subheadline`.
-pub const TITLE3: f32 = 15.0;
-pub const BODY: f32 = 13.0;
-pub const CALLOUT: f32 = 12.0;
-pub const SUBHEADLINE: f32 = 11.0;
+pub fn panel() -> Color32 {
+    if light() { Color32::from_rgb(246, 246, 247) } else { Color32::from_rgb(30, 30, 30) }
+}
 /// `screenTitle`, `heroTitle`.
 pub const SCREEN_TITLE: f32 = 32.0;
 pub const HERO_TITLE: f32 = 44.0;
@@ -128,26 +124,27 @@ pub fn pressed(ui: &egui::Ui, response: &egui::Response, rect: Rect, ring: Color
     Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.04 * press))
 }
 
-/// A capsule button: the accent's when `prominent`, else plain translucent white. True when
+/// A capsule button: the accent's when `prominent`, else a plain wash. True when
 /// clicked.
 pub fn capsule(ui: &mut egui::Ui, rect: Rect, title: &str, prominent: bool, opacity: f32, enabled: bool) -> bool {
     let response = ui.interact(rect, egui::Id::unique(("capsule", title)), if enabled { Sense::click() } else { Sense::hover() });
     let down = response.is_pointer_button_down_on();
-    let base = if prominent { ACCENT } else { Color32::from_white_alpha(36) };
+    let base = if prominent { ACCENT } else { wash(36) };
     let fill = match (prominent, down, enabled && response.hovered()) {
         (true, true, _) => ACCENT.gamma_multiply(0.75),
         // `CapsuleButtonStyle`: white at 14%, 30% pressed.
-        (false, true, _) => Color32::from_white_alpha(77),
+        (false, true, _) => wash(77),
         (true, false, true) => ACCENT.lerp_to_gamma(Color32::WHITE, 0.08),
-        (false, false, true) => Color32::from_white_alpha(52),
+        (false, false, true) => wash(52),
         (_, false, false) => base,
     };
-    let shown = pressed(ui, &response, rect, if prominent { ACCENT } else { Color32::WHITE }, opacity);
+    let shown = pressed(ui, &response, rect, if prominent { ACCENT } else { ink() }, opacity);
     let painter = ui.painter();
     painter.rect_filled(shown, shown.height() / 2.0, fill.gamma_multiply(opacity));
     // Semibold on every one, as the SwiftUI screens'.
-    let text = galley(ui, title, BODY, SEMIBOLD, Color32::WHITE.gamma_multiply(opacity), rect.width() - 24.0);
-    centred(painter, &text, shown.center().x, shown.center().y - text.size().y / 2.0);
+    let words = if prominent { Color32::WHITE } else { ink() };
+    let text = galley(ui, title, BODY, SEMIBOLD, words.gamma_multiply(opacity), rect.width() - 24.0);
+    centred(painter, &text, shown.center().x, shown.center().y - parts::middle(&text));
     response.clicked()
 }
 
@@ -170,8 +167,7 @@ pub fn symbol(ctx: &egui::Context, name: &str, points: f32, weight: f64) -> Opti
 /// Paints `name` (see [`symbol`]) centred on `centre` in `tint`; its size, if it was made.
 pub fn paint_symbol(ui: &egui::Ui, name: &str, points: f32, weight: f64, centre: egui::Pos2, tint: Color32) -> Option<Vec2> {
     let (texture, size) = symbol(ui.ctx(), name, points, weight)?;
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    ui.painter().image(texture, Rect::from_center_size(centre, size), uv, tint);
+    parts::icon(ui.painter(), texture, size, centre, tint);
     Some(size)
 }
 
@@ -197,10 +193,10 @@ pub fn message(ui: &mut egui::Ui, rect: Rect, m: &Message) -> Option<&'static st
     let painter = ui.painter().clone();
     let now = ui.input(|i| i.time);
     let x = rect.center().x;
-    let title = galley(ui, m.title, SCREEN_TITLE, BOLD, Color32::WHITE, rect.width() - 80.0);
-    let progress = m.progress.map(|p| text(ui, p, BODY, 400.0, SECONDARY, 360.0));
-    let message = m.message.map(|s| galley(ui, s, BODY, 400.0, SECONDARY, 380.0));
-    let steps: Vec<_> = m.steps.iter().map(|(symbol, line)| (*symbol, text(ui, line, BODY, 400.0, Color32::WHITE, 380.0 - 36.0))).collect();
+    let title = galley(ui, m.title, SCREEN_TITLE, BOLD, ink(), rect.width() - 80.0);
+    let progress = m.progress.map(|p| text(ui, p, BODY, 400.0, secondary(), 360.0));
+    let message = m.message.map(|s| galley(ui, s, BODY, 400.0, secondary(), 380.0));
+    let steps: Vec<_> = m.steps.iter().map(|(symbol, line)| (*symbol, text(ui, line, BODY, 400.0, ink(), 380.0 - 36.0))).collect();
     let words: Vec<&str> = m.buttons.iter().map(|(_, t)| *t).collect();
     let button = button_size(ui, &words);
 
@@ -222,7 +218,7 @@ pub fn message(ui: &mut egui::Ui, rect: Rect, m: &Message) -> Option<&'static st
         // `ProgressView().controlSize(.small)` beside the words, the pair centred.
         let width = 16.0 + 8.0 + p.size().x;
         let left = x - width / 2.0;
-        crate::overlay::switching::spinner(&painter, pos2(left + 8.0, y + p.size().y / 2.0), now, 0.5);
+        parts::spinner(&painter, pos2(left + 8.0, y + p.size().y / 2.0), now, 0.5, ink());
         painter.galley(pos2(left + 24.0, y), p.clone(), Color32::WHITE);
         y += p.size().y;
         ui.ctx().request_repaint();
@@ -240,7 +236,7 @@ pub fn message(ui: &mut egui::Ui, rect: Rect, m: &Message) -> Option<&'static st
                 y += 14.0;
             }
             let line = g.rows.first().map_or(g.size().y, |r| r.height());
-            paint_symbol(ui, symbol, BODY, SYMBOL_SEMIBOLD, pos2(left + 12.0, y + line / 2.0), SECONDARY);
+            paint_symbol(ui, symbol, BODY, SYMBOL_SEMIBOLD, pos2(left + 12.0, y + line / 2.0), secondary());
             painter.galley(pos2(left + 36.0, y), g.clone(), Color32::WHITE);
             y += g.size().y;
         }

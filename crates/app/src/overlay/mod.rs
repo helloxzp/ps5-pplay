@@ -13,9 +13,11 @@ pub mod link;
 mod menu;
 mod monitor;
 pub(crate) mod paint;
+pub(crate) mod parts;
 mod popover;
 mod quick;
-pub(crate) mod switching;
+mod switching;
+pub(crate) mod theme;
 mod toast;
 pub(crate) mod ui;
 

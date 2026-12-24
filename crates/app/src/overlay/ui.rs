@@ -6,6 +6,8 @@ use egui::text::LayoutJob;
 use egui::{Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Rect, pos2, vec2};
 use serde::Deserialize;
 
+use super::theme::{SECONDARY, SEMIBOLD};
+
 /// The app's view of the overlay, as JSON in the layer's `rpOverlay` key.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,10 +115,6 @@ pub(super) enum Monitor {
     Detailed { readout: super::monitor::Detailed },
 }
 
-/// SwiftUI's `.secondary` on white in a dark panel.
-pub(crate) const SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153);
-/// SF's semibold on its weight axis.
-pub(crate) const SEMIBOLD: f32 = 590.0;
 /// `.regularMaterial` in the dark, over its blurred backdrop.
 // ponytail: matched by eye to the popover's (2026-12-13); a closer match needs the material
 // measured over a flat colour.
@@ -127,7 +125,7 @@ pub(super) const REGULAR: Color32 = Color32::from_rgba_premultiplied(26, 26, 26,
 pub(super) fn glass(rect: Rect, radius: impl Into<CornerRadius>, tint: Color32) -> [egui::Shape; 3] {
     let radius = radius.into();
     let backdrop = egui::epaint::RectShape::filled(rect, radius, Color32::WHITE)
-        .with_texture(super::paint::BACKDROP, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+        .with_texture(super::paint::BACKDROP, super::parts::WHOLE);
     [backdrop.into(), egui::Shape::rect_filled(rect, radius, REGULAR), egui::Shape::rect_filled(rect, radius, tint)]
 }
 /// From the view's trailing edge, in points.

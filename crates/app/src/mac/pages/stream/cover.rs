@@ -18,7 +18,8 @@ use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 
 use crate::mac::host::Host;
-use crate::mac::ui::{Message, Palette, SCREEN_TITLE, SECONDARY, TITLE3, button_size, capsule, centred, galley};
+use crate::mac::ui::{Message, Palette, SCREEN_TITLE, TITLE3, button_size, capsule, centred, galley};
+use crate::overlay::theme::SECONDARY;
 use crate::tr::tr;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -336,7 +337,7 @@ fn reconnecting(ui: &mut egui::Ui, rect: Rect, now: f64) {
     let panel = Rect::from_center_size(rect.center(), inner + vec2(56.0, 40.0));
     painter.rect_filled(panel, 16.0, Color32::from_rgba_unmultiplied(40, 40, 44, 235));
     let top = panel.top() + 20.0;
-    crate::overlay::switching::spinner(painter, pos2(panel.center().x, top + 15.0), now, 0.6);
+    crate::overlay::parts::spinner(painter, pos2(panel.center().x, top + 15.0), now, 0.6, Color32::WHITE);
     centred(painter, &text, panel.center().x, top + 44.0);
     ui.ctx().request_repaint();
 }

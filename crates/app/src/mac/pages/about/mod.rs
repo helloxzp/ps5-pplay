@@ -7,7 +7,9 @@ use egui::{Color32, Rect, pos2, vec2};
 use objc2::MainThreadMarker;
 
 use crate::mac::host::{HostWindow, Placement, WindowSpec};
-use crate::mac::ui::{self, BOLD, CALLOUT, PANEL, SECONDARY};
+use crate::mac::ui::{self, BOLD, CALLOUT};
+use crate::overlay::parts::WHOLE;
+use crate::overlay::theme::{ink, secondary};
 use crate::tr::{APP_NAME, system};
 
 const SIZE: (f64, f64) = (280.0, 240.0);
@@ -32,20 +34,20 @@ pub fn open(mtm: MainThreadMarker) {
 fn draw(ui: &mut egui::Ui) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, PANEL);
+    painter.rect_filled(rect, 0.0, ui::panel());
     let x = rect.center().x;
     let mut y = rect.top() + 36.0;
     if let Some(texture) = icon(ui.ctx()) {
         let at = Rect::from_min_size(pos2(x - ICON / 2.0, y), vec2(ICON, ICON));
-        painter.image(texture, at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        painter.image(texture, at, WHOLE, Color32::WHITE);
     }
     y += ICON + 14.0;
-    let name = ui::galley(ui, APP_NAME, 20.0, BOLD, Color32::WHITE, rect.width());
+    let name = ui::galley(ui, APP_NAME, 20.0, BOLD, ink(), rect.width());
     ui::centred(&painter, &name, x, y);
     y += name.size().y + 6.0;
     // The version alone, not the build number after it as AppKit's panel had.
     let version = system("Version %@", "版本 %@").replace("%@", env!("CARGO_PKG_VERSION"));
-    let version = ui::galley(ui, &version, CALLOUT, 400.0, SECONDARY, rect.width());
+    let version = ui::galley(ui, &version, CALLOUT, 400.0, secondary(), rect.width());
     ui::centred(&painter, &version, x, y);
 }
 

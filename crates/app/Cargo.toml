@@ -32,6 +32,8 @@ serde = { version = "1", features = ["derive"] }
 
 # The stream window (src/mac).
 [target.'cfg(target_os = "macos")'.dependencies]
+# Which output the game plays on.
+audio = { path = "../audio" }
 objc2-app-kit = "0.3.2"
 objc2-core-graphics = "0.3.2"
 block2 = "0.6.2"

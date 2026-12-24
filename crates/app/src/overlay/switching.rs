@@ -6,7 +6,8 @@ use egui::emath::TSTransform;
 use egui::{Color32, Context, FontFamily, FontId, Id, LayerId, Order, Rect, Vec2, pos2, vec2};
 use serde::Deserialize;
 
-use super::ui::{SECONDARY, SEMIBOLD};
+use super::parts::spinner;
+use super::theme::{BODY, SECONDARY, SEMIBOLD, TITLE3};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,9 +18,6 @@ pub(super) struct Switching {
     pub message: String,
 }
 
-/// `.title3` on the Mac.
-const TITLE: f32 = 15.0;
-const BODY: f32 = 13.0;
 /// `ProgressView().controlSize(.large)`.
 const SPINNER: f32 = 32.0;
 /// The VStack's spacing; the title adds 6 above.
@@ -75,32 +73,17 @@ pub(super) fn draw(ctx: &Context, size: Vec2, switching: Option<&Switching>) {
         job.halign = egui::Align::Center;
         painter.layout_job(job)
     };
-    let title = text(&shown.title, TITLE, SEMIBOLD, Color32::WHITE);
+    let title = text(&shown.title, TITLE3, SEMIBOLD, Color32::WHITE);
     let message = text(&shown.message, BODY, 400.0, SECONDARY);
     let height = SPINNER + SPACING + 6.0 + title.size().y + SPACING + message.size().y;
     let mut y = centre.y - height / 2.0;
-    spinner(&painter, pos2(centre.x, y + SPINNER / 2.0), now, 1.0);
+    spinner(&painter, pos2(centre.x, y + SPINNER / 2.0), now, 1.0, Color32::WHITE);
     y += SPINNER + SPACING + 6.0;
     let title_height = title.size().y;
     painter.galley(pos2(centre.x, y), title, Color32::WHITE);
     y += title_height + SPACING;
     painter.galley(pos2(centre.x, y), message, SECONDARY);
     ctx.request_repaint();
-}
-
-/// The Mac's spinning wheel: twelve spokes, the leading one brightest, a turn a second; `scale`
-/// 1 for `.large`.
-pub(crate) fn spinner(painter: &egui::Painter, centre: egui::Pos2, now: f64, scale: f32) {
-    const SPOKES: usize = 12;
-    let lead = ((now % 1.0) * SPOKES as f64) as usize;
-    for i in 0..SPOKES {
-        let angle = i as f32 / SPOKES as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-        let dir = vec2(angle.cos(), angle.sin());
-        let age = (lead + SPOKES - i) % SPOKES;
-        let alpha = 1.0 - age as f32 / SPOKES as f32 * 0.75;
-        let color = Color32::WHITE.gamma_multiply(alpha);
-        painter.line_segment([centre + dir * 8.0 * scale, centre + dir * 15.0 * scale], egui::Stroke::new(3.0 * scale, color));
-    }
 }
 
 #[cfg(test)]

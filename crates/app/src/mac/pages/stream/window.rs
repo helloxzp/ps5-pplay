@@ -9,17 +9,16 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplicationPresentationOptions, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
+    NSApplicationPresentationOptions, NSEvent, NSView, NSWindow, NSWindowButton, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSString,
-    NSTimer,
+    NSNotification, NSObject, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSTimer,
 };
-use objc2_quartz_core::{CALayer, CAMetalLayer};
+use objc2_quartz_core::CAMetalLayer;
 
 use crate::mac::host::{Placement, WindowSpec, new_window};
+use crate::mac::view::{every, fill_parent, host_layer, track_pointer};
 
 /// What the window reports to the app, on the main thread.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -226,17 +225,11 @@ define_class!(
 fn follow_window(on: bool) {
     FOLLOWING.set(on);
     media::apple::overlay::set_resizing(on);
+    // Invalidated below when the change ends.
     let timer = on.then(|| {
-        let block = block2::RcBlock::new(|_: std::ptr::NonNull<NSTimer>| {
+        every(1.0 / 120.0, || {
             media::apple::overlay::draw_now();
-        });
-        // SAFETY: a repeating timer on the main run loop, in its common modes; invalidated when
-        // the change ends.
-        unsafe {
-            let timer = NSTimer::timerWithTimeInterval_repeats_block(1.0 / 120.0, true, &block);
-            NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
-            timer
-        }
+        })
     });
     if let Some(old) = RESIZE_TIMER.replace(timer) {
         old.invalidate();
@@ -652,29 +645,17 @@ impl StreamWindow {
             // SAFETY: NSView's designated initialiser.
             unsafe { msg_send![super(alloc), initWithFrame: rect] }
         };
-        // A layer-hosting view: the layer first, then layer backing. AppKit keeps the layer
-        // sized to the view, and the layer sizes its drawables from its bounds and scale.
+        // The layer sizes its drawables from its bounds and scale.
         let layer = CAMetalLayer::new();
         layer.setContentsScale(window.backingScaleFactor());
         // SAFETY: a constant of Core Animation's.
         layer.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityResizeAspect });
-        let as_layer: &CALayer = &layer;
-        view.setLayer(Some(as_layer));
-        view.setWantsLayer(true);
-        let options = NSTrackingAreaOptions::MouseMoved
-            | NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        let owner: &AnyObject = &view;
-        // SAFETY: plain initialiser; the view owns the area and outlives it.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(<NSTrackingArea as objc2::AnyThread>::alloc(), rect, options, Some(owner), None)
-        };
-        view.addTrackingArea(&area);
+        host_layer(&view, &layer);
+        track_pointer(&view);
         // In a plain container, so a cover (`cover`) can lie over the picture: a layer-hosting
         // view takes no subviews.
         let container = NSView::initWithFrame(NSView::alloc(mtm), rect);
-        view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+        fill_parent(&view);
         container.addSubview(&view);
         window.setContentView(Some(&container));
 
@@ -735,7 +716,7 @@ impl StreamWindow {
         }
         if let Some(view) = view {
             view.setFrame(container.bounds());
-            view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+            fill_parent(view);
             container.addSubview(view);
             self.window.makeFirstResponder(Some(view));
         } else {

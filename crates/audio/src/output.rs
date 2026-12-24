@@ -8,10 +8,11 @@
 use crate::playout::{Packet, Playout, RING_SLOTS};
 use crate::{AudioControl, AudioError, AudioFormat, AudioSink, AudioStats, MAX_PACKET, Shared};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize};
+use cpal::{BufferSize, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize};
 use rtrb::{Producer, RingBuffer};
-use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::{Arc, Mutex, mpsc};
 
 /// Device buffer to ask for, in frames (2.5 ms at 48 kHz). 240 (5 ms) until 2026-12-16: the
 /// output figure went from 7 to 5 ms, with no underrun in three live runs; the callback only
@@ -51,12 +52,40 @@ pub(crate) fn request_device_buffer(config: &mut StreamConfig, sc: &cpal::Suppor
 /// The callback renders in chunks of at most this many device frames.
 const CHUNK_FRAMES: usize = 1024;
 
-/// Plays to the system's default output device.
+/// The output chosen by id ([`set_output`]); none plays to the system's default.
+static OUTPUT: Mutex<Option<String>> = Mutex::new(None);
+/// Bumped when sinks must open their device again: another output chosen, or theirs lost.
+static OUTPUT_TURN: AtomicU32 = AtomicU32::new(0);
+
+/// The outputs there are now, as (id, name). Asks the system about every device: not for a
+/// thread that draws.
+pub fn outputs() -> Vec<(String, String)> {
+    let Ok(devices) = cpal::default_host().output_devices() else { return Vec::new() };
+    devices.filter_map(|d| Some((d.id().ok()?.to_string(), d.description().ok()?.name().to_owned()))).collect()
+}
+
+/// Plays game audio on the output with this id (of [`outputs`]), or on the system's default with
+/// none. A stream already playing moves over once the new device is open. A chosen output that
+/// isn't there, or won't open, leaves the game on the default.
+pub fn set_output(id: Option<String>) {
+    *OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = id;
+    OUTPUT_TURN.fetch_add(1, Release);
+}
+
+/// A playing device stream, and the ring that feeds it.
+type Opened = (cpal::Stream, Producer<Packet>);
+
+/// Plays to the output chosen with [`set_output`], else the system's default (which cpal
+/// follows by itself as it changes).
 pub struct CpalSink {
-    device: cpal::Device,
     shared: Arc<Shared>,
     tx: Option<Producer<Packet>>,
     stream: Option<cpal::Stream>,
+    format: Option<AudioFormat>,
+    /// `OUTPUT_TURN` as of the last opening.
+    turn: u32,
+    /// A device being opened on a thread of its own, the old one playing on meanwhile.
+    opening: Option<mpsc::Receiver<Result<Opened, AudioError>>>,
 }
 
 // cpal 0.18 streams are Send on every platform (UPGRADING.md: "Streams are Send+Sync
@@ -74,9 +103,65 @@ impl CpalSink {
 
     /// Reports into `shared`, so control handles taken from another sink keep working.
     pub(crate) fn with_shared(shared: Arc<Shared>) -> Result<Self, AudioError> {
-        let device = cpal::default_host().default_output_device().ok_or(AudioError::NoDevice)?;
-        Ok(CpalSink { device, shared, tx: None, stream: None })
+        cpal::default_host().default_output_device().ok_or(AudioError::NoDevice)?;
+        Ok(CpalSink { shared, tx: None, stream: None, format: None, turn: 0, opening: None })
     }
+
+    /// Another output was chosen, or the device went away: opens the one to play on now, off
+    /// this thread (it takes from tens of milliseconds to a second over Bluetooth, and this is
+    /// the thread that receives the stream), and moves over when it is ready.
+    fn follow_output(&mut self) {
+        let turn = OUTPUT_TURN.load(Acquire);
+        if turn != self.turn
+            && let Some(f) = self.format
+        {
+            self.turn = turn;
+            let (tx, rx) = mpsc::channel();
+            let shared = self.shared.clone();
+            std::thread::spawn(move || drop(tx.send(open(&f, &shared))));
+            self.opening = Some(rx);
+        }
+        let Some(opening) = &self.opening else { return };
+        match opening.try_recv() {
+            Ok(Ok((stream, tx))) => {
+                self.tx = Some(tx);
+                if let Some(old) = self.stream.replace(stream) {
+                    // Closing a device blocks too.
+                    std::thread::spawn(move || drop(old));
+                }
+            }
+            Ok(Err(_)) => {
+                self.shared.device_errors.fetch_add(1, Relaxed);
+            }
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        self.opening = None;
+    }
+}
+
+/// Opens the chosen output, or the default when none is chosen or the chosen one can't play.
+fn open(f: &AudioFormat, shared: &Arc<Shared>) -> Result<Opened, AudioError> {
+    let host = cpal::default_host();
+    let id = OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let chosen = id.and_then(|id| host.device_by_id(&id.parse().ok()?));
+    if let Some(opened) = chosen.and_then(|d| open_on(&d, f, shared).ok()) {
+        return Ok(opened);
+    }
+    open_on(&host.default_output_device().ok_or(AudioError::NoDevice)?, f, shared)
+}
+
+fn open_on(device: &cpal::Device, f: &AudioFormat, shared: &Arc<Shared>) -> Result<Opened, AudioError> {
+    let (tx, rx) = RingBuffer::new(RING_SLOTS);
+    let playout = Playout::new(rx, f, shared.clone())?;
+    let (config, format) = choose_config(device, f.rate)?;
+    if config.channels == 0 {
+        return Err(AudioError::Device("output has 0 channels".into()));
+    }
+    let stream = with_sample_format!(format, build(device, config, playout, f.rate, shared),
+        other => return Err(AudioError::Device(format!("sample format {other}"))))?;
+    stream.play().map_err(|e| AudioError::Device(e.to_string()))?;
+    Ok((stream, tx))
 }
 
 impl AudioSink for CpalSink {
@@ -84,22 +169,17 @@ impl AudioSink for CpalSink {
         let f = AudioFormat::parse(header)?;
         self.stream = None;
         self.tx = None;
-        let (tx, rx) = RingBuffer::new(RING_SLOTS);
-        let playout = Playout::new(rx, &f, self.shared.clone())?;
-        let (config, format) = choose_config(&self.device, f.rate)?;
-        if config.channels == 0 {
-            return Err(AudioError::Device("output has 0 channels".into()));
-        }
-        let (d, sh) = (&self.device, &self.shared);
-        let stream = with_sample_format!(format, build(d, config, playout, f.rate, sh),
-            other => return Err(AudioError::Device(format!("sample format {other}"))))?;
-        stream.play().map_err(|e| AudioError::Device(e.to_string()))?;
+        self.opening = None;
+        self.format = Some(f);
+        self.turn = OUTPUT_TURN.load(Acquire);
+        let (stream, tx) = open(&f, &self.shared)?;
         self.stream = Some(stream);
         self.tx = Some(tx);
         Ok(f)
     }
 
     fn push(&mut self, frame_index: u16, opus: &[u8]) {
+        self.follow_output();
         push_packet(self.tx.as_mut(), &self.shared, frame_index, opus);
     }
 
@@ -172,8 +252,12 @@ where
                 delay.device_ms.store(ms.to_bits(), Relaxed);
                 mixer.fill(&mut playout, data)
             },
-            move |_e: cpal::Error| {
+            move |e: cpal::Error| {
                 errs.device_errors.fetch_add(1, Relaxed);
+                // Unplugged, or its rate changed under a chosen device: cpal paused the stream.
+                if matches!(e.kind(), ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated) {
+                    OUTPUT_TURN.fetch_add(1, Release);
+                }
             },
             None,
         )
@@ -438,6 +522,41 @@ mod tests {
         assert!(out.chunks(2).all(|f| f[0] == f[1]), "mono is duplicated to both channels");
         assert!(out.iter().any(|&x| x.abs() > 0.05));
         assert_eq!(shared.snapshot().frames_played, 2);
+    }
+
+    /// Every output of this machine in turn, muted, while packets keep coming: each takes over
+    /// and plays, the thread that pushes is never held up, and one that isn't there gives way
+    /// to the default. Needs real devices: `cargo test -p audio -- --ignored moves_to`.
+    #[test]
+    #[ignore = "opens this machine's audio devices"]
+    fn moves_to_another_output_while_playing() {
+        use std::time::{Duration, Instant};
+        let mut sink = CpalSink::new().expect("an output");
+        sink.control().set_muted(true);
+        sink.configure(&PS5_HEADER).expect("the default output");
+        let pk = tone(100);
+        let mut k = 0usize;
+        let ids = outputs().into_iter().chain([("coreaudio:gone".to_owned(), "(not there)".to_owned())]);
+        for (id, name) in ids.map(|(id, name)| (Some(id), name)).chain([(None, "(default)".into())]) {
+            set_output(id);
+            let (mut slowest, mut moved, mut played) = (Duration::ZERO, None, 0);
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(3) {
+                let t = Instant::now();
+                sink.push(k as u16, &pk[k % pk.len()]);
+                slowest = slowest.max(t.elapsed());
+                k += 1;
+                if moved.is_none() && sink.opening.is_none() {
+                    moved = Some(start.elapsed());
+                    played = sink.stats().frames_played;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let after = sink.stats().frames_played - played;
+            println!("{name}: over after {moved:?}, {after} frames played there, slowest push {slowest:?}");
+            assert!(moved.is_some() && after > 100, "{name}");
+            assert!(slowest < Duration::from_millis(5), "{name}: {slowest:?}");
+        }
     }
 
     #[test]

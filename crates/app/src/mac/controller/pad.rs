@@ -112,6 +112,29 @@ pub struct Battery {
     pub charging: bool,
 }
 
+impl Battery {
+    /// `BatteryGlyph`: its SF Symbol.
+    pub fn symbol(&self) -> &'static str {
+        match self.level {
+            _ if self.charging => "battery.100percent.bolt",
+            l if l < 0.13 => "battery.0percent",
+            l if l < 0.38 => "battery.25percent",
+            l if l < 0.63 => "battery.50percent",
+            l if l < 0.88 => "battery.75percent",
+            _ => "battery.100percent",
+        }
+    }
+
+    /// Worth a warning: under 20 % as shown, and not charging.
+    pub fn is_low(&self) -> bool {
+        !self.charging && (self.level * 100.0).round() < 20.0
+    }
+
+    pub fn percent(&self) -> String {
+        format!("{}%", (self.level * 100.0).round())
+    }
+}
+
 /// The gamepad of `c` if it is a DualSense (`dual_sense`) or a DualShock 4.
 fn is_kind(c: &GCController, dual_sense: bool) -> bool {
     // SAFETY: GameController on the main thread.
@@ -680,4 +703,17 @@ fn deadzone(dz: f32, x: &mut i16, y: &mut i16) {
     let k = (r - dz) / (1.0 - dz) / r;
     let axis = |v: f32| ((v * k).clamp(-1.0, 1.0) * 32767.0).round() as i16;
     (*x, *y) = (axis(fx), axis(fy));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Battery;
+
+    #[test]
+    fn a_battery_is_low_under_a_fifth_as_shown_unless_charging() {
+        let at = |level, charging| Battery { name: String::new(), level, charging };
+        assert!(at(0.194, false).is_low() && !at(0.196, false).is_low() && !at(0.1, true).is_low());
+        assert_eq!((at(0.5, false).symbol(), at(0.5, true).symbol()), ("battery.50percent", "battery.100percent.bolt"));
+        assert_eq!(at(0.196, false).percent(), "20%");
+    }
 }

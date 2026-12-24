@@ -2,10 +2,12 @@
 //! controller came or went, the network dipped. The app keeps the clock; this side draws it in
 //! and out.
 
-use egui::{Color32, Context, FontFamily, FontId, Id, LayerId, Order, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Color32, Context, FontFamily, FontId, Id, LayerId, Order, Rect, Vec2, pos2, vec2};
 use serde::Deserialize;
 
-use super::ui::{Icons, SEMIBOLD};
+use super::parts::{icon, middle};
+use super::theme::{BODY, SEMIBOLD};
+use super::ui::Icons;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +24,6 @@ pub(super) struct Toast {
 const HEIGHT: f32 = 40.0;
 const PAD: f32 = 16.0;
 const LABEL_SPACING: f32 = 6.0;
-const BODY: f32 = 13.0;
 const TOP_GAP: f32 = 14.0;
 const BOTTOM_GAP: f32 = 28.0;
 /// `Motion.settle`, `.smooth(duration: 0.45)`.
@@ -63,10 +64,10 @@ pub(super) fn draw(ctx: &Context, size: Vec2, toast: Option<&Toast>, icons: &Ico
     painter.extend(super::ui::glass(rect, (HEIGHT / 2.0) as u8, Color32::TRANSPARENT));
     let mut at = rect.left() + PAD;
     if let Some((texture, g)) = glyph {
-        painter.image(texture, Rect::from_center_size(pos2(at + g.x / 2.0, rect.center().y), g), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        icon(&painter, texture, g, pos2(at + g.x / 2.0, rect.center().y), Color32::WHITE);
         at += taken;
     }
-    let top = rect.center().y - title.size().y / 2.0;
+    let top = rect.center().y - middle(&title);
     painter.galley_with_override_text_color(pos2(at, top), title, Color32::WHITE);
     if t < 1.0 {
         ctx.request_repaint();
@@ -83,7 +84,7 @@ mod tests {
         let mut bounds = Rect::NOTHING;
         for i in 0..count {
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
                 time: Some(from + i as f64 / 60.0),
                 ..Default::default()
             };

@@ -32,8 +32,8 @@
 //! - An underrun cuts to silence mid-buffer instead of fading (a possible click).
 //! - The zero-allocation tests see Rust allocations only. libopus's decoder works on the stack
 //!   in its default build, but C `malloc` isn't intercepted by the tests.
-//! - If the output device disappears, the stream's errors are counted (`device_errors`) but
-//!   the stream isn't rebuilt until the next `configure`.
+//! - A chosen output ([`set_output`]) that comes back after it was unplugged isn't taken up again
+//!   until the next `configure` or `set_output`.
 
 mod aaudio;
 mod drift;
@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Re
 #[cfg(target_os = "android")]
 pub use aaudio::AAudioSink;
 pub use haptics::HapticsOut;
-pub use output::CpalSink;
+pub use output::{CpalSink, outputs, set_output};
 
 /// Size of the audio header in bytes.
 pub const AUDIO_HEADER_SIZE: usize = 14;

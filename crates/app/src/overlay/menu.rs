@@ -7,20 +7,30 @@ use std::sync::Arc;
 
 use egui::{Area, Color32, Context, FontFamily, FontId, Galley, Id, Order, Painter, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
-use super::popover::{self, ACCENT, BODY, Edge, FOOTNOTE, Item, Outcome, Section};
-use super::ui::{Icons, SECONDARY, SEMIBOLD};
+use super::popover::{self, Edge, Item, Outcome, Section};
+use super::parts::{self, icon};
+use super::theme::{ACCENT, BODY, FOOTNOTE, SEMIBOLD, ink as plain, secondary, wash};
+use super::ui::Icons;
 
 const ROW: f32 = 22.0;
 /// A level's own padding.
 const PAD: f32 = 5.0;
 const ROW_PAD: f32 = 8.0;
-/// The check mark's column, when no row has an icon.
-const CHECK: f32 = 12.0;
-/// The icons' column.
+/// The check mark's room at a row's end, clear of its title.
+const CHECK: f32 = 24.0;
+/// The icons' column, when a row has one, and the gap to the titles.
 const ICON: f32 = 18.0;
+const ICON_GAP: f32 = 6.0;
 /// A tile's round button, as the bar's.
 const CIRCLE: f32 = 32.0;
 const TILE_GAP: f32 = 12.0;
+/// A slider's row, down to under its tick marks; its track, whose middle is `ROW / 2` down, the
+/// room after it for the value, then for the button of the item that follows; its knob's radius.
+const SLIDER_ROW: f32 = 28.0;
+const TRACK: f32 = 180.0;
+const VALUE: f32 = 40.0;
+const BUTTON: f32 = 28.0;
+const KNOB: f32 = 7.0;
 /// A submenu laps over its parent this much, as a menu's does.
 const OVERLAP: f32 = 2.0;
 /// While the pointer heads for an open submenu, rows it crosses wait this long, once, before
@@ -78,16 +88,16 @@ pub(super) fn menu(ctx: &Context, id: Id, anchor: Rect, sections: &[Section], vi
         if let Some(k) = h {
             hovered = Some((depth, k));
         }
-        if let Some(k) = c {
-            clicked = Some((depth, k));
+        if let Some((k, chosen)) = c {
+            clicked = Some((depth, k, chosen));
         }
     }
 
-    if let Some((depth, k)) = clicked {
+    if let Some((depth, k, chosen)) = clicked {
         let item = items(levels[depth].0).nth(k).expect("a row drawn").0;
         if item.submenu.is_empty() {
-            outcome.chosen = Some(item.id.clone());
-            outcome.keep_open = item.keeps_open;
+            outcome.chosen = Some(chosen);
+            outcome.keep_open = item.keeps_open || item.slider.is_some();
         } else {
             open.truncate(depth);
             open.push(k);
@@ -208,7 +218,7 @@ struct Laid {
     headers: Vec<(Pos2, Arc<Galley>)>,
     /// A row's title, a tile's caption.
     texts: Vec<Arc<Galley>>,
-    /// Rows have an icon column, not a check mark's.
+    /// Rows have an icon column.
     icons: bool,
 }
 
@@ -216,7 +226,7 @@ fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
     let font = FontId::new(BODY, FontFamily::Proportional);
     let caption = FontId::new(FOOTNOTE, FontFamily::Proportional);
     let icons = items(sections).any(|(i, tiles)| !tiles && i.icon.is_some());
-    let gutter = if icons { ICON } else { CHECK };
+    let gutter = if icons { ICON + ICON_GAP } else { 0.0 };
     let chevron = if items(sections).any(|(i, _)| !i.submenu.is_empty()) { 10.0 } else { 0.0 };
     let texts: Vec<Arc<Galley>> = items(sections)
         .map(|(i, tiles)| match tiles {
@@ -226,7 +236,7 @@ fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
         .collect();
     let headers: Vec<Option<Arc<Galley>>> = sections
         .iter()
-        .map(|s| s.title.as_ref().map(|t| popover::weighted(painter, t, &caption, SECONDARY, SEMIBOLD, f32::INFINITY)))
+        .map(|s| s.title.as_ref().map(|t| popover::weighted(painter, t, &caption, secondary(), SEMIBOLD, f32::INFINITY)))
         .collect();
 
     // Across: the widest row, tile strip or title.
@@ -237,7 +247,11 @@ fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
         k += s.items.len();
         inner = inner.max(match s.tiles {
             true => PAD * 2.0 + texts.iter().map(|t| t.size().x.max(CIRCLE)).sum::<f32>() + TILE_GAP * texts.len().saturating_sub(1) as f32,
-            false => texts.iter().map(|t| ROW_PAD * 2.0 + gutter + 6.0 + t.size().x + 16.0 + chevron).fold(0.0, f32::max),
+            false => s.items.iter().zip(texts).map(|(i, t)| match i.slider {
+                // One width whatever the value, so the menu holds still under the drag.
+                Some(_) => ROW_PAD * 2.0 + TRACK + VALUE + BUTTON,
+                None => ROW_PAD * 2.0 + gutter + t.size().x + CHECK + chevron,
+            }).fold(0.0, f32::max),
         });
     }
 
@@ -264,9 +278,19 @@ fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
             }
             y += tall + PAD * 2.0;
         } else {
-            for _ in &s.items {
-                rows.push(Rect::from_min_size(pos2(PAD, y), vec2(inner, ROW)));
-                y += ROW;
+            let mut after_slider = false;
+            for i in &s.items {
+                if i.slider.is_some() {
+                    rows.push(Rect::from_min_size(pos2(PAD, y), vec2(inner - BUTTON, SLIDER_ROW)));
+                    y += SLIDER_ROW;
+                } else if after_slider {
+                    // At the end of the slider's row.
+                    rows.push(Rect::from_min_size(pos2(PAD + inner - BUTTON, y - SLIDER_ROW), vec2(BUTTON, ROW)));
+                } else {
+                    rows.push(Rect::from_min_size(pos2(PAD, y), vec2(inner, ROW)));
+                    y += ROW;
+                }
+                after_slider = i.slider.is_some();
             }
         }
         k += s.items.len();
@@ -275,7 +299,7 @@ fn lay_out(painter: &Painter, sections: &[Section]) -> Laid {
 }
 
 /// Draws a level at `frame`; `open` is its row whose submenu is open, lit with it. The row the
-/// pointer is over, and the one clicked, if any.
+/// pointer is over, and the one clicked (or slid) with what it sends, if any.
 #[allow(clippy::too_many_arguments)]
 fn draw_level(
     ctx: &Context,
@@ -286,7 +310,7 @@ fn draw_level(
     arrow: Option<(f32, Edge)>,
     open: Option<usize>,
     icons: &Icons,
-) -> (Option<usize>, Option<usize>) {
+) -> (Option<usize>, Option<(usize, String)>) {
     let (mut hovered, mut clicked) = (None, None);
     Area::new(id).fixed_pos(frame.min).order(Order::Foreground).show(ctx, |ui| {
         let rect = Rect::from_min_size(ui.max_rect().min, laid.size);
@@ -300,59 +324,85 @@ fn draw_level(
         let painter = ui.painter();
         popover::chrome(painter, rect, arrow);
         for y in &laid.dividers {
-            painter.hline(rect.left() + PAD..=rect.right() - PAD, rect.top() + y, Stroke::new(1.0, Color32::from_white_alpha(25)));
+            painter.hline(rect.left() + PAD..=rect.right() - PAD, rect.top() + y, Stroke::new(1.0, wash(25)));
         }
         for (p, g) in &laid.headers {
-            painter.galley(*p + at, g.clone(), SECONDARY);
+            painter.galley(*p + at, g.clone(), secondary());
         }
-        let gutter = if laid.icons { ICON } else { CHECK };
+        let gutter = if laid.icons { ICON + ICON_GAP } else { 0.0 };
+        let mut after_slider = false;
         for (k, (item, tile)) in items(sections).enumerate() {
             let r = laid.rows[k].translate(at);
-            let response = ui.interact(r, id.with(k), Sense::click());
+            let response = ui.interact(r, id.with(k), if item.slider.is_some() { Sense::click_and_drag() } else { Sense::click() });
             // One row lit a level: the one whose submenu is open, else the one under the pointer.
             let lit = item.enabled && open.map_or(response.hovered(), |o| o == k);
             if item.enabled && response.hovered() {
                 hovered = Some(k);
             }
-            if item.enabled && response.clicked() {
-                clicked = Some(k);
-            }
             let text = &laid.texts[k];
+            if let Some(s) = item.slider {
+                let middle = r.top() + ROW / 2.0;
+                let track = Rect::from_min_max(pos2(r.left() + ROW_PAD, middle - 2.0), pos2(r.right() - ROW_PAD - VALUE, middle + 2.0));
+                let step = response.interact_pointer_pos().filter(|_| item.enabled).map_or(s.at, |p| {
+                    (((p.x - track.left()) / track.width()).clamp(0.0, 1.0) * s.of as f32).round() as u32
+                });
+                if step != s.at {
+                    clicked = Some((k, format!("{}.{step}", item.id)));
+                }
+                let knob = pos2(track.left() + track.width() * (step as f32 / s.of as f32).min(1.0), track.center().y);
+                // A mark a step, the ends' and the middle's longer.
+                for n in 0..=s.of {
+                    let x = track.left() + track.width() * (n as f32 / s.of as f32);
+                    let (tall, ink) = if n * 2 % s.of == 0 { (6.0, 150) } else { (3.0, 80) };
+                    painter.vline(x, middle + KNOB + 2.0..=middle + KNOB + 2.0 + tall, Stroke::new(1.0, wash(ink)));
+                }
+                painter.rect_filled(track, 2.0, wash(40));
+                painter.rect_filled(Rect::from_min_max(track.min, pos2(knob.x, track.bottom())), 2.0, ACCENT);
+                painter.circle_filled(knob + vec2(0.0, 0.5), KNOB + 0.5, Color32::from_black_alpha(60));
+                painter.circle_filled(knob, KNOB, Color32::from_gray(236));
+                painter.galley_with_override_text_color(pos2(r.right() - ROW_PAD - text.size().x, middle - parts::middle(text)), text.clone(), plain());
+                after_slider = true;
+                continue;
+            }
+            let button = std::mem::take(&mut after_slider);
+            if item.enabled && response.clicked() {
+                clicked = Some((k, item.id.clone()));
+            }
             if tile {
                 // `.white.opacity(lit ? 0.3 : 0.14)`, all at 0.4 when it can't be pressed.
                 let dim = if item.enabled { 1.0 } else { 0.4 };
                 let centre = pos2(r.center().x, r.top() + CIRCLE / 2.0);
-                painter.circle_filled(centre, CIRCLE / 2.0, Color32::from_white_alpha(if lit { 77 } else { 36 }).gamma_multiply(dim));
+                painter.circle_filled(centre, CIRCLE / 2.0, wash(if lit { 77 } else { 36 }).gamma_multiply(dim));
                 if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
-                    icon(painter, *tex, *g, centre, Color32::WHITE.gamma_multiply(dim));
+                    icon(painter, *tex, *g, centre, plain().gamma_multiply(dim));
                 }
-                let ink = if lit { Color32::WHITE } else { SECONDARY };
+                let ink = if lit { plain() } else { secondary() };
                 painter.galley_with_override_text_color(pos2(r.center().x - text.size().x / 2.0, r.top() + CIRCLE + 5.0), text.clone(), ink.gamma_multiply(dim));
                 continue;
             }
             if lit {
                 painter.rect_filled(r, 5, ACCENT);
             }
-            let ink = if lit || item.enabled { Color32::WHITE } else { SECONDARY };
-            let column = pos2(r.left() + ROW_PAD + gutter / 2.0, r.center().y);
-            if laid.icons {
+            // White on the accent; else the theme's.
+            let ink = if lit { Color32::WHITE } else if item.enabled { plain() } else { secondary() };
+            if button {
                 if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
-                    icon(painter, *tex, *g, column, ink);
+                    icon(painter, *tex, *g, r.center(), ink);
                 }
-            } else if item.checked {
-                check(painter, column, ink);
+                continue;
             }
-            painter.galley_with_override_text_color(pos2(r.left() + ROW_PAD + gutter + 6.0, r.center().y - text.size().y / 2.0), text.clone(), ink);
+            if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
+                icon(painter, *tex, *g, pos2(r.left() + ROW_PAD + ICON / 2.0, r.center().y), ink);
+            }
+            painter.galley_with_override_text_color(pos2(r.left() + ROW_PAD + gutter, r.center().y - parts::middle(text)), text.clone(), ink);
             if !item.submenu.is_empty() {
                 chevron(painter, pos2(r.right() - ROW_PAD - 2.0, r.center().y), ink);
+            } else if item.checked {
+                check(painter, pos2(r.right() - ROW_PAD - 5.0, r.center().y), ink);
             }
         }
     });
     (hovered, clicked)
-}
-
-fn icon(painter: &Painter, texture: egui::TextureId, size: Vec2, centre: Pos2, tint: Color32) {
-    painter.image(texture, Rect::from_center_size(centre, size), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), tint);
 }
 
 /// A check mark, as SF's `checkmark` at the caption's size, bold.
@@ -383,6 +433,7 @@ mod tests {
             checked: false,
             enabled: true,
             keeps_open: false,
+            slider: None,
             submenu: vec![],
         }
     }
@@ -424,6 +475,43 @@ mod tests {
         let away = pos2(100.0, 500.0);
         let outcome = pass(&ctx, 0.4, vec![egui::Event::PointerMoved(away), press(away, true)], draw);
         assert!(outcome.dismissed && outcome.chosen.is_none());
+    }
+
+    #[test]
+    fn a_slider_sends_its_step_as_it_is_dragged_and_the_menu_stays() {
+        let ctx = Context::default();
+        let output = Item { submenu: vec![rows(vec![item("output.a", "扬声器")])], ..item("output", "输出") };
+        let sections = vec![rows(vec![Item { slider: Some(popover::Slider { at: 10, of: 20 }), ..item("volume", "1.0x") }, output])];
+        let anchor = Rect::from_min_size(pos2(484.0, 12.0), vec2(32.0, 32.0));
+        let id = Id::unique("test.slider");
+        let draw = |c: &Context| menu(c, id, anchor, &sections, vec2(1000.0, 600.0), Edge::Below, &Icons::new());
+        // Full size before it is measured.
+        for i in 0..30 {
+            pass(&ctx, i as f64 / 60.0, vec![], draw);
+        }
+        let area = ctx.memory(|m| m.area_rect(id)).expect("the menu");
+        let at = |t: f32| pos2(area.left() + PAD + ROW_PAD + TRACK * t, area.top() + PAD + ROW / 2.0);
+        // Pressed where it stands: nothing to send.
+        pass(&ctx, 1.0, vec![egui::Event::PointerMoved(at(0.5))], draw);
+        assert_eq!(pass(&ctx, 1.02, vec![press(at(0.5), true)], draw).chosen, None);
+        let dragged = pass(&ctx, 1.04, vec![egui::Event::PointerMoved(at(0.75))], draw);
+        assert_eq!((dragged.chosen.as_deref(), dragged.keep_open), (Some("volume.15"), true));
+        // Past the end, off the menu: the last step, and the menu isn't dismissed.
+        let past = pass(&ctx, 1.06, vec![egui::Event::PointerMoved(pos2(990.0, 500.0))], draw);
+        assert_eq!((past.chosen.as_deref(), past.dismissed), (Some("volume.20"), false));
+        pass(&ctx, 1.08, vec![press(pos2(990.0, 500.0), false)], draw);
+        assert_eq!(pass(&ctx, 1.1, vec![egui::Event::PointerMoved(at(0.2))], draw).chosen, None, "let go");
+
+        // The button at its end opens the outputs; back on the slider they close.
+        let open = || ctx.data(|d| d.get_temp::<Vec<usize>>(id.with("open")));
+        assert!((area.height() - PAD * 2.0 - SLIDER_ROW).abs() <= 1.0, "one row: {area:?}");
+        let button = pos2(area.right() - PAD - BUTTON / 2.0, at(0.0).y);
+        pass(&ctx, 1.3, vec![egui::Event::PointerMoved(button)], draw);
+        pass(&ctx, 1.32, vec![], draw);
+        assert_eq!(open(), Some(vec![1]));
+        pass(&ctx, 1.6, vec![egui::Event::PointerMoved(at(0.2))], draw);
+        pass(&ctx, 1.62, vec![], draw);
+        assert_eq!(open(), Some(vec![]));
     }
 
     #[test]

@@ -18,10 +18,16 @@ use serde_json::{Value, json};
 
 use super::source::{Connect, Stream};
 use super::window::StreamWindow;
+use crate::mac::common::after;
 use crate::mac::controller::{feedback, keys, pad};
+use crate::mac::pages::advice;
+use crate::mac::pages::options::{
+    FEEDBACK, FITS, GAMUTS, GYRO, MONITORS, Options, QUALITIES, RANGES, SHARPEN, STICK, SUPER_RESOLUTION, SUPER_SAMPLING, TOUCHPAD, quality_title,
+    store, stored,
+};
 use crate::mac::{settings, symbols, with_app};
 use crate::overlay::link;
-use crate::tr::{tr, trf};
+use crate::tr::{system, tr, trf};
 
 /// `chromeLinger` on the Mac.
 const LINGER: Duration = Duration::from_millis(1500);
@@ -37,18 +43,6 @@ enum Monitor {
     MetalHud,
 }
 
-/// `StreamQuality`, lightest to sharpest after Automatic.
-pub(in crate::mac) const QUALITIES: [&str; 4] = ["auto", "light", "balanced", "sharp"];
-
-pub(in crate::mac) fn quality_title(q: &str) -> String {
-    tr(match q {
-        "light" => "Smooth",
-        "balanced" => "Balanced",
-        "sharp" => "Sharp",
-        _ => "Automatic",
-    })
-}
-
 /// `StreamBitrate`: Automatic, then 5 to 50 Mbps by 5.
 fn bitrate_choices() -> Vec<Option<i64>> {
     std::iter::once(None).chain((5..=50).step_by(5).map(Some)).collect()
@@ -58,48 +52,15 @@ fn bitrate_title(mbps: Option<i64>) -> String {
     mbps.map_or_else(|| tr("Automatic"), |m| format!("{m} Mbps"))
 }
 
-/// `GameVolume.steps`: 2.0x down to 0.1x.
-fn volume_steps() -> Vec<f64> {
-    (1..=20).rev().map(|n| n as f64 / 10.0).collect()
-}
-
-/// A setting's choices, in groups each under its title (`SettingOption.sections`): the raw value
-/// stored and the catalog key of its title.
-pub(in crate::mac) type Options = &'static [(Option<&'static str>, &'static [(&'static str, &'static str)])];
-
-pub(in crate::mac) const RANGES: Options = &[(None, &[("0", "Automatic"), ("1", "Limited Range"), ("2", "Full Range")])];
-pub(in crate::mac) const GAMUTS: Options =
-    &[(None, &[("0", "Standard"), ("1", "sRGB"), ("2", "Display P3"), ("3", "Adobe RGB"), ("4", "Vivid")])];
-pub(in crate::mac) const SHARPEN: Options =
-    &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Very High")])];
-/// Raw values are what Settings stores; the order is the menu's.
-pub(in crate::mac) const SUPER_RESOLUTION: Options = &[(
-    None,
-    &[("0", "Disabled"), ("6", "Match Window"), ("1", "2K"), ("2", "2.5K"), ("3", "3K"), ("4", "4K"), ("5", "5K")],
-)];
-pub(in crate::mac) const SUPER_SAMPLING: Options =
-    &[(None, &[("0", "Disabled"), ("1", "Low"), ("2", "Medium"), ("3", "High"), ("4", "Ultra")])];
-pub(in crate::mac) const FITS: Options = &[
-    (Some("Follow the Screen"), &[("fit", "Fit"), ("safeZoom", "Safe zoom"), ("fill", "Fill")]),
-    (Some("Fixed Shape"), &[("16:9", "16:9"), ("16:10", "16:10"), ("4:3", "4:3"), ("5:4", "5:4")]),
-];
-pub(in crate::mac) const MONITORS: Options = &[(None, &[("0", "Off"), ("1", "Minimal"), ("2", "Detailed"), ("3", "Metal HUD")])];
-
-pub(in crate::mac) const GYRO: Options = &[(
-    None,
-    &[("off", "Disabled"), ("controller", "Controller Gyroscope"), ("corrected", "Controller Gyroscope, Corrected")],
-)];
-pub(in crate::mac) const TOUCHPAD: Options = &[(None, &[("full", "Full Touch"), ("pressOnly", "Touchpad Press Only")])];
-pub(in crate::mac) const STICK: Options = &[(None, &[("none", "No Correction"), ("zeroing", "Zeroing Correction")])];
-/// The settings stored as strings, not numbers.
-const STRING_KEYS: &[&str] = &[settings::PICTURE_FIT, pad::GYRO, pad::TOUCHPAD, pad::STICK];
+/// `GameVolume.max`, 2.0x, in the menus' steps of a tenth.
+const VOLUME_STEPS: u32 = 20;
 
 /// `ControllerOptionPickers(asMenu: true)`: the Game menu's Controller Feedback.
 fn controller_feedback() -> Value {
-    // `FeedbackLevel`: off, or on at a strength, stored as the switch and the strength apart.
     let level = |id: &str, title: &str, switch: &str, strength: &str| {
         let stored = feedback::level_raw(switch, strength);
-        let items: Vec<Value> = [("off", "Disabled"), ("light", "Weak"), ("medium", "Medium"), ("strong", "Strong")]
+        let items: Vec<Value> = FEEDBACK[0]
+            .1
             .iter()
             .map(|(raw, name)| json!({ "id": format!("feedback.{id}.{raw}"), "title": tr(name), "checked": *raw == stored }))
             .collect();
@@ -133,27 +94,6 @@ fn choices(key: &str, options: Options, title: Option<String>) -> Vec<Value> {
         .collect()
 }
 
-/// The raw value of `key`'s choice now, among `options`.
-pub(in crate::mac) fn stored(key: &str, options: Options) -> String {
-    if STRING_KEYS.contains(&key) {
-        // The default: Fit, Controller Gyroscope (the second), Full Touch, No Correction.
-        settings::string(key, options[0].1[if key == pad::GYRO { 1 } else { 0 }].0)
-    } else {
-        settings::int(key, 0).to_string()
-    }
-}
-
-/// Writes `raw` as `key`'s choice, as Settings and the menus store it.
-pub(in crate::mac) fn store(key: &str, raw: &str) {
-    if STRING_KEYS.contains(&key) {
-        settings::set_string(key, raw);
-    } else if let Ok(value) = raw.parse::<i64>() {
-        settings::set_int(key, value);
-    } else if let Ok(on) = raw.parse::<bool>() {
-        settings::set_bool(key, on);
-    }
-}
-
 /// `PopMenu.toggle`: a stored switch, checked when on. Choosing it sends `set:<key>:<new>`.
 fn toggle(title: &str, key: &str, fallback: bool) -> Value {
     let on = settings::bool(key, fallback);
@@ -164,6 +104,11 @@ fn toggle(title: &str, key: &str, fallback: bool) -> Value {
 /// ponytail: Automatic fits the screen in StreamView; here it asks for 1080p.
 pub(in crate::mac) fn picture(quality: &str) -> Picture {
     Picture { height: if quality == "light" { 540 } else { 1080 }, high_quality: quality == "sharp", hdr: false }
+}
+
+/// Game sound goes to the output chosen, now or as the next stream starts.
+pub(in crate::mac) fn apply_output() {
+    audio::set_output(Some(settings::string(settings::SOUND_OUTPUT, "")).filter(|id| !id.is_empty()));
 }
 
 /// The stream screen's state, on the main thread.
@@ -180,6 +125,8 @@ pub(in crate::mac) struct App {
     /// The Metal-style monitor's graph: a reading each report, the last 60.
     pub fps_history: Vec<u32>,
     pub chrome_visible: bool,
+    /// The sound outputs (id, name) as of the bar last coming up.
+    pub outputs: Vec<(String, String)>,
     /// Bumped by every reveal, so an older hide timer lets go.
     pub hide_task: u64,
     pub quick_open: bool,
@@ -205,6 +152,8 @@ pub(in crate::mac) struct App {
     pub was_quick: bool,
     /// `appInFront`: this app is the active one.
     pub in_front: bool,
+    /// The Mac is locked: nobody sees the picture.
+    pub locked: bool,
     /// Over the picture while there's no game to see: connecting, reconnecting, failed.
     pub cover: Option<super::cover::CoverView>,
     /// Starts the stream again (Try Again); none for a clip, which closes when it ends.
@@ -238,32 +187,6 @@ fn quality_label(rtt_ms: f32) -> String {
     })
 }
 
-/// RustEngine.swift `advice(_:fix:)`: the verdict in the app's words. The library's page says
-/// it too.
-pub(in crate::mac) fn advice(check: &NetCheck) -> String {
-    match check.fix {
-        Fix::None if check.grade == Grade::Great => {
-            let ms = check.rtt_ms.map(|ms| ms.round().max(1.0) as i64);
-            let (with, without) = if check.advice.starts_with("Great: wired") {
-                ("Great: wired, %lld ms", "Great: wired")
-            } else if check.advice.starts_with("Great: Wi-Fi") {
-                ("Great: Wi-Fi, %lld ms", "Great: Wi-Fi")
-            } else {
-                ("Great connection, %lld ms", "Great connection")
-            };
-            ms.map_or_else(|| tr(without), |ms| trf(with, &[&ms]))
-        }
-        Fix::None => tr("Good connection."),
-        Fix::WifiBusy => tr("Wi-Fi is busy: move closer to the router or use 5 GHz."),
-        Fix::DroppingData => tr("The network is dropping data: check the cable and the router."),
-        Fix::Uneven => tr("The connection is uneven: pause downloads on this network."),
-        Fix::SlowOnWifi => tr("The console is slow to answer: use a cable for the console or this device."),
-        Fix::SlowNetwork => tr("The console is slow to answer: check that it's on the same home network."),
-        Fix::UseCable => tr("Good. A cable would make it steadier."),
-        Fix::TurnOffVpn => tr("A VPN is carrying the stream: turn it off for less lag."),
-    }
-}
-
 /// `connectionStatus`: the verdict's advice; a great one gives way to the live grade once the
 /// round trip slips.
 fn connection_status(check: Option<&NetCheck>, rtt_ms: f32) -> String {
@@ -281,28 +204,6 @@ fn playing_time(since: Instant) -> String {
     let s = since.elapsed().as_secs();
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
-}
-
-/// `BatteryGlyph`.
-pub(in crate::mac) fn battery_icon(level: f32, charging: bool) -> &'static str {
-    if charging {
-        return "battery.100percent.bolt";
-    }
-    match level {
-        l if l < 0.13 => "battery.0percent",
-        l if l < 0.38 => "battery.25percent",
-        l if l < 0.63 => "battery.50percent",
-        l if l < 0.88 => "battery.75percent",
-        _ => "battery.100percent",
-    }
-}
-
-pub(in crate::mac) fn battery_low(level: f32, charging: bool) -> bool {
-    !charging && (level * 100.0).round() < 20.0
-}
-
-pub(in crate::mac) fn percent(level: f32) -> String {
-    format!("{}%", (level * 100.0).round())
 }
 
 /// Every SF Symbol in `state`, for `symbols::ensure`.
@@ -330,6 +231,10 @@ impl App {
 
     fn volume(&self) -> f64 {
         settings::f64(settings::SOUND_VOLUME, 1.0)
+    }
+
+    fn volume_step(&self) -> u32 {
+        (self.volume() * 10.0).round() as u32
     }
 
     fn pinned(&self) -> bool {
@@ -368,9 +273,20 @@ impl App {
         }
     }
 
+    /// The Mac was locked or unlocked. Locked, the window server takes no pictures: frames sent
+    /// to it anyway were counted as dropped.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        if let Some(stream) = &self.stream {
+            stream.set_visible(!locked);
+        }
+    }
+
     pub fn on_stats(&mut self, stats: SessionStats) {
         self.stats = stats;
-        self.fps_history.push(fps(&stats));
+        if !self.locked {
+            self.fps_history.push(fps(&stats));
+        }
         let over = self.fps_history.len().saturating_sub(60);
         self.fps_history.drain(..over);
         // The flag can stay set for good on a slow Mac, so a notice held back by the quick
@@ -392,15 +308,12 @@ impl App {
         if first && crate::mac::settings::bool(crate::mac::settings::AUTO_FULL_SCREEN, false) && !self.window.is_full_screen() {
             // Once the window has finished coming in: asked during its opening animation, AppKit
             // marks it full screen and never moves it there.
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(600));
-                run_on_main(|| {
-                    crate::mac::with_app(|app| {
-                        if !app.window.is_full_screen() {
-                            app.window.toggle_full_screen();
-                        }
-                    })
-                });
+            after(Duration::from_millis(600), || {
+                with_app(|app| {
+                    if !app.window.is_full_screen() {
+                        app.window.toggle_full_screen();
+                    }
+                })
             });
         }
         // The new session landed: the switching screen goes.
@@ -429,18 +342,45 @@ impl App {
         self.publish();
     }
 
+    /// Reads the sound outputs again for the menus, off the main thread.
+    fn refresh_outputs() {
+        std::thread::spawn(|| {
+            let outputs = audio::outputs();
+            run_on_main(move || {
+                with_app(|app| {
+                    if app.outputs != outputs {
+                        app.outputs = outputs;
+                        app.publish();
+                    }
+                })
+            });
+        });
+    }
+
+    /// The menu section of sound outputs; one chosen but gone plays on the system's.
+    fn output_section(&self) -> Value {
+        let stored = settings::string(settings::SOUND_OUTPUT, "");
+        let chosen = self.outputs.iter().find(|(id, _)| *id == stored).map_or("", |(id, _)| id);
+        let default = (String::new(), system("System Default", "跟随系统"));
+        let items: Vec<Value> = std::iter::once(&default)
+            .chain(&self.outputs)
+            .map(|(id, name)| json!({ "id": format!("output.{id}"), "title": name, "checked": id == chosen }))
+            .collect();
+        json!({ "title": system("Output", "输出"), "items": items })
+    }
+
     pub fn reveal_chrome(&mut self) {
+        if !self.chrome_visible {
+            Self::refresh_outputs();
+        }
         self.chrome_visible = true;
         self.hide_task += 1;
         self.schedule_hide(self.hide_task, LINGER);
         self.publish();
     }
 
-    fn schedule_hide(&self, task: u64, after: Duration) {
-        std::thread::spawn(move || {
-            std::thread::sleep(after);
-            run_on_main(move || with_app(|app| app.hide_chrome(task)));
-        });
+    fn schedule_hide(&self, task: u64, delay: Duration) {
+        after(delay, move || with_app(|app| app.hide_chrome(task)));
     }
 
     /// The linger is over: not from under a pointer resting on it. The bar goes even under the
@@ -554,11 +494,15 @@ impl App {
                 } else if let Some(raw) = id.strip_prefix("feedback.triggers.") {
                     feedback::set_level(feedback::TRIGGERS, feedback::TRIGGER_STRENGTH, raw);
                     self.setting_changed(feedback::TRIGGERS);
-                } else if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<usize>().ok())
-                    && let Some(&volume) = volume_steps().get(step)
+                } else if let Some(step) = id.strip_prefix("volume.").and_then(|s| s.parse::<u32>().ok())
+                    && step <= VOLUME_STEPS
                 {
-                    settings::set_f64(settings::SOUND_VOLUME, volume);
-                    self.apply_sound();
+                    settings::set_f64(settings::SOUND_VOLUME, f64::from(step) / 10.0);
+                    // As the system's volume: moving it brings the sound back.
+                    self.set_muted(false);
+                } else if let Some(output) = id.strip_prefix("output.") {
+                    settings::set_string(settings::SOUND_OUTPUT, output);
+                    apply_output();
                     self.publish();
                 } else if let Some(q) = id.strip_prefix("quality.")
                     && QUALITIES.contains(&q)
@@ -850,16 +794,13 @@ impl App {
         let id = self.toasts;
         self.toast = Some((id, symbol, text));
         self.publish();
-        std::thread::spawn(move || {
-            std::thread::sleep(TOAST_TIME);
-            run_on_main(move || {
-                with_app(|app| {
-                    if app.toast.as_ref().is_some_and(|t| t.0 == id) {
-                        app.toast = None;
-                        app.publish();
-                    }
-                })
-            });
+        after(TOAST_TIME, move || {
+            with_app(|app| {
+                if app.toast.as_ref().is_some_and(|t| t.0 == id) {
+                    app.toast = None;
+                    app.publish();
+                }
+            })
         });
     }
 
@@ -946,22 +887,18 @@ impl App {
         .then(|| format!("{} ms · {} fps", s.rtt_ms.round() as i64, fps(s)));
         let battery = pad::battery().map(|b| {
             json!({
-                "icon": battery_icon(b.level, b.charging),
-                "text": percent(b.level),
-                "low": battery_low(b.level, b.charging),
+                "icon": b.symbol(),
+                "text": b.percent(),
+                "low": b.is_low(),
                 "help": if b.charging { trf("%@ is charging", &[&b.name]) } else { trf("%@ battery", &[&b.name]) },
             })
         });
         let muted = self.muted();
-        let chosen = {
-            let v = self.volume();
-            volume_steps().into_iter().enumerate().min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|(i, _)| i)
-        };
         let volume_menu = json!([
-            { "items": [{ "id": "mute", "title": tr("Mute"), "checked": muted }] },
-            { "title": tr("Volume"), "items": volume_steps().iter().enumerate().map(|(i, step)| json!({
-                "id": format!("volume.{i}"), "title": format!("{step:.1}x"), "checked": Some(i) == chosen,
-            })).collect::<Vec<_>>() },
+            { "title": tr("Volume"), "items": [
+                { "id": "volume", "title": format!("{:.1}x", self.volume()), "slider": { "at": self.volume_step(), "of": VOLUME_STEPS } },
+                { "id": "output", "title": system("Output", "输出"), "icon": "airplayaudio", "submenu": [self.output_section()] },
+            ] },
         ]);
         let pinned = self.pinned();
         let buttons = json!([
@@ -970,7 +907,8 @@ impl App {
                       else { tr("Click to mute game sound (⌃⌘M). Click and hold for volume.") } },
             { "id": "ps", "icon": "playstation.logo", "help": tr("Press the PS button on the console") },
             { "id": "menu", "icon": "square.grid.2x2.fill", "help": tr("Quick menu (⌘K)") },
-            { "id": "pin", "icon": if pinned { "pin.fill" } else { "pin" },
+            // Solid as the others in the bar; pinned, an outline (the person asked, 2026-12-25).
+            { "id": "pin", "icon": if pinned { "pin" } else { "pin.fill" },
               "help": if pinned { tr("The toolbar stays on screen. Click to let it hide.") } else { tr("Keep the toolbar on screen") } },
             { "id": "end", "icon": "xmark", "disabled": self.turning_off, "plain": true,
               "menu": [{ "items": [
@@ -1028,7 +966,7 @@ impl App {
         let mut session = Vec::new();
         if let Some(b) = pad::battery() {
             session.push(json!({ "label": tr("Controller"), "value": [{ "text": b.name }] }));
-            let mut value = vec![json!({ "text": percent(b.level) })];
+            let mut value = vec![json!({ "text": b.percent() })];
             if b.charging {
                 value.push(json!({ "text": tr("  Charging").trim(), "quiet": true }));
             }
@@ -1112,8 +1050,6 @@ impl App {
             picture[0]["items"].as_array().and_then(|items| items.iter().find(|i| i["id"] == id)).cloned().unwrap_or(Value::Null)
         };
         let live = self.stream.is_some() && !self.turning_off;
-        let v = self.volume();
-        let chosen = volume_steps().into_iter().enumerate().min_by(|a, b| (a.1 - v).abs().total_cmp(&(b.1 - v).abs())).map(|(i, _)| i);
         json!([
             { "items": [
                 { "id": "end", "title": tr("Stop Playing"), "key": ".", "enabled": !self.turning_off },
@@ -1127,8 +1063,8 @@ impl App {
             { "items": [part("picture.color"), part("picture.fit"), part("picture.enhancement"), part("picture.monitor")] },
             { "items": [
                 { "id": "volume", "title": tr("Volume Settings"), "submenu": [{ "items":
-                    volume_steps().iter().enumerate().map(|(i, step)| json!({
-                        "id": format!("volume.{i}"), "title": format!("{step:.1}x"), "checked": Some(i) == chosen,
+                    (1..=VOLUME_STEPS).rev().map(|step| json!({
+                        "id": format!("volume.{step}"), "title": format!("{:.1}x", f64::from(step) / 10.0), "checked": step == self.volume_step(),
                     })).collect::<Vec<_>>() }] },
                 { "id": "mute", "title": tr("Mute Game Sound"), "checked": self.muted(), "key": "m", "mods": ["cmd", "ctrl"] },
                 toggle(&tr("Mute When in the Background"), settings::MUTE_IN_BACKGROUND, false),
@@ -1198,7 +1134,7 @@ impl App {
 
     /// `key` was just stored, here or in Settings: the game follows it now.
     pub fn setting_changed(&mut self, key: &str) {
-        if STRING_KEYS.contains(&key) || key.starts_with("controls.") {
+        if key.starts_with("controls.") {
             pad::reload_options();
         }
         // Vibration and the triggers at their new level, now.
@@ -1302,9 +1238,9 @@ impl App {
         if let Some(b) = pad::battery() {
             rows.push(json!({
                 "label": tr("Controller"),
-                "value": percent(b.level) + if b.charging { ", charging" } else { "" },
-                "icon": battery_icon(b.level, b.charging),
-                "alert": battery_low(b.level, b.charging),
+                "value": b.percent() + if b.charging { ", charging" } else { "" },
+                "icon": b.symbol(),
+                "alert": b.is_low(),
             }));
         }
         if let Some(since) = self.playing_since {
@@ -1341,10 +1277,6 @@ mod tests {
     #[test]
     fn the_words_and_numbers_match_streamview() {
         assert_eq!(playing_time(Instant::now()), "0:00");
-        assert_eq!(battery_icon(0.5, false), "battery.50percent");
-        assert!(battery_low(0.194, false) && !battery_low(0.196, false) && !battery_low(0.1, true));
-        assert_eq!(volume_steps().first(), Some(&2.0));
-        assert_eq!(volume_steps().len(), 20);
         assert_eq!(bitrate_choices().len(), 11);
         assert_eq!(picture("light").height, 540);
         assert!(picture("sharp").high_quality && !picture("balanced").high_quality);

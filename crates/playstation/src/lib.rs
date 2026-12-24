@@ -515,6 +515,10 @@ impl Stream for Session {
         self.set_haptics_gain(gain);
     }
 
+    fn set_visible(&self, visible: bool) {
+        self.set_video_visible(visible);
+    }
+
     fn change_picture(&self, picture: Picture) -> Result<(), String> {
         Session::change_picture(self, picture).map_err(|e| e.to_string())
     }

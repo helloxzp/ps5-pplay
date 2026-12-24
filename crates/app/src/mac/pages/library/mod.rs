@@ -282,11 +282,8 @@ fn settle(found: Vec<consoles::Console>, ok: bool, asked: Vec<Console>) {
         })
     })
     .flatten();
-    if let Some(after) = again {
-        std::thread::spawn(move || {
-            std::thread::sleep(after);
-            run_on_main(scan);
-        });
+    if let Some(delay) = again {
+        crate::mac::common::after(delay, scan);
     }
     play_default_once();
     test_connection();
@@ -576,8 +573,7 @@ pub(in crate::mac) fn remember(address: &str, game: Summary) {
 
 /// `LocalNetworkAccess.openSettings`: the Local Network list in System Settings.
 fn open_local_network_settings() {
-    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
-    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    crate::mac::common::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
 }
 
 /// Draws the library again: the account changed outside a frame (Set Up's sign-in), or the

@@ -13,11 +13,10 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Instant;
 
-use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEvent, NSView, NSWindowOcclusionState, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSEvent, NSView, NSWindowOcclusionState};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSString, NSTimer};
 use objc2_metal::{
@@ -25,9 +24,10 @@ use objc2_metal::{
     MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction,
 };
-use objc2_quartz_core::{CALayer, CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
 use super::ui::Palette;
+use crate::mac::view::{every, ground, host_layer};
 
 /// Gloss.swift's `Uniforms`, laid out as Metal's struct (`float4` on 16, `float2` on 8).
 #[repr(C, align(16))]
@@ -49,6 +49,8 @@ struct Uniforms {
     look: f32,
     /// Which way is down across the screen; zero on the Mac.
     tilt: [f32; 2],
+    /// 1 on a light page, else 0.
+    day: f32,
 }
 
 /// What a scene draws from: the palette's tint and warmth, the room's light, the console's seed.
@@ -58,6 +60,7 @@ struct Scene {
     lit: f32,
     seed: [f32; 4],
     look: f32,
+    day: f32,
 }
 
 impl Scene {
@@ -74,7 +77,8 @@ impl Scene {
             1.0
         };
         let seed = seed(key);
-        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed, look: look(seed[0]) }
+        let day = if crate::overlay::theme::light() { 1.0 } else { 0.0 };
+        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed, look: look(seed[0]), day }
     }
 
     fn apply(self, u: &mut Uniforms) {
@@ -82,6 +86,7 @@ impl Scene {
         u.lit = self.lit;
         u.seed = self.seed;
         u.look = self.look;
+        u.day = self.day;
     }
 }
 
@@ -130,6 +135,7 @@ struct State {
     /// The scene fading out under the new one, and when the fade began.
     fading: Option<(Scene, Instant)>,
     last: Instant,
+    still: bool,
     /// The left button was down at the last frame; the last press began then.
     down: bool,
     press_start: Option<Instant>,
@@ -171,14 +177,11 @@ impl Gloss {
         layer.setDevice(Some(&device));
         layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
         layer.setOpaque(true);
-        // `Color.ink` until its first frame is drawn: before that the layer has no contents and
+        // A plain ground until its first frame is drawn: before that the layer has no contents and
         // would show what is under it, the window's see-through sidebar material (the desktop).
-        let ink = objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(3.0 / 255.0, 5.0 / 255.0, 9.0 / 255.0, 1.0);
-        layer.setBackgroundColor(Some(&ink.CGColor()));
-        let view =NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0)));
-        let as_layer: &CALayer = &layer;
-        view.setLayer(Some(as_layer));
-        view.setWantsLayer(true);
+        layer.setBackgroundColor(Some(&ground(mtm).CGColor()));
+        let view = NSView::initWithFrame(NSView::alloc(mtm), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0)));
+        host_layer(&view, &layer);
         let state = Rc::new(RefCell::new(State {
             view,
             layer,
@@ -189,16 +192,13 @@ impl Gloss {
             scene: None,
             fading: None,
             last: Instant::now(),
+            still: false,
             down: false,
             press_start: None,
             shown: None,
         }));
         let ticking = state.clone();
-        let block = RcBlock::new(move |_: NonNull<NSTimer>| ticking.borrow_mut().draw());
-        // SAFETY: the block keeps the state; the timer runs on the main run loop in every mode.
-        let timer = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
-        // SAFETY: the main run loop, and its common modes constant.
-        unsafe { objc2_foundation::NSRunLoop::mainRunLoop().addTimer_forMode(&timer, objc2_foundation::NSRunLoopCommonModes) };
+        let timer = every(1.0 / 30.0, move || ticking.borrow_mut().draw());
         Some(Self { state, timer })
     }
 
@@ -207,9 +207,11 @@ impl Gloss {
     }
 
     /// Fills `rect` (points from the top left of its superview) with `palette`'s scene for `key`;
-    /// `quiet` holds it low enough for words in the middle of the window.
-    pub fn show(&self, rect: egui::Rect, palette: Palette, key: &str, quiet: bool) {
+    /// `quiet` holds it low enough for words in the middle of the window; `still` stops it, as
+    /// under a menu or a sheet, where the light sliding after the pointer read as a flicker.
+    pub fn show(&self, rect: egui::Rect, palette: Palette, key: &str, quiet: bool, still: bool) {
         let mut state = self.state.borrow_mut();
+        state.still = still;
         // SAFETY: read on the main thread; the window's content view holds it.
         let height = unsafe { state.view.superview() }.map_or(0.0, |s| s.bounds().size.height);
         let frame = CGRect::new(
@@ -272,9 +274,9 @@ impl State {
         u.scale = scale as f32;
         scene.apply(u);
         // Moves while the app is in front; Reduce Motion holds it still.
-        let reduce = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
-        let paused = reduce || !NSApplication::sharedApplication(mtm).isActive();
+        let paused = self.still || super::motion::reduced() || !NSApplication::sharedApplication(mtm).isActive();
         let now = Instant::now();
+        let down = NSEvent::pressedMouseButtons() & 1 != 0;
         if !paused {
             // Time advances only while drawing, so the picture resumes where it paused.
             u.time += (now - self.last).as_secs_f32().min(1.0 / 15.0) * 0.7;
@@ -288,12 +290,16 @@ impl State {
             }
             u.hold += (if inside { 1.0 } else { 0.0 } - u.hold) * 0.05;
             // A click on the window starts a ring there.
-            let down = NSEvent::pressedMouseButtons() & 1 != 0;
             if down && !self.down && inside {
                 u.press = target;
                 self.press_start = Some(now);
             }
-            self.down = down;
+        }
+        // Kept while paused too: the click that closes a sheet starts no ring.
+        self.down = down;
+        // None runs on under what the click opened.
+        if self.still {
+            self.press_start = None;
         }
         // The ring is gone by 1.6 s; holding the age past it lets a resting frame compare equal.
         u.press_age = self.press_start.map_or(9.0, |s| (now - s).as_secs_f32().min(9.0));
@@ -365,6 +371,7 @@ struct Uniforms {
     float pressAge;
     float look;
     float2 tilt;
+    float day;
 };
 
 // One triangle that covers the view.
@@ -512,7 +519,21 @@ static float shade(float2 uv) {
     return 1.0 - 0.88 * smoothstep(0.34, 0.70, uv.y) * smoothstep(0.90, 0.38, uv.x);
 }
 
+// On a light page the same light is ink on paper: none leaves the paper, more a deeper blue.
+static float3 day(float lum, constant Uniforms &u) {
+    const float3 paper = float3(0.957, 0.969, 0.984);
+    const float3 sky = float3(0.690, 0.840, 0.985);
+    const float3 blue = float3(0.360, 0.660, 0.965);
+    float3 crest = mix(float3(0.140, 0.460, 0.900), u.tint.rgb, u.tint.a);
+    float3 color = mix(paper, sky, smoothstep(0.0, 0.40, lum));
+    color = mix(color, blue, smoothstep(0.26, 0.72, lum));
+    return mix(color, crest, smoothstep(0.62, 1.15, lum));
+}
+
 static float3 ramp(float lum, constant Uniforms &u) {
+    if (u.day > 0.5) {
+        return day(lum, u);
+    }
     const float3 navy = float3(0.008, 0.016, 0.045);
     const float3 deep = float3(0.000, 0.216, 0.569);
     const float3 blue = float3(0.000, 0.439, 0.820);
@@ -562,7 +583,7 @@ static float3 surface(float4 position, constant Uniforms &u) {
     // Light runs down one side of each rib and the seam between two stays dark.
     float seam = exp(-pow(f * rib / u.scale / 1.1, 2.0));
     lum = lum * (0.88 + 0.20 * f) + 0.012 * f;
-    return ramp(lum * shade(uv) * u.lit, u) * (1.0 - 0.30 * seam) + grain(position.xy);
+    return ramp(lum * shade(uv) * u.lit, u) * (1.0 - (u.day > 0.5 ? 0.04 : 0.30) * seam) + grain(position.xy) * (u.day > 0.5 ? 0.35 : 1.0);
 }
 
 // `Grain`: grey noise from 96 to 160, one value a point, laid over at 14% in overlay blend.
@@ -571,6 +592,7 @@ fragment float4 backdrop(float4 position [[position]], constant Uniforms &u [[bu
     float2 point = floor(position.xy / u.scale);
     float g = (96.0 + 64.0 * fract(sin(dot(point, float2(41.31, 289.97))) * 24634.6345)) / 255.0;
     float3 over = select(1.0 - 2.0 * (1.0 - b) * (1.0 - g), 2.0 * b * g, b < 0.5);
-    return float4(mix(b, over, 0.14), 1.0);
+    // Less of it on a light page, where the eye picks out dark specks sooner.
+    return float4(mix(b, over, u.day > 0.5 ? 0.05 : 0.14), 1.0);
 }
 "#;

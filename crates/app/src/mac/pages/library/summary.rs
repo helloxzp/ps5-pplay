@@ -128,7 +128,7 @@ impl Summary {
             && c.fix != Fix::None
             && c.fix != Fix::UseCable
         {
-            return Some(crate::mac::stream::screen::advice(c));
+            return Some(crate::mac::pages::advice(c));
         }
         Some(tr(if lossy {
             "Data was lost on the way, so the network is the likely cause."

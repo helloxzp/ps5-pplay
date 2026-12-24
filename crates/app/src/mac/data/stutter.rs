@@ -16,8 +16,15 @@ const MAX_BYTES: u64 = 4 << 20;
 
 /// The second's `stats` line, written beside its `drops` line when that second stuttered.
 static LAST_STATS: Mutex<String> = Mutex::new(String::new());
-/// Between `streaming` and the next event: a second before or after a stream is empty, not a stutter.
+/// The game is up: a second before or after a stream is empty, not a stutter.
 static STREAMING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the game is up after this event. The net check comes 5 s into every game and says
+/// nothing of it: taken for its end, it kept every later stutter out of the log. Nor does the
+/// window going into or out of full screen.
+fn streams_after(event: &str, was: bool) -> bool {
+    event.starts_with("streaming") || (was && (event.starts_with("net check") || event.starts_with("window: ")))
+}
 
 pub fn on() -> bool {
     settings::bool(settings::STUTTER_LOG, true)
@@ -36,7 +43,7 @@ pub fn event(line: &str) {
     if line.starts_with("stats ") {
         line.clone_into(&mut LAST_STATS.lock().unwrap_or_else(|e| e.into_inner()));
     } else {
-        STREAMING.store(line.starts_with("streaming"), Ordering::Relaxed);
+        STREAMING.store(streams_after(line, STREAMING.load(Ordering::Relaxed)), Ordering::Relaxed);
         if line.starts_with("connecting") {
             rotate();
         }
@@ -68,5 +75,19 @@ fn append(lines: &[&str]) {
     let at = fmt.stringFromDate(&NSDate::now());
     for l in lines.iter().filter(|l| !l.is_empty()) {
         let _ = writeln!(f, "{at} {l}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::streams_after;
+
+    #[test]
+    fn a_net_check_mid_game_does_not_end_it() {
+        let events = ["connecting", "net check: Good", "streaming 1920 × 1080", "window: full screen", "reconnecting", "streaming", "ended: stopped"];
+        let mut on = false;
+        let up: Vec<bool> = events.iter().map(|e| { on = streams_after(e, on); on }).collect();
+        assert_eq!(up, [false, false, true, true, false, true, false]);
+        assert!(streams_after("net check: Good", true));
     }
 }

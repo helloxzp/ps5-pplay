@@ -1,24 +1,26 @@
 //! The pages of Settings carried over: `PicturePage` (with `PictureOptionPickers`' rows),
-//! `ControllerPage`, `ButtonsPage`, `SoundPage`, `LanguagePage` and `LicensesPage`, word for
-//! word.
+//! `ControllerPage`, `ButtonsPage`, `SoundPage` and `LicensesPage`, word for word; and General,
+//! this app's own, with `LanguagePage`'s choice in it.
 
 use std::sync::OnceLock;
 
 use super::form::{Choices, Popup, Rows, section};
 use super::{Page, Settings, changed};
-use crate::mac::screen::{self, FITS, GAMUTS, MONITORS, Options, QUALITIES, RANGES, SHARPEN, SUPER_RESOLUTION, SUPER_SAMPLING};
+use crate::mac::common::open_url;
+use crate::mac::pages::options::{self, FEEDBACK, FITS, GAMUTS, MONITORS, Options, QUALITIES, RANGES, SHARPEN, SUPER_RESOLUTION, SUPER_SAMPLING};
 use crate::mac::settings::{self as s, bool, f64 as float, int, string};
-use crate::tr::{tr, trf};
+use crate::overlay::theme::{RED, secondary};
+use crate::tr::{system, tr, trf};
 
 pub(super) fn show(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Option<Popup>) {
     match settings.page {
         Page::Account => account(ui, popup),
+        Page::General => general(ui, settings, popup),
         Page::Picture => picture(ui, popup),
         Page::Controller => controller(ui, popup),
         Page::Buttons => buttons_page(ui, settings, popup),
         Page::Help => help(ui, popup),
         Page::Sound => sound(ui, popup),
-        Page::Language => language(ui, settings, popup),
         Page::Licenses => licenses(ui, settings, popup),
     }
 }
@@ -37,12 +39,22 @@ fn plain(cases: &[(&str, String)]) -> Choices {
 
 /// `OptionControls.picker`: a stored choice's row.
 fn option(rows: &mut Rows, title: &str, key: &str, options: Options, note: Option<&str>) {
-    let chosen = screen::stored(key, options);
+    let chosen = options::stored(key, options);
     rows.picker(title, note, key, &chosen, &choices(options));
 }
 
 fn switch(rows: &mut Rows, title: &str, note: &str, key: &str, default: bool) {
-    if rows.toggle(&tr(title), &tr(note), key, default) {
+    flip(rows, &tr(title), &tr(note), key, default);
+}
+
+/// [`switch`] for one that isn't in the SwiftUI app's catalog: worded here, (English, Chinese).
+fn own_switch(rows: &mut Rows, title: (&str, &str), note: (&str, &str), key: &str, default: bool) {
+    flip(rows, &system(title.0, title.1), &system(note.0, note.1), key, default);
+}
+
+/// A stored switch; a game being played follows it when flipped.
+fn flip(rows: &mut Rows, title: &str, note: &str, key: &str, default: bool) {
+    if rows.toggle(title, note, key, default) {
         changed(key);
     }
 }
@@ -60,7 +72,7 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             "light" => "Blurrier, but keeps playing when Wi-Fi is weak or busy.",
             _ => "Picks what looks best on your screen. Good for most people.",
         });
-        let qualities: Vec<(&str, String)> = QUALITIES.iter().map(|q| (*q, screen::quality_title(q))).collect();
+        let qualities: Vec<(&str, String)> = QUALITIES.iter().map(|q| (*q, options::quality_title(q))).collect();
         rows.picker(&tr("Picture"), Some(&note), s::QUALITY, &quality, &plain(&qualities));
         let rates = [("60", tr("60 frames a second")), ("30", tr("30 frames a second"))];
         rows.picker(
@@ -131,7 +143,7 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         option(rows, &tr("Performance Monitor"), s::PERFORMANCE_MONITOR, MONITORS, monitor_note.as_deref());
     });
     section(ui, None, None, popup, |rows| {
-        let fit = screen::stored(s::PICTURE_FIT, FITS);
+        let fit = options::stored(s::PICTURE_FIT, FITS);
         let note = match fit.as_str() {
             "fit" => tr("Shows the whole picture. Black bars fill the rest of the screen."),
             "fill" => tr("Fills the screen and trims the edges of the picture."),
@@ -170,54 +182,56 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             }
             switch(rows, "Smoother Skies and Shadows", "Smooths the stepped bands a compressed picture leaves in skies and shadows.", s::DEBAND, false);
             switch(rows, "Crisper Color Edges", "Filters the picture's color more finely, for crisper colored text and icons.", s::CHROMA, false);
-            // Not in the SwiftUI app's catalog: worded here.
-            let (title, note) = (
-                crate::tr::system("Vertical Sync", "垂直同步"),
-                crate::tr::system(
+            own_switch(
+                rows,
+                ("Vertical Sync", "垂直同步"),
+                (
                     "Each picture waits for the display's next refresh: no tearing, but about 8 ms later on a 120 Hz display.",
                     "每帧画面等显示器下一次刷新再显示：不会撕裂，但在 120 Hz 显示器上大约晚 8 毫秒。",
                 ),
+                s::VSYNC,
+                false,
             );
-            if rows.toggle(&title, &note, s::VSYNC, false) {
-                changed(s::VSYNC);
-            }
             option(rows, &tr("Super Resolution"), s::SUPER_RESOLUTION, SUPER_RESOLUTION, None);
             option(rows, &tr("Super Sampling"), s::SUPER_SAMPLING, SUPER_SAMPLING, None);
             let displays = screens();
             if displays.iter().any(|s| s.2 >= 60) {
-                let note = crate::tr::system(
+                let note = system(
                     "Interpolate 30 fps games up to 60 fps, in SDR and HDR. Adds input latency.",
                     "将 30 帧游戏补至最高 60 帧，SDR 与 HDR 均可，会增加操作延迟。",
                 );
-                if rows.toggle(&tr("Smoother motion"), &note, s::GENERATED_FRAMES, false) {
-                    changed(s::GENERATED_FRAMES);
-                }
+                flip(rows, &tr("Smoother motion"), &note, s::GENERATED_FRAMES, false);
                 if bool(s::GENERATED_FRAMES, false) && displays.iter().any(|s| s.2 >= 120) {
-                    let title = crate::tr::system("Up to 120 fps (experimental)", "最高 120 帧（实验性）");
-                    let note = crate::tr::system(
-                        "Interpolate 60 fps games on 120 Hz displays. Fast motion may distort fine details.",
-                        "在 120 Hz 屏幕上为 60 帧游戏插帧。快速移动时细节可能失真。",
+                    own_switch(
+                        rows,
+                        ("Up to 120 fps (experimental)", "最高 120 帧（实验性）"),
+                        (
+                            "Interpolate 60 fps games on 120 Hz displays. Fast motion may distort fine details.",
+                            "在 120 Hz 屏幕上为 60 帧游戏插帧。快速移动时细节可能失真。",
+                        ),
+                        s::HIGH_RATE,
+                        false,
                     );
-                    if rows.toggle(&title, &note, s::HIGH_RATE, false) {
-                        changed(s::HIGH_RATE);
-                    }
                 }
             }
         },
     );
+    // ponytail: the Connection section's speed check isn't carried over yet.
+}
+
+// MARK: General
+
+/// Not a page of the SwiftUI app's: the app and its windows, once at the end of Picture.
+fn general(ui: &mut egui::Ui, settings: &Settings, popup: &mut Option<Popup>) {
     section(ui, None, None, popup, |rows| {
-        // ponytail: Picture in Picture isn't carried over to the game window yet; the setting is kept.
-        switch(
-            rows,
-            "Picture in Picture",
-            "When you switch to another app, the game keeps playing in a small window on top, and your controller still works. Option-Command-P does it anytime.",
-            s::PICTURE_IN_PICTURE,
-            false,
+        language(rows, &settings.launched);
+        // The rest isn't in the SwiftUI app's catalog: worded here.
+        let modes = [("auto", system("Automatic", "自动")), ("light", system("Light", "浅色")), ("dark", system("Dark", "深色"))];
+        let note = system(
+            "PPLAY's own windows. Automatic follows the system. What is shown over a game stays dark.",
+            "PPLAY 各个窗口的颜色。“自动”跟随系统。游戏画面上的菜单始终为深色。",
         );
-    });
-    // Not in the SwiftUI app's catalog: worded here.
-    section(ui, None, None, popup, |rows| {
-        use crate::tr::system;
+        rows.picker(&system("Appearance", "外观"), Some(&note), s::APPEARANCE, &s::string(s::APPEARANCE, "dark"), &plain(&modes));
         let looks = [
             ("auto", system("Automatic", "自动")),
             ("liquid", system("Liquid", "液态")),
@@ -228,21 +242,30 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         let chosen = s::string(s::BACKDROP, "auto");
         rows.picker(&system("Background", "背景"), Some(&note), s::BACKDROP, &chosen, &plain(&looks));
     });
+    section(ui, None, None, popup, |rows| {
+        // ponytail: Picture in Picture isn't carried over to the game window yet; the setting is kept.
+        switch(
+            rows,
+            "Picture in Picture",
+            "When you switch to another app, the game keeps playing in a small window on top, and your controller still works. Option-Command-P does it anytime.",
+            s::PICTURE_IN_PICTURE,
+            false,
+        );
+    });
     section(ui, Some(&tr("Game Window")), None, popup, |rows| {
         switch(rows, "Quick Launch", "With a default console, PPlayer opens straight into its game. The main window shows when the game closes.", s::QUICK_LAUNCH, true);
         switch(rows, "Start in Full Screen", "The game fills the screen as soon as its picture arrives.", s::AUTO_FULL_SCREEN, false);
         switch(rows, "Hide the Main Window While Playing", "It comes back when the game window closes.", s::HIDE_LIBRARY, true);
-        // Not in the SwiftUI app's catalog: worded here.
-        let (title, note) = (
-            crate::tr::system("Center the Game Window on the Main Window", "游戏窗口与主窗口居中对齐"),
-            crate::tr::system(
+        own_switch(
+            rows,
+            ("Center the Game Window on the Main Window", "游戏窗口与主窗口居中对齐"),
+            (
                 "The game window opens centered on the main window, and when the game closes the main window comes back centered where the game window was. Off, the game window opens in the middle of the display you are working on.",
                 "游戏窗口以主窗口为中心打开；关闭游戏时，主窗口回到游戏窗口的中心位置。关闭此项后，游戏窗口在你当前操作的显示器中央打开。",
             ),
+            s::CENTER_ON_MAIN_WINDOW,
+            true,
         );
-        if rows.toggle(&title, &note, s::CENTER_ON_MAIN_WINDOW, true) {
-            changed(s::CENTER_ON_MAIN_WINDOW);
-        }
         switch(
             rows,
             "Remember Window Position",
@@ -250,18 +273,17 @@ fn picture(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             s::REMEMBER_WINDOW_PLACE,
             true,
         );
-        let (title, note) = (
-            crate::tr::system("Quit When the Main Window Closes", "关闭主窗口时退出应用"),
-            crate::tr::system(
+        own_switch(
+            rows,
+            ("Quit When the Main Window Closes", "关闭主窗口时退出应用"),
+            (
                 "PPLAY quits instead of staying open in the Dock. Not while a game is open.",
                 "PPLAY 直接退出，不在程序坞中驻留。游戏进行中时不会退出。",
             ),
+            s::QUIT_WITH_MAIN_WINDOW,
+            true,
         );
-        if rows.toggle(&title, &note, s::QUIT_WITH_MAIN_WINDOW, true) {
-            changed(s::QUIT_WITH_MAIN_WINDOW);
-        }
     });
-    // ponytail: the Connection section's speed check isn't carried over yet.
 }
 
 /// Each screen: built in, its name, its fastest refresh.
@@ -281,11 +303,6 @@ fn screens() -> Vec<(bool, String, isize)> {
 }
 
 // MARK: Controller
-
-/// `FeedbackLevel`'s choices.
-fn levels() -> Choices {
-    plain(&[("off", tr("Disabled")), ("light", tr("Weak")), ("medium", tr("Medium")), ("strong", tr("Strong"))])
-}
 
 fn controller(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     use crate::mac::controller::{feedback, pad};
@@ -309,55 +326,44 @@ fn controller(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             tr("Ready · Some features need a DualSense")
         };
         // `BatteryGauge`: the figure, and the glyph red only when it runs low.
-        let charge = battery.map(|b| {
-            let symbol = match b.level {
-                _ if b.charging => "battery.100percent.bolt",
-                l if l < 0.15 => "battery.0percent",
-                l if l < 0.4 => "battery.25percent",
-                l if l < 0.65 => "battery.50percent",
-                l if l < 0.9 => "battery.75percent",
-                _ => "battery.100percent",
-            };
-            let tint = if b.level < 0.15 && !b.charging { egui::Color32::from_rgb(255, 69, 58) } else { crate::mac::ui::SECONDARY };
-            (format!("{}%", (b.level * 100.0).round()), symbol, tint)
-        });
+        let charge = battery.map(|b| (b.percent(), b.symbol(), if b.is_low() { RED } else { secondary() }));
         rows.status("gamecontroller.fill", false, name, &note, None, charge);
     });
     let Some((_, dual_sense)) = status else { return };
     section(ui, None, None, popup, |rows| {
         // The same choices as the Game menu (`ControllerOptionPickers`).
         let rumble = feedback::level_raw(feedback::HAPTICS, feedback::VIBRATION_STRENGTH);
-        rows.picker(&tr("Vibration Feedback"), None, "feedback.rumble", &rumble, &levels());
+        rows.picker(&tr("Vibration Feedback"), None, "feedback.rumble", &rumble, &choices(FEEDBACK));
         if dual_sense {
             let triggers = feedback::level_raw(feedback::TRIGGERS, feedback::TRIGGER_STRENGTH);
-            rows.picker(&tr("Trigger Feedback"), None, "feedback.triggers", &triggers, &levels());
+            rows.picker(&tr("Trigger Feedback"), None, "feedback.triggers", &triggers, &choices(FEEDBACK));
         }
-        let gyro = screen::stored(pad::GYRO, screen::GYRO);
+        let gyro = options::stored(pad::GYRO, options::GYRO);
         let gyro_note = tr(match gyro.as_str() {
             "off" => "The console gets no motion, as if the controller had no sensors.",
             "corrected" => "The same, less the drift measured by Gyroscope Calibration, so a still controller reads still.",
             _ => "Games that aim or steer by tilting the controller get its motion as it is.",
         });
-        option(rows, &tr("Gyroscope Feedback"), pad::GYRO, screen::GYRO, Some(&gyro_note));
+        option(rows, &tr("Gyroscope Feedback"), pad::GYRO, options::GYRO, Some(&gyro_note));
         if rows.button(&tr("Gyroscope Calibration…"))
             && let Some(mtm) = objc2::MainThreadMarker::new()
         {
             crate::mac::calibration::open(mtm);
         }
-        let touchpad = screen::stored(pad::TOUCHPAD, screen::TOUCHPAD);
+        let touchpad = options::stored(pad::TOUCHPAD, options::TOUCHPAD);
         let touchpad_note = tr(if touchpad == "pressOnly" {
             "Only a press of the touchpad reaches the game, so a resting thumb moves nothing."
         } else {
             "Swipes and presses reach the game."
         });
-        option(rows, &tr("Touchpad Feedback"), pad::TOUCHPAD, screen::TOUCHPAD, Some(&touchpad_note));
-        let stick = screen::stored(pad::STICK, screen::STICK);
+        option(rows, &tr("Touchpad Feedback"), pad::TOUCHPAD, options::TOUCHPAD, Some(&touchpad_note));
+        let stick = options::stored(pad::STICK, options::STICK);
         let stick_note = tr(if stick == "zeroing" {
             "A stick near its centre reads as centred, so a worn stick doesn't creep. The drift check's own measure wins where it has one."
         } else {
             "Every movement of the sticks reaches the game."
         });
-        option(rows, &tr("Stick Correction"), pad::STICK, screen::STICK, Some(&stick_note));
+        option(rows, &tr("Stick Correction"), pad::STICK, options::STICK, Some(&stick_note));
         if dual_sense {
             if crate::mac::settings::bool(feedback::TRIGGERS, true) {
                 trigger_check(rows);
@@ -442,12 +448,6 @@ fn drift_check(rows: &mut Rows) {
     }
 }
 
-fn open_url(url: &str) {
-    if let Some(url) = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str(url)) {
-        objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
-    }
-}
-
 // MARK: Buttons
 
 /// `ButtonsPage`: what each button of a kind of controller does in games.
@@ -525,15 +525,16 @@ fn help(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     let mut copy = false;
     section(ui, None, None, popup, |rows| {
         copy = rows.actions(&tr("Report a problem"), Some(&note), &[(&tr("Copy Report"), true)]).is_some();
-        // Not in the SwiftUI app's catalog: worded here.
-        let (title, note) = (
-            crate::tr::system("Stutter Log", "卡顿日志"),
-            crate::tr::system(
+        own_switch(
+            rows,
+            ("Stutter Log", "卡顿日志"),
+            (
                 "Writes each second that stuttered, with its network figures, to ~/.config/pplay/log/stutter.log. Numbers only: no names or addresses.",
                 "把每一秒卡顿及当时的网络数据写入 ~/.config/pplay/log/stutter.log。只有数字，不含名称和地址。",
             ),
+            s::STUTTER_LOG,
+            true,
         );
-        rows.toggle(&title, &note, s::STUTTER_LOG, true);
     });
     if copy {
         crate::mac::report::copy(crate::mac::library::secrets());
@@ -546,7 +547,7 @@ fn help(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
 /// `AccountPage`: who is signed in, with Sign In or Sign Out; the consoles set up here, each
 /// with Play; and the network check.
 fn account(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
-    use crate::mac::ui::{self, BODY, BOLD, SECONDARY, paint_symbol};
+    use crate::mac::ui::{self, BODY, BOLD, paint_symbol};
     use egui::{Color32, pos2, vec2};
     let shown = crate::mac::psn::account_shown();
     let width = ui.available_width();
@@ -555,13 +556,13 @@ fn account(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         Some(Some(name)) => name.clone(),
         _ => tr("PlayStation Network"),
     };
-    let title = ui::text(ui, &name, 22.0, BOLD, Color32::WHITE, wrap);
+    let title = ui::text(ui, &name, 22.0, BOLD, crate::overlay::theme::ink(), wrap);
     let words = match shown {
         Some(_) => trf("Signed in to PlayStation Network. PPlayer uses your account to set up a PlayStation on this %@.", &[&"Mac"]),
         None => trf("Sign in to set up a PlayStation on this %@. Your password goes to Sony, not to PPlayer.", &[&"Mac"]),
     };
-    let words = ui::galley(ui, &words, BODY, 400.0, SECONDARY, wrap);
-    let again = matches!(shown, Some(None)).then(|| ui::galley(ui, &tr("Sign in again once to show your PlayStation Network name here."), 12.0, 400.0, SECONDARY, wrap));
+    let words = ui::galley(ui, &words, BODY, 400.0, secondary(), wrap);
+    let again = matches!(shown, Some(None)).then(|| ui::galley(ui, &tr("Sign in again once to show your PlayStation Network name here."), 12.0, 400.0, secondary(), wrap));
     // Its buttons: Sign In alone; or Sign In Again and Sign Out; or Sign Out.
     let buttons: Vec<(String, bool)> = match shown {
         None => vec![(tr("Sign In…"), true)],
@@ -611,7 +612,7 @@ fn account(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     let mut play = None;
     section(ui, Some(&header), None, popup, |rows| {
         if paired.is_empty() {
-            rows.words(&tr("None yet. Set one up from the library."), SECONDARY);
+            rows.words(&tr("None yet. Set one up from the library."), secondary());
         }
         for (id, name, line) in &paired {
             // ponytail: no Show Game or context menu (Set Up Again, Remove) here yet; the
@@ -637,7 +638,7 @@ fn account(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
         let title = if busy { tr("Checking…") } else { tr("Check Network for Internet Play") };
         check = rows.button_if(&title, !busy);
         if let Some(result) = &result {
-            rows.words(result, SECONDARY);
+            rows.words(result, secondary());
         }
     });
     if check {
@@ -665,9 +666,7 @@ fn sound(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
             s::set_f64(s::SOUND_VOLUME, v);
             changed(s::SOUND_VOLUME);
         }
-        if rows.toggle(&tr("Mute game sound"), &trf("Silences the game on this %@ only.", &[&"Mac"]), s::SOUND_MUTED, false) {
-            changed(s::SOUND_MUTED);
-        }
+        flip(rows, &tr("Mute game sound"), &trf("Silences the game on this %@ only.", &[&"Mac"]), s::SOUND_MUTED, false);
         switch(rows, "Mute When in the Background", "The game goes quiet while another app is in front, and comes back with PPlayer.", s::MUTE_IN_BACKGROUND, false);
         // ponytail: no chime yet; the setting is kept for when it comes.
         switch(rows, "Play a sound on connect and disconnect", "A short chime when a game starts or ends.", s::CHIMES, true);
@@ -676,31 +675,17 @@ fn sound(ui: &mut egui::Ui, popup: &mut Option<Popup>) {
     // switch and the permission question stay out.
 }
 
-// MARK: Language
-
-/// `AppLanguage`: the system's, or one picked here, each in its own words.
-const LANGUAGES: [(&str, &str); 3] = [("", "Same as System"), ("en", "English"), ("zh-Hans", "简体中文")];
-
-fn language(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Option<Popup>) {
-    let stored = s::language();
-    let chosen = LANGUAGES.iter().skip(1).find(|(code, _)| stored.starts_with(code)).map_or("", |(code, _)| code);
-    let launched = LANGUAGES.iter().skip(1).find(|(code, _)| settings.launched.starts_with(code)).map_or("", |(code, _)| code);
-    let pending = chosen != launched;
-    let footer = pending.then(|| tr("PPlayer changes language the next time it opens."));
-    section(ui, None, footer.as_deref(), popup, |rows| {
-        for (code, name) in LANGUAGES {
-            let title = if code.is_empty() { tr(name) } else { name.to_owned() };
-            if rows.choice(&title, code == chosen) {
-                s::set_language(code);
-            }
-        }
-    });
-    if pending {
-        section(ui, None, None, popup, |rows| {
-            if rows.button(&tr("Restart PPlayer")) {
-                relaunch();
-            }
-        });
+/// `AppLanguage`: the system's, or one picked here, each in its own words. It takes effect as the
+/// app next opens; until then a row offers to do that now. `launched`: what this launch shows.
+fn language(rows: &mut Rows, launched: &str) {
+    let languages = [("", tr("Same as System")), ("en", "English".to_owned()), ("zh-Hans", "简体中文".to_owned())];
+    let among = |stored: &str| languages.iter().skip(1).find(|(code, _)| stored.starts_with(code)).map_or("", |(code, _)| *code);
+    let chosen = among(&s::language());
+    rows.picker(&tr("Language"), None, super::LANGUAGE, chosen, &plain(&languages));
+    if chosen != among(launched)
+        && rows.actions(&tr("PPlayer changes language the next time it opens."), None, &[(&tr("Restart PPlayer"), true)]).is_some()
+    {
+        relaunch();
     }
 }
 
@@ -734,7 +719,7 @@ fn licenses(ui: &mut egui::Ui, settings: &mut Settings, popup: &mut Option<Popup
     section(ui, None, None, popup, |rows| {
         rows.words(
             &tr("PPlayer is free software under the GNU AGPL 3.0. It is built with these open-source packages, each under its own license."),
-            crate::mac::ui::SECONDARY,
+            secondary(),
         );
     });
     section(ui, None, None, popup, |rows| {

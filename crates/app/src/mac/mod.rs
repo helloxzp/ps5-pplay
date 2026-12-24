@@ -16,7 +16,7 @@ mod controller;
 mod data;
 mod pages;
 
-use common::{dock, host, menubar, symbols};
+use common::{dock, host, menubar, symbols, view};
 use components::{gloss, ui};
 use data::{psn, report, settings};
 use pages::{about, calibration, library, setting, stream};
@@ -82,6 +82,7 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     }
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    view::apply_appearance(mtm);
     // 16:9.5 gave way to 16:9 (2026-12-13): a picture kept as it was chosen.
     if settings::string(settings::PICTURE_FIT, "fit") == "16:9.5" {
         settings::set_string(settings::PICTURE_FIT, "16:9");
@@ -89,7 +90,9 @@ pub fn run(target: Option<Target>) -> Result<(), String> {
     crate::overlay::link::set_actions(Some(Box::new(|id, _frame| {
         run_on_main(move || with_app(|app| app.action(&id)));
     })));
+    screen::apply_output();
     watch_activity();
+    watch_lock();
     dock::install(mtm);
     pad::watch();
     menubar::install(mtm, menubar::Hooks {
@@ -224,6 +227,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
         net_check: None,
         fps_history: Vec::new(),
         chrome_visible: false,
+        outputs: Vec::new(),
         hide_task: 0,
         quick_open: false,
         details_open: false,
@@ -238,6 +242,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
         told_framegen: false,
         was_quick: false,
         in_front: true,
+        locked: false,
         cover,
         connect,
         ps5,
@@ -284,6 +289,27 @@ fn watch_activity() {
         center.addObserverForName_object_queue_usingBlock(Some(objc2_app_kit::NSApplicationDidChangeScreenParametersNotification), None, None, &block)
     };
     std::mem::forget(observer);
+}
+
+/// Tells the game when the Mac is locked and unlocked. The observers stay for the app's life.
+fn watch_lock() {
+    use objc2_core_foundation::{CFDictionary, CFNotificationCenter, CFNotificationName, CFNotificationSuspensionBehavior, CFString};
+    use std::ffi::c_void;
+    unsafe extern "C-unwind" fn locked(_: *mut CFNotificationCenter, _: *mut c_void, _: *const CFNotificationName, _: *const c_void, _: *const CFDictionary) {
+        with_app(|app| app.set_locked(true));
+    }
+    unsafe extern "C-unwind" fn unlocked(_: *mut CFNotificationCenter, _: *mut c_void, _: *const CFNotificationName, _: *const c_void, _: *const CFDictionary) {
+        with_app(|app| app.set_locked(false));
+    }
+    let Some(center) = CFNotificationCenter::distributed_center() else { return };
+    // At once: by default AppKit holds these back while another app is in front, as the lock
+    // screen is.
+    let now = CFNotificationSuspensionBehavior::DeliverImmediately;
+    // SAFETY: the callbacks touch none of their arguments and run on this, the main thread.
+    unsafe {
+        center.add_observer(std::ptr::null(), Some(locked), Some(&CFString::from_static_str("com.apple.screenIsLocked")), std::ptr::null(), now);
+        center.add_observer(std::ptr::null(), Some(unlocked), Some(&CFString::from_static_str("com.apple.screenIsUnlocked")), std::ptr::null(), now);
+    }
 }
 
 /// A session for `cfg` playing into `window`, its events driven to the main thread.
@@ -477,8 +503,9 @@ fn drop_report(fps: u32, print: bool) -> playstation::ReportHook {
         }
         let n = &r.net;
         let given_up = n.lost + n.corrupt + n.concealed + pool + gated > 0;
-        // A second short of the stream's rate (3 frames of slack for a second's edge).
-        data::stutter::second(&line, given_up || s.frames_presented + 3 < u64::from(fps));
+        // A second short of the stream's rate (3 frames of slack for a second's edge), but not
+        // for frames nobody could see (the Mac locked).
+        data::stutter::second(&line, given_up || s.frames_presented + s.skipped_hidden + 3 < u64::from(fps));
         let rate = s.display_rate;
         if print && rate.windows > prev.sink.display_rate.windows {
             eprintln!(
@@ -549,6 +576,10 @@ fn on_window(event: Event) {
         Event::Moved => app.pointer_moved(),
         Event::FullScreenMoving(moving) => {
             app.full_screen_moving = moving;
+            if !moving {
+                // To tell a stutter in a window, composited, from one in full screen.
+                data::stutter::event(if app.window.is_full_screen() { "window: full screen" } else { "window: windowed" });
+            }
             app.publish();
         }
         Event::Closed => app.stop(),

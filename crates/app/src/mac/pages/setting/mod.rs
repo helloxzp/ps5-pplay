@@ -2,8 +2,7 @@
 //! the way System Settings lists its own (`SettingsSidebar`) and the chosen one beside it, a
 //! grouped form. It reopens on the page last used. A change reaches a game being played at once.
 //!
-//! ponytail: PlayStation Network isn't carried over yet; its row is listed, greyed. No pad
-//! focus.
+//! ponytail: no pad focus.
 
 mod sections;
 
@@ -18,34 +17,35 @@ use media::apple::window::run_on_main;
 
 use crate::mac::host::{HostWindow, Placement, WindowSpec};
 use crate::mac::settings;
-use crate::mac::ui::{self, BODY, PANEL, SECONDARY, SEMIBOLD, SUBHEADLINE};
+use crate::mac::ui::{self, BODY, SEMIBOLD, SUBHEADLINE};
+use crate::overlay::theme::{light, secondary};
 use crate::tr::{system, tr};
 
 /// `SettingsPage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Account,
+    General,
     Picture,
     Controller,
     Buttons,
     Sound,
-    Language,
     Help,
     Licenses,
 }
 
 impl Page {
     const ALL: [Page; 8] =
-        [Page::Account, Page::Picture, Page::Controller, Page::Buttons, Page::Sound, Page::Language, Page::Help, Page::Licenses];
+        [Page::Account, Page::General, Page::Picture, Page::Controller, Page::Buttons, Page::Sound, Page::Help, Page::Licenses];
 
     fn raw(self) -> &'static str {
         match self {
             Page::Account => "account",
+            Page::General => "general",
             Page::Picture => "picture",
             Page::Controller => "controller",
             Page::Buttons => "buttons",
             Page::Sound => "sound",
-            Page::Language => "language",
             Page::Help => "help",
             Page::Licenses => "licenses",
         }
@@ -53,12 +53,13 @@ impl Page {
 
     fn title(self) -> String {
         tr(match self {
+            // Not in the SwiftUI app's catalog.
+            Page::General => return system("General", "通用"),
             Page::Account => "PlayStation Network",
             Page::Picture => "Picture",
             Page::Controller => "Controller",
             Page::Buttons => "Buttons",
             Page::Sound => "Sound",
-            Page::Language => "Language",
             Page::Help => "Help",
             Page::Licenses => "Licenses",
         })
@@ -67,11 +68,11 @@ impl Page {
     fn symbol(self) -> &'static str {
         match self {
             Page::Account => "playstation.logo",
+            Page::General => "gearshape.fill",
             Page::Picture => "sparkles.tv.fill",
             Page::Controller => "gamecontroller.fill",
             Page::Buttons => "circle.grid.cross.fill",
             Page::Sound => "speaker.wave.2.fill",
-            Page::Language => "globe",
             Page::Help => "questionmark",
             Page::Licenses => "doc.text.fill",
         }
@@ -81,16 +82,11 @@ impl Page {
     fn tint(self) -> Color32 {
         match self {
             Page::Account => Color32::from_rgb(0, 0x70, 0xD1),
-            Page::Picture | Page::Language => Color32::from_rgb(10, 132, 255),
+            Page::Picture => Color32::from_rgb(10, 132, 255),
             Page::Buttons => Color32::from_rgb(255, 159, 10),
             Page::Sound => Color32::from_rgb(255, 69, 58),
-            Page::Controller | Page::Help | Page::Licenses => Color32::from_rgb(142, 142, 147),
+            Page::General | Page::Controller | Page::Help | Page::Licenses => Color32::from_rgb(142, 142, 147),
         }
-    }
-
-    /// Carried over to this app yet.
-    fn ready(self) -> bool {
-        matches!(self, Page::Account | Page::Picture | Page::Controller | Page::Buttons | Page::Sound | Page::Language | Page::Help | Page::Licenses)
     }
 }
 
@@ -127,7 +123,7 @@ pub fn open(mtm: MainThreadMarker) {
     let Some(window) = HostWindow::open(mtm, spec, false, super::drawer(&SETTINGS, draw)) else { return };
     // Software Update has no row anymore: a window last left on it opens on Picture.
     let saved = settings::string(settings::SETTINGS_PAGE, "picture");
-    let page = Page::ALL.into_iter().find(|p| p.raw() == saved && p.ready()).unwrap_or(Page::Picture);
+    let page = Page::ALL.into_iter().find(|p| p.raw() == saved).unwrap_or(Page::Picture);
     window.show();
     SETTINGS.set(Some(Settings { window, page, open: HashSet::new(), launched: settings::language(), kind: None }));
 }
@@ -172,6 +168,9 @@ fn changed(key: &str) {
     run_on_main(move || crate::mac::with_app(|app| app.setting_changed(&key)));
 }
 
+/// The Language pop-up's key: kept as Cocoa's own setting (`settings::set_language`).
+const LANGUAGE: &str = "language";
+
 /// A pop-up's choice: `set:<key>:<raw>`, or the Streaming Codec's `codec:<name>`.
 fn picked(id: &str) {
     if let Some(codec) = id.strip_prefix("codec:") {
@@ -196,12 +195,19 @@ fn picked(id: &str) {
         } else if key == settings::QUALITY {
             settings::set_string(key, raw);
             changed(key);
+        } else if key == LANGUAGE {
+            settings::set_language(raw);
+        } else if key == settings::APPEARANCE {
+            settings::set_string(key, raw);
+            if let Some(mtm) = MainThreadMarker::new() {
+                crate::mac::view::apply_appearance(mtm);
+            }
         } else if key == settings::BACKDROP {
             // The main window's next frame takes it, fading in over the old.
             settings::set_string(key, raw);
             crate::mac::library::redraw();
         } else {
-            crate::mac::stream::screen::store(key, raw);
+            crate::mac::pages::options::store(key, raw);
             changed(key);
         }
     }
@@ -219,10 +225,10 @@ const TITLE_BAR: f32 = 28.0;
 fn draw(ui: &mut egui::Ui, s: &mut Settings) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, PANEL);
+    painter.rect_filled(rect, 0.0, ui::panel());
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR, rect.bottom()));
     // No dark line down its edge: the two greys meet directly.
-    painter.rect_filled(side, 0.0, Color32::from_rgb(40, 40, 42));
+    painter.rect_filled(side, 0.0, if light() { Color32::from_rgb(232, 232, 235) } else { Color32::from_rgb(40, 40, 42) });
     sidebar(ui, side, s);
 
     let detail = Rect::from_min_max(pos2(side.right() + 1.0, rect.top() + TITLE_BAR), rect.max);
@@ -265,40 +271,42 @@ fn sidebar(ui: &mut egui::Ui, rect: Rect, s: &mut Settings) {
         if s.page == page {
             ui.painter().rect_filled(at, 6.0, ui::ACCENT);
         }
-        let response = ui.interact(at, egui::Id::unique(("settings page", page.raw())), if page.ready() { Sense::click() } else { Sense::hover() });
+        let response = ui.interact(at, egui::Id::unique(("settings page", page.raw())), Sense::click());
         if response.clicked() && s.page != page {
             s.page = page;
             settings::set_string(settings::SETTINGS_PAGE, page.raw());
         }
     };
     pick(ui, s, account, Page::Account);
-    let dim = |page: Page| if page.ready() { 1.0 } else { 0.4 };
     let centre = pos2(account.left() + 6.0 + 17.0, account.center().y);
-    painter.circle_filled(centre, 17.0, Page::Account.tint().gamma_multiply(dim(Page::Account)));
-    ui::paint_symbol(ui, "playstation.logo", 14.0, ui::SYMBOL_SEMIBOLD, centre, Color32::WHITE.gamma_multiply(dim(Page::Account)));
-    let title = ui::text(ui, &first, BODY, SEMIBOLD, form::LABEL.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
-    let under = ui::text(ui, &second, SUBHEADLINE, 400.0, SECONDARY.gamma_multiply(dim(Page::Account)), rect.width() - 80.0);
+    painter.circle_filled(centre, 17.0, Page::Account.tint());
+    ui::paint_symbol(ui, "playstation.logo", 14.0, ui::SYMBOL_SEMIBOLD, centre, Color32::WHITE);
+    // White on the chosen row's accent, in either appearance.
+    let words = |page: Page| if s.page == page { (Color32::WHITE, Color32::from_white_alpha(170)) } else { (form::label_color(), secondary()) };
+    let (name, note) = words(Page::Account);
+    let title = ui::text(ui, &first, BODY, SEMIBOLD, name, rect.width() - 80.0);
+    let under = ui::text(ui, &second, SUBHEADLINE, 400.0, note, rect.width() - 80.0);
     let top = account.center().y - (title.size().y + 1.0 + under.size().y) / 2.0;
     painter.galley(pos2(centre.x + 27.0, top), title.clone(), Color32::WHITE);
     painter.galley(pos2(centre.x + 27.0, top + title.size().y + 1.0), under, Color32::WHITE);
     y += 44.0 + 12.0;
 
-    for group in [&[Page::Picture, Page::Controller, Page::Buttons, Page::Sound][..], &[Page::Language, Page::Help, Page::Licenses]] {
+    for group in [&[Page::General, Page::Picture, Page::Controller, Page::Buttons, Page::Sound][..], &[Page::Help, Page::Licenses]] {
         for &page in group {
             let at = row(y, 28.0);
             pick(ui, s, at, page);
             // `SettingsIcon`: a white symbol on a coloured rounded square.
             let tile = Rect::from_center_size(pos2(at.left() + 6.0 + 11.0, at.center().y), vec2(22.0, 22.0));
-            painter.rect_filled(tile, 22.0 * 0.27, page.tint().gamma_multiply(dim(page)));
+            painter.rect_filled(tile, 22.0 * 0.27, page.tint());
             painter.rect_stroke(tile, 22.0 * 0.27, egui::Stroke::new(0.5, Color32::from_white_alpha(56)), egui::StrokeKind::Inside);
             if let Some((texture, size)) = ui::symbol(ui.ctx(), page.symbol(), 13.0, 0.23) {
                 // Fitted to a box inside the tile, so wide symbols keep a margin too.
                 let fit = (22.0 * 0.62 / size.x).min(22.0 * 0.62 / size.y);
-                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                painter.image(texture, Rect::from_center_size(tile.center(), size * fit), uv, Color32::WHITE.gamma_multiply(dim(page)));
+                crate::overlay::parts::icon(&painter, texture, size * fit, tile.center(), Color32::WHITE);
             }
-            let words = ui::text(ui, &page.title(), BODY, 400.0, form::LABEL.gamma_multiply(dim(page)), rect.width() - 70.0);
-            painter.galley(pos2(tile.right() + 8.0, at.center().y - words.size().y / 2.0), words, Color32::WHITE);
+            let color = if s.page == page { Color32::WHITE } else { form::label_color() };
+            let words = ui::text(ui, &page.title(), BODY, 400.0, color, rect.width() - 70.0);
+            painter.galley(pos2(tile.right() + 8.0, at.center().y - crate::overlay::parts::middle(&words)), words, Color32::WHITE);
             y += 28.0;
         }
         y += 12.0;

@@ -42,7 +42,7 @@ use objc2_quartz_core::{
 
 use super::ledger::DrawableLedger;
 use super::policy::{Decision, Event, FrameId, Kind, PresentPolicy, Snapshot, Step, Us};
-use super::{Counters, Frame, FrameTimes, Shared, interactive_qos, lock};
+use super::{Counters, Frame, FrameTimes, Shared, drop_trace, interactive_qos, lock};
 use crate::skip::Skip;
 use crate::color::{ColorChoice, Gamut, YuvToRgb};
 use crate::{ColorSpace, Error, PixelFormat, Result, VideoFormat};
@@ -1544,6 +1544,7 @@ pub(super) fn on_frame(shared: &Shared, frame: Frame) {
         on_frame_within(shared, frame, true, Duration::ZERO, 0);
         return;
     };
+    drop_trace::note(frame.times.decoded_us, drop_trace::Step::Decoded { arrival_us: frame.times.arrival_us });
     // Drawn on the pace thread, never here: this is the decoder's callback thread, and the
     // decoder delivers nothing more while it draws.
     match flight.pace(&frame, shared.us(Instant::now())) {
@@ -1701,6 +1702,7 @@ fn give_up(shared: &Shared, frame: &Frame, why: Skip) {
         .max_drawable_wait_us
         .fetch_max(waited, Relaxed);
     shared.counters.skips.add(why);
+    drop_trace::note(shared.us(Instant::now()), drop_trace::Step::GivenUp);
 }
 
 /// Draws the frame in `slot`, which holds a drawable claim; the policy gives the claim back if
@@ -1719,6 +1721,8 @@ fn draw_slot(shared: &Shared, flight: &Flight, slot: Slot) -> (bool, Option<Slot
     // promptly: CAMetalLayer only recycles a drawable once it is deallocated.
     let rendered = autoreleasepool(|_| {
         let drawable = flight.next_drawable(shared, id, frame.queued)?;
+        let now_us = shared.us(Instant::now());
+        drop_trace::note(now_us, drop_trace::Step::Drawn { waited_us: now_us.saturating_sub(claimed_us) });
         Some((|| {
             let presenter = shared.presenter.as_ref().ok_or(Skip::NoPipeline)?;
             let mut presenter = lock_briefly(presenter).ok_or(Skip::PresenterBusy)?;
@@ -1818,6 +1822,7 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
                 // Map it onto our clock through "now" on both; it may lie slightly in the future.
                 let ago_us = ((CACurrentMediaTime() - shown_at) * 1e6) as i64;
                 let shown_us = now_us.saturating_add_signed(-ago_us);
+                drop_trace::note(now_us, drop_trace::Step::Shown { shown_us: Some(shown_us) });
                 let slot = drawable.drawableID() % flight.decoded_at.len();
                 let decoded_us = flight.decoded_at[slot].load(Relaxed);
                 if !flight.redraw[slot].load(Relaxed) {
@@ -1836,6 +1841,7 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
                 }
             } else {
                 counters.glass_unreported.fetch_add(1, Relaxed);
+                drop_trace::note(now_us, drop_trace::Step::Shown { shown_us: None });
             }
             let presented = shown_at > 0.0;
             flight.step(now_us, Event::Shown { presented });

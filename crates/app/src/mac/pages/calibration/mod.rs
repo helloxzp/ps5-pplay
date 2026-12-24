@@ -6,14 +6,15 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, pos2};
+use egui::pos2;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_game_controller::{GCController, GCMotion};
 use media::apple::window::run_on_main;
 
 use crate::mac::host::{HostWindow, Placement, WindowSpec};
-use crate::mac::ui::{self, CALLOUT, PANEL, SECONDARY, TITLE3};
+use crate::mac::ui::{self, CALLOUT, TITLE3};
+use crate::overlay::theme::{ink, secondary};
 use crate::tr::tr;
 
 const SECONDS: f64 = 2.0;
@@ -59,18 +60,18 @@ pub fn open(mtm: MainThreadMarker) {
 fn draw(ui: &mut egui::Ui, c: &mut Calibration) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, PANEL);
+    painter.rect_filled(rect, 0.0, ui::panel());
     let x = rect.center().x;
     // SAFETY: GameController on the main thread.
     let name = motion()
         .and_then(|(c, _)| unsafe { objc2_game_controller::GCDevice::vendorName(&*c) })
         .map_or_else(|| tr("No controller with a gyroscope"), |n| n.to_string());
-    let title = ui::galley(ui, &name, TITLE3, 400.0, Color32::WHITE, rect.width() - 48.0);
+    let title = ui::galley(ui, &name, TITLE3, 400.0, ink(), rect.width() - 48.0);
     ui::centred(&painter, &title, x, rect.top() + 28.0 + 24.0);
     let words = c.result.clone().unwrap_or_else(|| {
         tr("Connect the DualSense controller and lay it still on a flat surface, then click Calibrate to calibrate the controller's gyroscope.")
     });
-    let words = ui::galley(ui, &words, CALLOUT, 400.0, SECONDARY, 340.0);
+    let words = ui::galley(ui, &words, CALLOUT, 400.0, secondary(), 340.0);
     let below = rect.top() + 28.0 + 24.0 + title.size().y + 14.0;
     ui::centred(&painter, &words, x, below);
     let calibrate = tr("Calibrate");
@@ -79,7 +80,7 @@ fn draw(ui: &mut egui::Ui, c: &mut Calibration) {
     if c.running {
         // The wait in the middle, the button where it stays.
         let middle = (below + words.size().y + button.top()) / 2.0;
-        crate::overlay::switching::spinner(&painter, pos2(x, middle), ui.input(|i| i.time), 0.5);
+        crate::overlay::parts::spinner(&painter, pos2(x, middle), ui.input(|i| i.time), 0.5, ink());
         ui.ctx().request_repaint();
     }
     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));

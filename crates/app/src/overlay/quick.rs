@@ -10,7 +10,9 @@ use serde::Deserialize;
 use super::menu;
 use super::monitor::{self, Detail, Detailed, Look};
 use super::popover::{Edge, Section};
-use super::ui::{Icons, SEMIBOLD};
+use super::parts::{WHOLE, icon, middle, tooltip};
+use super::theme::{BODY, SEMIBOLD};
+use super::ui::Icons;
 
 /// `Layout.gutter`: the menu's margin.
 const GUTTER: f32 = 40.0;
@@ -21,12 +23,13 @@ const ROW_BOTTOM: f32 = 2.0;
 const PANEL_TOP: f32 = 66.0;
 /// Between the panels and the row, and between the readout and the key guide.
 const SPACING: f32 = 16.0;
-/// A pill's height, its padding across, and its icon's slot.
+/// A pill's height, its padding across, and the width it allows its symbol, whichever it is.
 const PILL: f32 = 36.0;
 const PILL_PAD: f32 = 18.0;
 const ICON_SLOT: f32 = 20.0;
 const LABEL_SPACING: f32 = 6.0;
-const BODY: f32 = 13.0;
+/// Between a symbol's own edge and the words.
+const ICON_GAP: f32 = 8.0;
 /// `.white.opacity(0.72)`.
 const LABEL: Color32 = Color32::from_rgba_premultiplied(184, 184, 184, 184);
 /// What a click on the game, outside every panel, sends.
@@ -202,15 +205,20 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
                 painter.rect_filled(rect, (PILL / 2.0) as u8, if pill.primary { Color32::from_black_alpha(30) } else { Color32::from_white_alpha(25) });
             }
             let ink = if pill.primary { Color32::BLACK } else { Color32::WHITE };
-            let slot = pos2(rect.left() + PILL_PAD + ICON_SLOT / 2.0, rect.center().y);
+            // The symbol and the words as one, in the pill's middle: symbols are of many widths,
+            // and in a slot of one the narrow ones left more room before them than after the words.
+            let symbol = icons.get(&pill.icon).map_or(0.0, |(_, g)| g.x);
+            let content = if words { symbol + ICON_GAP + title.size().x } else { symbol };
+            let left = rect.center().x - content / 2.0;
+            let slot = pos2(left + symbol / 2.0, rect.center().y);
             let bounce = super::ui::bounced_icon(ctx, response.id, response.clicked());
             for (name, scale, alpha) in super::ui::swapped_icon(ctx, response.id, &pill.icon) {
                 if let Some((tex, g)) = icons.get(&name) {
-                    painter.image(*tex, Rect::from_center_size(slot, *g * scale * bounce), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), ink.gamma_multiply(alpha));
+                    icon(painter, *tex, *g * scale * bounce, slot, ink.gamma_multiply(alpha));
                 }
             }
             if words {
-                let at = pos2(rect.left() + PILL_PAD + ICON_SLOT + LABEL_SPACING, rect.center().y - title.size().y / 2.0);
+                let at = pos2(left + symbol + ICON_GAP, rect.center().y - middle(title));
                 painter.galley_with_override_text_color(at, title.clone(), ink);
             }
             if response.clicked() && !swallowing {
@@ -221,7 +229,7 @@ fn paint(ctx: &Context, size: Vec2, quick: &Quick, icons: &Icons, actions: &mut 
                 }
             }
             if open.is_none() {
-                super::bar::tooltip(ctx, &response, &pill.help, size);
+                tooltip(ctx, &response, &pill.help, size);
             }
         }
     });
@@ -309,7 +317,7 @@ fn key_guide(painter: &egui::Painter, keys: &Keys, icons: &Icons) -> (Vec2, Vec<
         if let Some((tex, g)) = row.icon.as_ref().and_then(|n| icons.get(n)) {
             // `.caption.weight(.bold)`: the symbol at about three quarters of the body's size.
             let r = Rect::from_center_size(pos2(x + 7.0, y + line / 2.0), *g * 0.75);
-            images.push(Shape::image(*tex, r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), LABEL));
+            images.push(Shape::image(*tex, r, WHOLE, LABEL));
         }
         galley(pos2(x + 20.0, y), button, LABEL);
         galley(pos2(x + names + 16.0, y), keys, Color32::WHITE);

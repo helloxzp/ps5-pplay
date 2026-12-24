@@ -1,6 +1,6 @@
 //! Edit… (`ConsoleEditSheet`): the console's name, address and model, its pairing keys, and its
-//! own stream settings. Saved keys show only as dots, never their text; typed ones replace the
-//! pairing, the old moved to a backup, never deleted. A name of the person's own stays through later searches; the
+//! own stream settings. Saved keys show as they are (the person asked, 2026-12-25); others typed
+//! replace the pairing, the old moved to a backup, never deleted. A name of the person's own stays through later searches; the
 //! address and model are what a search says next time.
 
 use base64::Engine as _;
@@ -10,6 +10,7 @@ use egui::Rect;
 use super::Library;
 use super::profile::{MAX_MBPS, MIN_MBPS, Profile, STEP_MBPS};
 use super::sheet::{self, Fade, Field};
+use crate::mac::pages::options::{QUALITIES, quality_title};
 use crate::tr::{tr, trf};
 
 pub(super) struct Edit {
@@ -38,9 +39,8 @@ impl Edit {
             name: c.name.clone(),
             address: c.address.clone(),
             ps5: c.ps5,
-            // The saved keys aren't put on the screen; empty fields keep them.
-            regist_key: String::new(),
-            rp_key: String::new(),
+            regist_key: saved_keys.0.clone(),
+            rp_key: saved_keys.1.clone(),
             saved_keys,
             account: crate::mac::settings::string(crate::mac::psn::ACCOUNT_ID, ""),
             profile: Profile::load(&c.id),
@@ -99,7 +99,7 @@ pub(super) fn menu(what: &str, p: &Profile) -> Vec<(String, String, bool)> {
     match what {
         "fps" => vec![row(String::new(), same, p.fps.is_none()), row("60".into(), tr("60 fps"), p.fps == Some(60)), row("30".into(), tr("30 fps"), p.fps == Some(30))],
         "quality" => std::iter::once(row(String::new(), same, p.quality.is_none()))
-            .chain(crate::mac::screen::QUALITIES.iter().map(|q| row((*q).into(), crate::mac::screen::quality_title(q), p.quality.as_deref() == Some(q))))
+            .chain(QUALITIES.iter().map(|q| row((*q).into(), quality_title(q), p.quality.as_deref() == Some(q))))
             .collect(),
         "bitrate" => [row(String::new(), same, p.bitrate_mbps.is_none()), row("0".into(), tr("Automatic"), p.bitrate_mbps == Some(0))]
             .into_iter()
@@ -158,11 +158,9 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         // The keys can be saved only for a console a search has found: its id names the file.
         sheet::heading(ui, &tr("Setup"));
         let keys = !closing && !edit.manual;
-        let saved = !edit.saved_keys.0.is_empty();
-        let dots = "••••••••••••••••••••••==";
         for (id, title, text, hint) in [
-            ("edit.regist", tr("Registration Key"), &mut edit.regist_key, if saved { dots } else { "rpRegistKey · Base64" }),
-            ("edit.rp", tr("Remote Play Key"), &mut edit.rp_key, if saved { dots } else { "rpKey · Base64" }),
+            ("edit.regist", tr("Registration Key"), &mut edit.regist_key, "rpRegistKey · Base64"),
+            ("edit.rp", tr("Remote Play Key"), &mut edit.rp_key, "rpKey · Base64"),
             ("edit.account", tr("PSN Account ID"), &mut edit.account, "psnAccountId · Base64"),
         ] {
             sheet::label(ui, &title);
@@ -173,7 +171,7 @@ pub(super) fn draw(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
             ui.add_space(8.0);
         }
         if edit.manual {
-            sheet::words(ui, &tr("New keys can be saved once PPlayer has found this PlayStation with a search."), crate::mac::ui::CALLOUT, crate::mac::ui::SECONDARY);
+            sheet::words(ui, &tr("New keys can be saved once PPlayer has found this PlayStation with a search."), crate::mac::ui::CALLOUT, crate::overlay::theme::secondary());
         }
         ui.add_space(12.0);
 
@@ -289,6 +287,11 @@ mod tests {
         e.rp_key = "AQEBAQEBAQEBAQEBAQEBAQ==".into();
         assert!(e.check().is_none());
         assert_eq!(e.new_keys(), Some(([0; 16], [1; 16])));
+        // The saved keys, shown and left alone or cleared, are no edit: the pairing stays.
+        e.saved_keys = (e.regist_key.clone(), e.rp_key.clone());
+        assert!(e.check().is_none() && e.new_keys().is_none());
+        (e.regist_key, e.rp_key) = Default::default();
+        assert!(e.check().is_none() && e.new_keys().is_none());
         e.account = "short".into();
         assert!(e.check().is_some());
     }

@@ -85,6 +85,7 @@ use objc2_video_toolbox::{
 use crate::annexb::{self, ParamSets};
 use crate::{Codec, Error, LastFrame, PixelFormat, Result, SinkStats, VideoFormat, VideoSink};
 
+mod drop_trace;
 mod framegen;
 pub mod pip;
 mod hud;

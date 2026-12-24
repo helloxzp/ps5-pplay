@@ -8,7 +8,9 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Galley, Painter, Pos2, Rec
 use serde::Deserialize;
 use std::sync::Arc;
 
-use super::ui::{Icons, SEMIBOLD};
+use super::parts::{WHOLE, middle};
+use super::theme::{CALLOUT, RED, SEMIBOLD};
+use super::ui::Icons;
 
 /// From the view's right edge.
 const TRAILING: f32 = 12.0;
@@ -91,14 +93,12 @@ pub(super) const WIDTH: f32 = 360.0;
 const INSET: f32 = 14.0;
 /// `.white.opacity(0.72)`: brighter than secondary over a bright scene.
 const LABEL: Color32 = Color32::from_rgba_premultiplied(184, 184, 184, 184);
-const CALLOUT: f32 = 12.0;
 /// `.white.opacity(0.06)`, a card's.
 const CARD: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
 /// `SystemCorner` before glass.
 const PANEL_RADIUS: f32 = 12.0;
 const CARD_RADIUS: f32 = 8.0;
-/// `.red` and `.yellow` in the dark.
-const RED: Color32 = Color32::from_rgb(255, 69, 58);
+/// `.yellow` in the dark.
 const YELLOW: Color32 = Color32::from_rgb(255, 214, 10);
 
 /// A table row laid out: its label, its value, the value's icon and whether that is red.
@@ -213,21 +213,24 @@ pub(super) fn readout(painter: &Painter, d: &Detailed, icons: &Icons, detail: De
     if let Some((tex, g)) = warning {
         let first_line = status.rows.first().map_or(h(&status), |r| r.rect().height() / s);
         let r = Rect::from_center_size(at(sx + g.x / 2.0, y + first_line / 2.0), g * s);
-        out.push(Shape::image(tex, r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), YELLOW));
+        out.push(Shape::image(tex, r, WHOLE, YELLOW));
         sx += g.x + 5.0;
     }
     galley(&mut out, at(sx, y), &status, LABEL);
     y += h(&status) + 16.0;
 
-    // The three figures, each a label over its value and unit on one baseline.
+    // The three figures, each a label over its value and unit on one baseline, both in the middle
+    // of their column: the label stays put as the figure's width changes.
+    let w = |g: &Arc<Galley>| g.size().x / s;
     for (i, (label, value, unit)) in heads.iter().enumerate() {
-        let cx = x + i as f32 * (column + 8.0);
-        galley(&mut out, at(cx, y), label, LABEL);
+        let mid = x + i as f32 * (column + 8.0) + column / 2.0;
+        galley(&mut out, at(mid - w(label) / 2.0, y), label, LABEL);
         let vy = y + h(label);
-        galley(&mut out, at(cx, vy), value, Color32::WHITE);
+        let vx = mid - (w(value) + 3.0 + w(unit)) / 2.0;
+        galley(&mut out, at(vx, vy), value, Color32::WHITE);
         // One face for both: its baseline at about 0.8 of a line.
         let baseline = |g: &Arc<Galley>| h(g) * 0.8;
-        galley(&mut out, at(cx + value.size().x / s + 3.0, vy + baseline(value) - baseline(unit)), unit, LABEL);
+        galley(&mut out, at(vx + w(value) + 3.0, vy + baseline(value) - baseline(unit)), unit, LABEL);
     }
     y += head_height + 16.0;
     let card_radius = CornerRadius::same((CARD_RADIUS * s).round() as u8);
@@ -260,11 +263,13 @@ pub(super) fn readout(painter: &Painter, d: &Detailed, icons: &Icons, detail: De
         }
         cy += 6.0 + 10.0;
         for (i, (name, value)) in stages.iter().enumerate() {
-            let lx = cx + i as f32 * (legend_column + 8.0);
+            // As the figures above: the name over its time in the column's middle, its dot before it.
+            let mid = cx + i as f32 * (legend_column + 8.0) + legend_column / 2.0;
             let first = h(name);
-            out.push(Shape::circle_filled(at(lx + 3.5, cy + first / 2.0), 3.5 * s, inks[i.min(2)]));
-            galley(&mut out, at(lx + 12.0, cy), name, LABEL);
-            galley(&mut out, at(lx + 12.0, cy + first + 1.0), value, Color32::WHITE);
+            let nx = mid - w(name) / 2.0;
+            out.push(Shape::circle_filled(at(nx - 8.5, cy + middle(name) / s), 3.5 * s, inks[i.min(2)]));
+            galley(&mut out, at(nx, cy), name, LABEL);
+            galley(&mut out, at(mid - w(value) / 2.0, cy + first + 1.0), value, Color32::WHITE);
         }
         y += timing_card;
     }
@@ -283,7 +288,7 @@ pub(super) fn readout(painter: &Painter, d: &Detailed, icons: &Icons, detail: De
             galley(&mut out, at(vx, ry), value, Color32::WHITE);
             if let Some((tex, g)) = icon {
                 let r = Rect::from_center_size(at(vx - 6.0 - g.x / 2.0, ry + tall / 2.0), *g * s);
-                out.push(Shape::image(*tex, r, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), if *alert { RED } else { Color32::WHITE }));
+                out.push(Shape::image(*tex, r, WHOLE, if *alert { RED } else { Color32::WHITE }));
             }
             ry += tall + 9.0;
         }

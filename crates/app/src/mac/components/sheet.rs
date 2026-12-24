@@ -1,22 +1,22 @@
-//! The library's sheets (`FormSheet`): a card that hangs from under the toolbar over the dimmed
-//! window, fading and dropping in, and its parts (title, words, a text field, capsule buttons).
+//! The library's sheets (`FormSheet`): a card that hangs from under the toolbar over the
+//! window, and its parts (title, words, a text field, capsule buttons).
 
 use egui::{Color32, Rect, Response, Sense, pos2, vec2};
 
-use crate::mac::ui::{self, BODY, BOLD, CALLOUT, SECONDARY};
+use crate::mac::ui::{self, BODY, BOLD, CALLOUT};
+use crate::overlay::parts::middle;
+use crate::overlay::theme::{RED, ink, light, raised, secondary, wash};
 
-/// How long a sheet takes to come in, and to go.
-const IN: f64 = 0.24;
+/// How long a sheet takes to go. It comes at once: faded in, the page showed between the menu that
+/// opened it and the card, a flash of the backdrop (measured frame by frame, 2026-12-25).
 const OUT: f64 = 0.16;
 const INSET: f32 = 28.0;
 /// The sheet's right margin beside its scroll bar.
 const SCROLL_MARGIN: f32 = 8.0;
-pub(in crate::mac) const RED: Color32 = Color32::from_rgb(255, 69, 58);
 
-/// A sheet's coming and going, on egui's clock.
+/// A sheet's going, on egui's clock.
 #[derive(Default)]
 pub(in crate::mac) struct Fade {
-    opened: Option<f64>,
     closing: Option<f64>,
     /// Asked to close outside a frame (no clock there): closes on the next.
     close_soon: bool,
@@ -41,26 +41,24 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
     if std::mem::take(&mut fade.close_soon) {
         fade.closing.get_or_insert(now);
     }
-    let opened = *fade.opened.get_or_insert(now);
     let shown = match fade.closing {
         Some(at) if now - at >= OUT => return false,
         Some(at) => 1.0 - ((now - at) / OUT) as f32,
-        None => (((now - opened) / IN) as f32).min(1.0),
+        None => 1.0,
     };
-    let eased = 1.0 - (1.0 - shown).powi(3);
-    if shown < 1.0 || fade.closing.is_some() {
+    if fade.closing.is_some() {
         ui.ctx().request_repaint();
     }
-    // The window behind dims and takes no clicks.
-    ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha((90.0 * eased) as u8));
+    // The window behind takes no clicks. It isn't dimmed: over a light page that read as a flash
+    // each time a sheet came up (2026-12-25); the card's shadow sets it apart.
     ui.interact(rect, egui::Id::unique((id, "behind")), Sense::click_and_drag());
 
-    let at = pos2(rect.center().x - width / 2.0, rect.top() + 52.0 - 14.0 * (1.0 - eased));
+    let at = pos2(rect.center().x - width / 2.0, rect.top() + 52.0);
     egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-        ui.set_opacity(eased);
+        ui.set_opacity(shown);
         egui::Frame::NONE
-            .fill(Color32::from_rgb(40, 40, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(28)))
+            .fill(raised())
+            .stroke(egui::Stroke::new(1.0, wash(28)))
             .corner_radius(12.0)
             .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(70) })
             // The scroll reaches into the right margin, and its bar runs there, clear of the
@@ -72,8 +70,9 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
                 ui.set_width(width - INSET - SCROLL_MARGIN);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // Taller than the window allows: it scrolls, as a sheet's form does.
-                // The Area's own height is last frame's, so the scroll's is set outright.
-                let tallest = rect.height() - 52.0 - 40.0;
+                // The Area's own height is last frame's, so the scroll's is set outright. 24 left
+                // under it: with 40, the edit form missed fitting a new window by a few points.
+                let tallest = rect.height() - 52.0 - 24.0;
                 // Not shrunk to the content's width (egui's default), which put the bar back on
                 // the content's edge.
                 egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(tallest).min_scrolled_height(tallest).show(ui, |ui| {
@@ -89,7 +88,7 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
 
 /// The sheet's title, bold.
 pub(in crate::mac) fn title(ui: &mut egui::Ui, s: &str) {
-    let g = ui::text(ui, s, 17.0, BOLD, Color32::WHITE, ui.available_width());
+    let g = ui::text(ui, s, 17.0, BOLD, ink(), ui.available_width());
     put(ui, g);
 }
 
@@ -101,7 +100,7 @@ pub(in crate::mac) fn words(ui: &mut egui::Ui, s: &str, size: f32, color: Color3
 
 /// The body's instructions, secondary.
 pub(in crate::mac) fn how(ui: &mut egui::Ui, s: &str) {
-    words(ui, s, BODY, SECONDARY);
+    words(ui, s, BODY, secondary());
 }
 
 /// A line under a field: an error in red, else a note; one empty line when neither, so the
@@ -109,8 +108,8 @@ pub(in crate::mac) fn how(ui: &mut egui::Ui, s: &str) {
 pub(in crate::mac) fn message(ui: &mut egui::Ui, error: Option<&str>, note: Option<&str>) {
     match (error, note) {
         (Some(e), _) => words(ui, e, CALLOUT, RED),
-        (None, Some(n)) => words(ui, n, CALLOUT, SECONDARY),
-        _ => words(ui, " ", CALLOUT, SECONDARY),
+        (None, Some(n)) => words(ui, n, CALLOUT, secondary()),
+        _ => words(ui, " ", CALLOUT, secondary()),
     }
 }
 
@@ -134,7 +133,7 @@ pub(in crate::mac) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
     let height = (f.size * 1.3 + 14.0).max(30.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let font = if f.mono { egui::FontId::monospace(f.size) } else { egui::FontId::proportional(f.size) };
-    let hint = egui::RichText::new(f.hint).font(font.clone()).color(Color32::from_white_alpha(70));
+    let hint = egui::RichText::new(f.hint).font(font.clone()).color(ink().gamma_multiply(0.3));
     // Top-aligned: TextEdit is at least `interact_size.y` tall, more than a row, and would centre
     // the text in that, lower than placed below.
     let align = if f.centred { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
@@ -144,7 +143,7 @@ pub(in crate::mac) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
         .hint_text(hint)
         .align(align)
         .frame(egui::Frame::NONE)
-        .text_color(Color32::WHITE)
+        .text_color(ink())
         .margin(egui::Margin::ZERO)
         .desired_width(rect.width() - 20.0)
         .interactive(f.enabled);
@@ -159,8 +158,8 @@ pub(in crate::mac) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
     let inner = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - middle), vec2(rect.width() - 20.0, row));
     let painter = ui.painter().clone();
     // The well first, the text over it.
-    painter.rect_filled(rect, 7.0, Color32::from_black_alpha(70));
-    painter.rect_stroke(rect, 7.0, egui::Stroke::new(1.0, Color32::from_white_alpha(30)), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, 7.0, if light() { Color32::WHITE } else { Color32::from_black_alpha(70) });
+    painter.rect_stroke(rect, 7.0, egui::Stroke::new(1.0, wash(30)), egui::StrokeKind::Inside);
     let response = ui.put(inner, edit);
     if response.has_focus() {
         painter.rect_stroke(rect.expand(1.0), 8.0, egui::Stroke::new(2.5, ui::ACCENT.gamma_multiply(0.45)), egui::StrokeKind::Outside);
@@ -170,7 +169,7 @@ pub(in crate::mac) fn field(ui: &mut egui::Ui, id: &str, f: Field) -> Response {
 
 /// A label over a field, as a form row's title.
 pub(in crate::mac) fn label(ui: &mut egui::Ui, s: &str) {
-    words(ui, s, CALLOUT, SECONDARY);
+    words(ui, s, CALLOUT, secondary());
     ui.add_space(4.0);
 }
 
@@ -178,16 +177,18 @@ pub(in crate::mac) fn label(ui: &mut egui::Ui, s: &str) {
 pub(in crate::mac) fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], chosen: usize, enabled: bool) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, 7.0, Color32::from_black_alpha(70));
+    // A groove, the chosen one lifted out of it.
+    let (groove, chip) = if light() { (wash(26), Color32::WHITE) } else { (Color32::from_black_alpha(70), wash(46)) };
+    painter.rect_filled(rect, 7.0, groove);
     let w = rect.width() / choices.len() as f32;
     let mut picked = None;
     for (i, c) in choices.iter().enumerate() {
         let at = Rect::from_min_size(pos2(rect.left() + w * i as f32, rect.top()), vec2(w, rect.height())).shrink(2.0);
         if i == chosen {
-            painter.rect_filled(at, 5.0, Color32::from_white_alpha(46));
+            painter.rect_filled(at, 5.0, chip);
         }
-        let g = ui::text(ui, c, BODY, if i == chosen { 600.0 } else { 400.0 }, Color32::WHITE, f32::INFINITY);
-        painter.galley(at.center() - g.size() / 2.0, g, Color32::WHITE);
+        let g = ui::text(ui, c, BODY, if i == chosen { 600.0 } else { 400.0 }, ink(), f32::INFINITY);
+        painter.galley(at.center() - vec2(g.size().x / 2.0, middle(&g)), g, Color32::WHITE);
         let sense = if enabled { Sense::click() } else { Sense::hover() };
         if ui.interact(at, egui::Id::unique(("segment", id, i)), sense).clicked() && i != chosen {
             picked = Some(i);
@@ -198,7 +199,7 @@ pub(in crate::mac) fn segmented(ui: &mut egui::Ui, id: &str, choices: &[&str], c
 
 /// A group's heading in the form, as `Section("Stream")`.
 pub(in crate::mac) fn heading(ui: &mut egui::Ui, s: &str) {
-    let g = ui::text(ui, s, CALLOUT, 600.0, SECONDARY, ui.available_width());
+    let g = ui::text(ui, s, CALLOUT, 600.0, secondary(), ui.available_width());
     put(ui, g);
     ui.add_space(6.0);
 }
@@ -207,21 +208,21 @@ pub(in crate::mac) fn heading(ui: &mut egui::Ui, s: &str) {
 /// clicked, where its menu should come up (the well's bottom left).
 pub(in crate::mac) fn picker(ui: &mut egui::Ui, title: &str, value: &str, enabled: bool) -> Option<(f64, f64)> {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    let label = ui::text(ui, title, BODY, 400.0, Color32::WHITE, row.width() / 2.0);
-    ui.painter().galley(pos2(row.left(), row.center().y - label.size().y / 2.0), label, Color32::WHITE);
-    let words = ui::text(ui, value, BODY, 400.0, Color32::WHITE, row.width() / 2.0);
+    let label = ui::text(ui, title, BODY, 400.0, ink(), row.width() / 2.0);
+    ui.painter().galley(pos2(row.left(), row.center().y - middle(&label)), label, Color32::WHITE);
+    let words = ui::text(ui, value, BODY, 400.0, ink(), row.width() / 2.0);
     let well = Rect::from_min_max(pos2(row.right() - words.size().x - 34.0, row.top()), row.right_bottom());
     let response = ui.interact(well, egui::Id::unique(("picker", title)), if enabled { Sense::click() } else { Sense::hover() });
     let fill = if response.is_pointer_button_down_on() { 60 } else if response.hovered() { 46 } else { 36 };
-    ui.painter().rect_filled(well, 6.0, Color32::from_white_alpha(fill));
-    ui.painter().galley(pos2(well.left() + 10.0, well.center().y - words.size().y / 2.0), words, Color32::WHITE);
-    ui::paint_symbol(ui, "chevron.up.chevron.down", 10.0, ui::SYMBOL_SEMIBOLD, pos2(well.right() - 12.0, well.center().y), SECONDARY);
+    ui.painter().rect_filled(well, 6.0, wash(fill));
+    ui.painter().galley(pos2(well.left() + 10.0, well.center().y - middle(&words)), words, Color32::WHITE);
+    ui::paint_symbol(ui, "chevron.up.chevron.down", 10.0, ui::SYMBOL_SEMIBOLD, pos2(well.right() - 12.0, well.center().y), secondary());
     response.clicked().then(|| (f64::from(well.left()), f64::from(well.bottom() + 4.0)))
 }
 
 /// A link-styled line, centred: true when clicked.
 pub(in crate::mac) fn link(ui: &mut egui::Ui, s: &str, enabled: bool) -> bool {
-    let tint = if enabled { ui::ACCENT } else { SECONDARY };
+    let tint = if enabled { ui::ACCENT } else { secondary() };
     let g = ui::text(ui, s, CALLOUT, 400.0, tint, ui.available_width());
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
     let at = Rect::from_center_size(row.center(), g.size());
@@ -247,7 +248,7 @@ pub(in crate::mac) fn buttons(ui: &mut egui::Ui, action: &str, can: bool, busy: 
     let cancel = ui::capsule(ui, cancel_rect, &cancel_title, false, opacity(!busy), !busy) || (escape && !busy);
     let go = ui::capsule(ui, action_rect, if busy { "" } else { action }, true, opacity(can || busy), can && !busy) || (enter && can && !busy);
     if busy {
-        crate::overlay::switching::spinner(ui.painter(), action_rect.center(), ui.input(|i| i.time), 0.35);
+        crate::overlay::parts::spinner(ui.painter(), action_rect.center(), ui.input(|i| i.time), 0.35, Color32::WHITE);
         ui.ctx().request_repaint();
     }
     (cancel, go)

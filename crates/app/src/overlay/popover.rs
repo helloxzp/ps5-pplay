@@ -16,7 +16,9 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use super::paint::BACKDROP;
-use super::ui::{Icons, SECONDARY, SEMIBOLD};
+use super::parts::icon;
+use super::theme::{ACCENT, BODY, FOOTNOTE, SECONDARY, SEMIBOLD};
+use super::ui::Icons;
 
 /// A menu's group of rows, under an optional title.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -49,8 +51,19 @@ pub(super) struct Item {
     /// Choosing it leaves the menu open, for pressing again.
     #[serde(default)]
     pub keeps_open: bool,
+    /// The row is a slider, its title the value at the end; moved to step `n`, it sends
+    /// `<id>.<n>` and the menu stays open. The item after it is a button at its end: its icon.
+    #[serde(default)]
+    pub slider: Option<Slider>,
     #[serde(default)]
     pub submenu: Vec<Section>,
+}
+
+/// At step `at` of 0 to `of`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub(super) struct Slider {
+    pub at: u32,
+    pub of: u32,
 }
 
 fn enabled() -> bool {
@@ -107,15 +120,10 @@ const BORDER: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
 /// Its shadow: a tight halo, barely lower. The panel is see-through, so a shadow offset far
 /// below would show through it and darken its lower half.
 const SHADOW: egui::epaint::Shadow = egui::epaint::Shadow { offset: [0, 2], blur: 16, spread: 0, color: Color32::from_black_alpha(70) };
-/// The system's accent, blue.
-pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 /// `.tertiary` on white in the dark.
 const TERTIARY: Color32 = Color32::from_rgba_premultiplied(66, 66, 66, 66);
 /// A card: `.white.opacity(0.06)` at 8 points (before glass).
 const CARD: Color32 = Color32::from_rgba_premultiplied(15, 15, 15, 15);
-pub(super) const BODY: f32 = 13.0;
-/// `.footnote` and `.caption` on the Mac.
-pub(super) const FOOTNOTE: f32 = 10.0;
 
 /// What the popover's frame does this pass.
 #[derive(Debug, Default, PartialEq)]
@@ -155,9 +163,6 @@ pub(crate) fn set_solid(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("popover.solid"), true));
 }
 
-/// The opaque panel's fill: the dark menu's grey.
-const SOLID: Color32 = Color32::from_rgb(40, 40, 42);
-
 /// The panel and its arrow (`x` and the side it points from; a submenu has none): the blurred
 /// picture, the material, a hairline edge; or, made solid, one opaque fill.
 pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) {
@@ -182,12 +187,13 @@ pub(super) fn chrome(painter: &Painter, rect: Rect, arrow: Option<(f32, Edge)>) 
         mesh
     };
     if painter.ctx().data(|d| d.get_temp::<bool>(Id::unique("popover.solid"))).unwrap_or(false) {
-        painter.add(fan(egui::TextureId::default(), SOLID));
+        painter.add(fan(egui::TextureId::default(), super::theme::raised()));
     } else {
         painter.add(fan(BACKDROP, Color32::WHITE));
         painter.add(fan(egui::TextureId::default(), MATERIAL));
     }
-    painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(1.0, RIM)));
+    let rim = if super::theme::light() { Color32::from_black_alpha(45) } else { RIM };
+    painter.add(egui::epaint::PathShape::closed_line(outline, Stroke::new(1.0, rim)));
     // The light line half a point in, so the two don't mix into one grey.
     let inside = self::outline(rect.shrink(0.75), arrow);
     painter.add(egui::epaint::PathShape::closed_line(inside, Stroke::new(0.5, BORDER)));
@@ -431,7 +437,7 @@ fn spans(painter: &Painter, spans: &[Span], font: &FontId, icons: &Icons, right_
     for (part, w) in parts {
         match part {
             Some(Part::Icon(tex, size)) => {
-                painter.image(tex, Rect::from_center_size(pos2(x + size.x / 2.0, right_mid.y), size), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+                icon(painter, tex, size, pos2(x + size.x / 2.0, right_mid.y), Color32::WHITE);
             }
             Some(Part::Text(g, color)) => {
                 let h = g.size().y;
