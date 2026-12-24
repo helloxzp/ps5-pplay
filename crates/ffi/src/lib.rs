@@ -1,4 +1,5 @@
-//! Engine bindings for the native apps (ADR-1), generated with UniFFI 0.33 from proc macros.
+//! Engine bindings for the Android app (ADR-1), generated with UniFFI 0.33 from proc macros. The
+//! Mac app (`app`) is Rust and calls the engine itself.
 //!
 //! Only commands and events cross this boundary. Video never does: the app passes its
 //! `CAMetalLayer` once (as an address) and engine decodes and presents from then on (ADR-4).
@@ -323,7 +324,7 @@ impl Slot {
     }
 }
 
-/// A running stream. Dropping it (Swift releasing the object) ends the session.
+/// A running stream. Dropping it (the app releasing the object) ends the session.
 #[derive(uniffi::Object)]
 pub struct EngineStream {
     /// Shared with the thread that reaches the console through PSN, which fills it.
@@ -563,103 +564,6 @@ fn video_sink(layer: u64, _fps: u32) -> Result<Box<dyn core::VideoSink + Send>, 
         .map_err(|e| FfiError::InvalidConfig { message: format!("video layer: {e}") })
 }
 
-/// Picture in Picture on iPad: from now on every stream also hands its frames to the
-/// `AVSampleBufferVideoRenderer` at `renderer` (an `AVSampleBufferDisplayLayer`'s
-/// `sampleBufferRenderer`, read on the main thread), which the system keeps drawing while the app
-/// is in the background; 0 stops that. Process-wide, outside `EngineStream`: it outlives one
-/// stream's restarts (a Picture switch) and the app shows one stream at a time. Does nothing off
-/// Apple.
-#[uniffi::export]
-pub fn set_picture_in_picture_renderer(renderer: u64) {
-    // SAFETY: the app passes 0 or the address of a live AVSampleBufferVideoRenderer for this
-    // call; media takes its own reference.
-    #[cfg(target_vendor = "apple")]
-    unsafe {
-        media::apple::pip::set_renderer(renderer as usize as *mut std::ffi::c_void)
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = renderer;
-}
-
-/// The pointer over the video view, in its points from the top left (`overlay_push`).
-#[derive(Debug, Clone, Copy, uniffi::Enum)]
-pub enum OverlayInput {
-    Moved { x: f32, y: f32 },
-    /// The primary button, pressed or let go.
-    Button { x: f32, y: f32, pressed: bool },
-    Scroll { dx: f32, dy: f32 },
-    /// The pointer left the view.
-    Left,
-}
-
-/// Implemented by the app: a button of the overlay was pressed. `x`, `y`, `width`, `height`:
-/// its frame in the video view's points, for a menu to open beside it. Called on the thread
-/// that draws; must return quickly.
-#[uniffi::export(foreign)]
-pub trait OverlayActions: Send + Sync {
-    fn on_action(&self, id: String, x: f32, y: f32, width: f32, height: f32);
-}
-
-/// A picture the overlay's state names (an SF Symbol the app drew): `rgba` is `height` rows of
-/// `width` premultiplied pixels, `scale` pixels a point. Kept for later streams too.
-#[uniffi::export]
-pub fn overlay_set_image(name: String, width: u32, height: u32, scale: f32, rgba: Vec<u8>) {
-    #[cfg(target_vendor = "apple")]
-    app::overlay::link::set_image(
-        name,
-        app::overlay::link::Image { size: [width as usize, height as usize], scale, rgba },
-    );
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = (name, width, height, scale, rgba);
-}
-
-/// The stream screen drawn into the picture on the Mac, as JSON (app's `overlay/ui.rs`,
-/// `State`); empty for nothing. Process-wide, like Picture in Picture:
-/// it outlives a stream's restarts. Does nothing off Apple.
-#[uniffi::export]
-pub fn overlay_set_state(json: String) {
-    #[cfg(target_vendor = "apple")]
-    app::overlay::link::set_state(json);
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = json;
-}
-
-/// The pointer, for the overlay's buttons.
-#[uniffi::export]
-pub fn overlay_push(input: OverlayInput) {
-    #[cfg(target_vendor = "apple")]
-    {
-        use app::overlay::link::{Input, push};
-        push(match input {
-            OverlayInput::Moved { x, y } => Input::Moved { x, y },
-            OverlayInput::Button { x, y, pressed } => Input::Button { x, y, pressed },
-            OverlayInput::Scroll { dx, dy } => Input::Scroll { dx, dy },
-            OverlayInput::Left => Input::Left,
-        });
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = input;
-}
-
-/// Where the overlay's buttons report; replaces the previous one.
-#[uniffi::export]
-pub fn overlay_set_actions(actions: Arc<dyn OverlayActions>) {
-    #[cfg(target_vendor = "apple")]
-    app::overlay::link::set_actions(Some(Box::new(move |id, [x, y, w, h]| actions.on_action(id, x, y, w, h))));
-    #[cfg(not(target_vendor = "apple"))]
-    let _ = actions;
-}
-
-/// Whether the pointer is over the overlay's buttons, as of the last frame: the app keeps those
-/// clicks for the overlay.
-#[uniffi::export]
-pub fn overlay_wants_pointer() -> bool {
-    #[cfg(target_vendor = "apple")]
-    return app::overlay::link::wants_pointer();
-    #[cfg(not(target_vendor = "apple"))]
-    false
-}
-
 /// Presents into the `ANativeWindow` at `layer` (from `NativeWindow.fromSurface`; the sink takes
 /// over that reference), or decodes without showing when it is 0. `fps` is the stream's rate,
 /// which the display is asked to match.
@@ -692,8 +596,8 @@ mod jni {
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     /// The app's "Smoother motion" setting, read when a stream starts. Here and not in
-    /// `EngineConfig` because only Android's sink takes it this way (on Apple the app sets it
-    /// on the video layer), and a new config field would change the Swift bindings too.
+    /// `EngineConfig` because only Android's sink takes it this way (on the Mac the app sets it
+    /// on the video layer).
     pub static SMOOTHER_MOTION: AtomicBool = AtomicBool::new(false);
 
     /// `NativeWindow.smootherMotion(on: Boolean)`: whether streams started from now on show a

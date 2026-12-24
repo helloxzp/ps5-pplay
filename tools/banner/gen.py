@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
-BACKDROP = ROOT / "apps/apple/AppIcon.icon/Assets/Background.png"
+BACKDROP = ROOT / "tools/banner/Background.png"
 FONT = ROOT / "site/src/assets/fonts/Tanker-Regular.woff"
 OUT = ROOT / "apps/android/app/src/main/res/drawable-xhdpi/banner.png"
 W, H, K = 320, 180, 4  # drawn at 4x, then scaled down

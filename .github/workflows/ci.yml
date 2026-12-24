@@ -31,15 +31,6 @@ jobs:
         run: |
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: XcodeGen (pinned by SHA-256, on the PATH of the next steps)
-        run: apps/apple/scripts/install-xcodegen.sh
-      - name: App builds
-        # The app's Rust build (for aarch64-apple-darwin) goes in target/ too, so it is cached.
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: |
-          (cd apps/apple && xcodegen generate)
-          xcodebuild -project apps/apple/Couchjet.xcodeproj -scheme Couchjet -disableAutomaticPackageResolution build
 
   # RustSec advisories and yanked crates in Cargo.lock (deny.toml). A separate job, so a new
   # advisory shows as its own red check while the tests still run.

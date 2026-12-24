@@ -1,16 +1,16 @@
-//! The app's words in the person's language, from the SwiftUI app's own string catalog, so the
-//! Rust screens say exactly what the SwiftUI ones did: `tr("Resume")` is `String(localized:)`.
+//! The app's words in the person's language, from the string catalog the SwiftUI app left
+//! (`crates/app/Localizable.xcstrings`): `tr("Resume")` is `String(localized:)`.
 //! A key is the English; a string the catalog lacks stays English.
 
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::LazyLock;
 
-static CATALOG: &str = include_str!("../../../../apps/apple/Sources/Localizable.xcstrings");
+static CATALOG: &str = include_str!("../../Localizable.xcstrings");
 
 static TABLE: LazyLock<HashMap<String, String>> = LazyLock::new(|| table(CATALOG, &preferred()));
 
-/// The app's name. The catalog, shared with the SwiftUI app, still says "PPlayer".
+/// The app's name. The catalog still says "PPlayer".
 pub const APP_NAME: &str = "PPLAY";
 
 /// `key` in the person's language.

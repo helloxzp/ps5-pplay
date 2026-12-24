@@ -1,9 +1,6 @@
 /target
 *.pkg
 .DS_Store
-apps/apple/build/
-*.xcuserstate
-xcuserdata/
 # harness-factory: local state and backups (ledger.jsonl and installed.json are committed)
 .harness/.state/
 *.harness-bak
@@ -19,7 +16,7 @@ docs/sony-baseline.md
 
 .playwright-mcp
 .claude/worktrees/
-# scripts/release-mac.sh output
+# release builds' output
 /build/
 /dist/
 

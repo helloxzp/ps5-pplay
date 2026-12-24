@@ -52,25 +52,14 @@ use crate::{ColorSpace, Error, PixelFormat, Result, VideoFormat};
 const MAX_DRAWABLES_ENV: &str = "RP_MEDIA_MAX_DRAWABLES";
 
 /// Present mode override, read once per sink; unset, or any other value, means
-/// [`default_present`]. `direct`: the decode callback draws, and a frame that finds every
+/// [`DEFAULT_PRESENT`]. `direct`: the decode callback draws, and a frame that finds every
 /// drawable claimed is held until a drawable is shown or a newer frame replaces it (see
 /// `policy`). `link`: a `CAMetalDisplayLink`
 /// (macOS 14 / iOS 17) hands out the drawables.
 const PRESENT_ENV: &str = "RP_MEDIA_PRESENT";
 
-/// `link` on iOS and iPadOS: measured on an iPad mini (A20 Pro, 1080p60 upscaled by
-/// MetalFX), `direct` dropped 12.5% of frames for want of a drawable, in bursts and with the
-/// filters off too, and `link` none, for about 15 ms more to the glass. Frame generation runs
-/// only under `direct`, so a stream that starts with it asked for (the layer's `rpFrameGen`,
-/// "Smoother motion") uses `direct` there too. The flag is read here once per sink, so
-/// switching it mid-stream counts from the next stream. `direct` on the Mac, where it keeps up.
-fn default_present(layer: &CAMetalLayer) -> &'static str {
-    if cfg!(target_os = "ios") && !framegen_asked(layer) {
-        "link"
-    } else {
-        "direct"
-    }
-}
+/// `direct`: the Mac keeps up with it, and frame generation runs only under it.
+const DEFAULT_PRESENT: &str = "direct";
 
 /// Diagnostic: `0` / `1` forces the layer's `displaySyncEnabled` (macOS).
 #[cfg(target_os = "macos")]
@@ -739,7 +728,7 @@ impl Presenter {
         if let (Some(value), None) = (env.as_deref(), forced) {
             eprintln!("media: {PRESENT_ENV}={value} is not a present mode, using the default");
         }
-        let mode = forced.unwrap_or_else(|| default_present(&layer));
+        let mode = forced.unwrap_or(DEFAULT_PRESENT);
         let display_link = mode == "link" && AnyClass::get(c"CAMetalDisplayLink").is_some();
 
         CATransaction::begin();
@@ -2031,8 +2020,7 @@ fn sharpen_asked(layer: &CAMetalLayer) -> i64 {
 }
 
 /// The layer's owner asks for generated frames by setting the boolean `rpFrameGen` on the
-/// layer (see `framegen`). Read per frame by `framegen`, and once more when the sink is made,
-/// by [`default_present`], to pick the present mode for the whole stream.
+/// layer (see `framegen`). Read per frame by `framegen`.
 fn framegen_asked(layer: &CAMetalLayer) -> bool {
     layer_flag(layer, ns_string!("rpFrameGen"))
 }

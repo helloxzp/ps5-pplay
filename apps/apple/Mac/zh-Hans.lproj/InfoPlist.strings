@@ -1,6 +1,0 @@
-/* Simplified Chinese for the Mac app's name and permission prompts. Keep in step with project.yml. */
-"CFBundleDisplayName" = "PPlayer";
-"CFBundleName" = "PPlayer";
-"NSBluetoothAlwaysUsageDescription" = "PPlayer 通过蓝牙读取手柄电量，以便在游戏时显示。";
-"NSMicrophoneUsageDescription" = "只有在你打开语音聊天时，PPlayer 才会使用麦克风，让派对里的朋友听到你的声音。";
-"NSLocalNetworkUsageDescription" = "PPlayer 会在你的网络中查找 PlayStation 主机，以便你在这台 Mac 上游玩。";

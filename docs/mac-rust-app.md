@@ -4,7 +4,7 @@
 
 ## 范围
 
-- **只做 Mac。** iPad 版暂时保留 SwiftUI。Mac 完成后再评估 iPad。
+- **只做 Mac。** iPad 版已于 2026-12-25 删除。
 - **小组件和快捷指令保留极薄的 Swift。** 桌面小组件（WidgetKit）和快捷指令（App Intents）只能用 Swift 写，这是苹果的限制。两者合计约 250 行，通过 `couchjet://` 链接唤起 Rust App。App 本体不再有 Swift。
 - **原地替换。** 不并行做一个新 App，而是逐块把 Mac 上的 Swift 换成 Rust。迁移期间允许暂时缺功能。
 
@@ -31,9 +31,9 @@ Swift 共约 1.9 万行，不含生成的 `couchjet_ffi.swift`。行数较多的
   - 窗口和事件直接用 objc2 调 AppKit，不用 winit（2026-12-13 改）。串流窗口要直接控制标题栏、全屏选项、缩放吸附和直出，这些 winit 都隔了一层；cli 和 media 里也已有 objc2 窗口代码。以后做其他平台时，各平台的窗口层本来就要分开写。
   - 每个窗口一个 CAMetalLayer，egui 用 media 现有的 Metal 绘制器来画（`overlay/paint.rs`）。这样不引入 wgpu，串流窗口和其他窗口走同一套绘制。
   - 系统接口用 objc2 直接调用：AppKit（菜单、全屏、标题栏、Dock）、GameController（手柄）、AVFoundation（麦克风）、AuthenticationServices（PSN 登录）、UserDefaults、Network（本地网络权限）。
-- **引擎直接调用。** engine、media、mic、psn 都在 Rust 进程内调用。Mac 不再需要 ffi 的 Swift 绑定；iPad 继续使用。
-- **界面全部在 `app`**（2026-12-13 从 media 移来）：串流浮层（`src/overlay`：串流栏、快捷菜单、弹窗、提示条、性能监视器、字体、Metal 绘制器）。media 只留一个窄接口 `apple::overlay`：一个「在这一帧画面上画」的 `Overlay` 特征，加一个「内容变了」的标记，用来唤醒节奏线程。media 不再依赖 egui。ffi 在苹果平台上依赖 app，Swift App 通过它驱动浮层。
-- **文案**：在构建时读取 `apps/apple/Sources/Localizable.xcstrings`，生成 Rust 的中英文文案表。Mac 和 iPad 共用同一份文案。
+- **引擎直接调用。** engine、media、mic、psn 都在 Rust 进程内调用。ffi 只给 Android 用（Kotlin 绑定）。
+- **界面全部在 `app`**（2026-12-13 从 media 移来）：串流浮层（`src/overlay`：串流栏、快捷菜单、弹窗、提示条、性能监视器、字体、Metal 绘制器）。media 只留一个窄接口 `apple::overlay`：一个「在这一帧画面上画」的 `Overlay` 特征，加一个「内容变了」的标记，用来唤醒节奏线程。media 不再依赖 egui。
+- **文案**：在构建时读取 `crates/app/Localizable.xcstrings`，生成 Rust 的中英文文案表。
 - **设置**：继续存在 UserDefaults 里，使用相同的键名。用户升级后原有设置保留。
 - **打包**：用脚本把 Rust 可执行文件组装成 `Couchjet.app`，包括 Info.plist、权限声明（entitlements）、图标，并放入由 Xcode 构建的小组件和快捷指令扩展，然后统一签名。
 
@@ -71,8 +71,13 @@ Swift 共约 1.9 万行，不含生成的 `couchjet_ffi.swift`。行数较多的
 
 SF Symbols 由 Rust 用 AppKit 渲染（`src/mac/symbols.rs`）。
 
-### 下一步：第 3 阶段
+### 第 7 阶段（2026-12-25）：删除 Swift 的 Mac 版和 iPad 版
 
-- 快捷菜单、性能监视器、提示条、连接与失败画面。
-- 由 Swift App 调用 Rust 打开串流窗口：手柄输入暂时仍由 Swift 的 `Controllers` 传给引擎。
-- 达到现有功能后，删除 `StreamView`、`VideoLayer`、`QuickMenu`、`PopMenu`、`Toast` 等 Swift 文件。
+- `apps/apple` 整个删除：两个 App、小组件、快捷指令、Sparkle 更新、Xcode 工程和 Swift 测试。旧代码在 git 历史里。
+- 一起删掉只为它们存在的 Rust 代码：ffi 的浮层和画中画接口、media 的 `pip.rs`。
+- 文案表搬到 `crates/app/Localizable.xcstrings`，图标底图搬到 `tools/banner/Background.png`。
+
+还没做：
+
+- PPLAY 还没接入 `release.yml`：发版不再包含 Mac 包，Sparkle 更新源也不再更新。
+- PPLAY 没有桌面小组件和快捷指令；包标识仍是 `dev.couchjet.rs`。

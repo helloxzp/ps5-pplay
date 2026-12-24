@@ -1,16 +1,15 @@
 [package]
 name = "ffi"
-description = "Swift/Kotlin bindings for the Remote Play engine (UniFFI)"
+description = "Kotlin bindings for the Remote Play engine (UniFFI)"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 
 [lib]
 name = "couchjet_ffi"
-# staticlib for the Apple app; lib for the bindgen bin and tests. Android builds a cdylib with
-# `cargo ndk -t arm64-v8a -P 30 rustc -p ffi --lib --crate-type cdylib`, which leaves the
-# Apple link untouched.
-crate-type = ["staticlib", "lib"]
+# For the bindgen bin and tests. Android builds a cdylib with
+# `cargo ndk -t arm64-v8a -P 30 rustc -p ffi --lib --crate-type cdylib`.
+crate-type = ["lib"]
 
 [[bin]]
 # `cargo run -p ffi --features cli --bin uniffi-bindgen -- generate ...`
@@ -27,10 +26,6 @@ uniffi = "0.33.0"
 thiserror = "2.0.21"
 playstation = { path = "../playstation" }
 media = { path = "../media" }
-
-[target.'cfg(target_vendor = "apple")'.dependencies]
-# The stream screen drawn into the picture (`overlay_*`).
-app = { path = "../app" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # `NativeWindow.init`: the JVM and app context for cpal's Android device listing.

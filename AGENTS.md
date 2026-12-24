@@ -6,7 +6,7 @@ Maintained by harness-factory from `.harness/config.json`. Edit the config and r
 | Task | Command |
 | --- | --- |
 | Setup | `cargo fetch` |
-| Build | `cargo build --workspace && xcodebuild -project apps/apple/Couchjet.xcodeproj -scheme Couchjet build` |
+| Build | `cargo build --workspace` |
 | Test | `cargo test --workspace` |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Typecheck | `cargo check --workspace` |
@@ -20,9 +20,9 @@ Maintained by harness-factory from `.harness/config.json`. Edit the config and r
 
 - Pairing keys live in `~/.config/pplay` (`~/.config/rp` before 2026-12-16). Never print them, and never overwrite the existing pairing. Pairing a new console needs a person to read the PIN off the PS5 screen.
 - The test PS5 (address in the `ps5-test-console` memory, or `rp discover`) takes one client at a time. It returns 403 (busy) for 10 to 14 s after any client disconnects (measured 2026-11-28), so wait 15 s before reconnecting; `rp` itself retries busy for 14 s. Ask before connecting when other sessions are active.
-- The PS5, the iPad and the phone are one queue: one session at a time drives any of them (connects, or launches over `devicectl`/`adb`, which force-quits another session's run). Get a slot from the session that holds the queue before using any of them, and tell it when you're done.
+- The PS5 and the phone are one queue: one session at a time drives either of them (connects, or launches over `adb`, which force-quits another session's run). Get a slot from the session that holds the queue before using either, and tell it when you're done.
 - Use `RP_MEDIA_MAX_DRAWABLES=3` for live runs until a 2-drawable run proves 0 drops over 30 s.
-- Several Claude sessions often work here at once, each owning crates (media/net; playstation with its proto and psn, cli, docs; ffi/mic/apps/apple). Check with the owner before editing another session's files.
+- Several Claude sessions often work here at once, each owning crates (media/net; playstation with its proto and psn, cli, docs; ffi/mic/app). Check with the owner before editing another session's files.
 - Controller-in-hand checks (rumble, adaptive triggers, mic) and visual picture checks need a person.
 - Before building or changing UI in `site/`, read `site/DESIGN.md`.
 <!-- harness:context:end -->

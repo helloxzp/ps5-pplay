@@ -3,10 +3,10 @@
 
 Run from the repo root after a dependency change: `python3 tools/licenses/gen.py`.
 
-Rust crates linked into ffi come from `cargo tree` per app target, with each crate's own
+Rust crates linked into each app come from `cargo tree` for its target, with each crate's own
 licence files from its source package. Packages that share an identical licence text are
-grouped, so the file stays small. Sparkle (Mac only) and the Android libraries are listed by
-hand below; update them when apps/apple/project.yml or the Android build changes.
+grouped, so the file stays small. The Android libraries are listed by hand in extra.json;
+update them when the Android build changes.
 """
 
 import glob
@@ -19,11 +19,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OUT = os.path.join(ROOT, "apps", "licenses", "licenses.json")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# App target triples and the platforms each one ships on.
+# App target triples: the platform each one ships on, and the crate the app is built from.
 TARGETS = {
-    "aarch64-apple-darwin": "mac",
-    "aarch64-apple-ios": "ipad",
-    "aarch64-linux-android": "android",
+    "aarch64-apple-darwin": ("mac", "app"),
+    "aarch64-linux-android": ("android", "ffi"),
 }
 LICENSE_GLOBS = ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "UNLICENSE*")
 # Native code a crate bundles that carries its own licence file.
@@ -35,10 +34,10 @@ def run(args):
 
 
 def shipped_crates():
-    """{(name, version): set of platforms} for crates linked into ffi, workspace excluded."""
+    """{(name, version): set of platforms} for crates linked into the apps, workspace excluded."""
     crates = {}
-    for triple, platform in TARGETS.items():
-        out = run(["cargo", "tree", "-p", "ffi", "--locked", "--target", triple,
+    for triple, (platform, package) in TARGETS.items():
+        out = run(["cargo", "tree", "-p", package, "--locked", "--target", triple,
                    "-e", "normal,no-proc-macro", "--prefix", "none", "-f", "{p}"])
         for line in out.splitlines():
             parts = line.split()

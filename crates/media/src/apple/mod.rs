@@ -87,7 +87,6 @@ use crate::{Codec, Error, LastFrame, PixelFormat, Result, SinkStats, VideoFormat
 
 mod drop_trace;
 mod framegen;
-pub mod pip;
 mod hud;
 mod ledger;
 /// What the app draws over the picture.
@@ -165,8 +164,6 @@ pub struct VtMetalSink {
     present_thread: Option<JoinHandle<()>>,
     /// The pace thread (`media-pace`, [`run_paced`]), in `direct` mode.
     pace_thread: Option<JoinHandle<()>>,
-    /// Picture in Picture's copy of the stream ([`pip`]).
-    mirror: pip::Mirror,
 }
 
 /// Everything derived from the current parameter sets.
@@ -283,7 +280,6 @@ impl VtMetalSink {
             synchronous: false,
             present_thread: None,
             pace_thread: None,
-            mirror: pip::Mirror::default(),
         }
     }
 
@@ -380,15 +376,7 @@ impl VtMetalSink {
         if shared.decode_failed.swap(false, Relaxed) {
             self.waiting_idr = true;
         }
-        let mirrored = self.mirror.refresh();
-        // Off screen with Picture in Picture: the system draws the picture from our copy, and
-        // our own decoder may not run in the background. Its reference chain breaks here, so it
-        // waits for an IDR once the picture is back, asked for only then.
-        let mirror_only = mirrored && shared.hidden();
-        if mirror_only && self.session.take().is_some() {
-            self.waiting_idr = true;
-        }
-        if self.waiting_idr && !mirror_only {
+        if self.waiting_idr {
             // Whatever cleared the public flag meanwhile, frames are being dropped: keep asking.
             shared.need_idr.store(true, SeqCst);
         }
@@ -425,23 +413,6 @@ impl VtMetalSink {
             return Ok(false); // parameter sets / SEI only: nothing to decode
         }
         counters.submitted.fetch_add(1, Relaxed);
-        if mirrored && let Some(stream) = &self.stream {
-            let fed = self.mirror.feed(buf, &stream.desc, info.irap);
-            if fed == pip::Fed::AskIdr {
-                // Without bumping the generation: frames already in our decoder stay good.
-                shared.need_idr.store(true, SeqCst);
-            } else if fed == pip::Fed::Idr && mirror_only {
-                // Only our decoder clears the flag, and it isn't running: the request would
-                // repeat for the whole stay in the small window. Coming back raises it again
-                // (`waiting_idr`).
-                shared.need_idr.store(false, SeqCst);
-            }
-        }
-        if mirror_only {
-            slot.release();
-            counters.skipped_hidden.fetch_add(1, Relaxed);
-            return Ok(true);
-        }
         if self.waiting_idr && !info.irap {
             slot.release();
             counters.dropped_waiting_idr.fetch_add(1, Relaxed);
@@ -828,9 +799,8 @@ struct Shared {
     presenter: Option<Mutex<Presenter>>,
     /// The presenter's drawable bookkeeping, reachable without the presenter lock.
     flight: Option<Arc<present::Flight>>,
-    /// True when a display link draws from `mailbox` (the iOS default unless the stream starts
-    /// with frame generation asked for); false when the decode callback and the presented
-    /// handler draw.
+    /// True when a display link draws from `mailbox` (`RP_MEDIA_PRESENT=link`); false when the
+    /// decode callback and the presented handler draw.
     display_link: bool,
     /// Decoded frames not yet drawn, for the display link. The decode callback fills it, the
     /// display link empties it; neither holds the lock for longer than a push or a pop.

@@ -1,7 +1,7 @@
 <h1 align="center">Couchjet</h1>
 
 <p align="center">
-  <b>Your PlayStation on your Mac, iPad, Android phone or TV.</b><br>
+  <b>Your PlayStation on your Mac, Android phone or TV.</b><br>
   Fast, written in Rust. A sharper picture. Far more settings. Play 30 fps games like GTA 6 at a smooth 60. Free and open source.
 </p>
 
@@ -20,7 +20,7 @@ keep playing. Your games, your saves and your controller, on the screen in front
 
 Couchjet streams your own PS5 or PS4 over your home Wi-Fi.
 
-> **Early release.** The Mac app is the most tested; iPad, Android and Android TV are in preview.
+> **Early release.** The Mac app is the most tested; Android and Android TV are in preview.
 > Couchjet is tested against one PS5; PS4 support is built but untested. Features marked
 > *new* have passed automated checks but not yet hands-on play. Couchjet is not affiliated
 > with or endorsed by Sony Interactive Entertainment.
@@ -28,10 +28,10 @@ Couchjet streams your own PS5 or PS4 over your home Wi-Fi.
 ## Why Couchjet
 
 **GTA 6 at 60 fps.** Big games like Grand Theft Auto VI run at 30 frames a second on the
-console. Turn on Smoother motion and your Mac or iPad draws a new frame between every two the
+console. Turn on Smoother motion and your Mac draws a new frame between every two the
 console sends, so camera pans and fast action look smoother. It holds back at scene cuts and on
 menus, and steps aside when a game already runs at 60. It needs Apple's built-in frame
-interpolation (macOS or iPadOS 26; the switch shows only where it's supported), a 60 Hz or faster
+interpolation (macOS 26; the switch shows only where it's supported), a 60 Hz or faster
 screen, and HDR off. It's *new* on Android.
 
 **Fast, because it's written in Rust.** No web layers, no garbage-collector pauses, no extra
@@ -45,7 +45,7 @@ Switches for banding, soft color edges and upscaling clean it up further.
 button per controller, mouse speed, a stick drift check and live stats.
 
 **Play with whatever you have.** DualSense with rumble and adaptive triggers, Xbox and other
-controllers, keyboard and mouse on Mac, or touch controls on iPad and Android. Remap any button.
+controllers, keyboard and mouse on Mac, or touch controls on Android. Remap any button.
 
 **Keep playing while you do something else.** Picture in Picture shrinks the game to a floating
 window on your Mac, and your controller keeps working.
@@ -53,7 +53,7 @@ window on your Mac, and your controller keeps working.
 **One press to play.** Couchjet finds your console, wakes it from rest mode and drops you into
 the game. Or start from a widget or Siri.
 
-**Free, open, everywhere.** Mac, iPad, Android phones and TVs. No subscription, no ads, no
+**Free, open, everywhere.** Mac, Android phones and TVs. No subscription, no ads, no
 account with us, and anyone can read the code.
 
 <p align="center">
@@ -73,7 +73,7 @@ account with us, and anyone can read the code.
 - Connection check before every game, with a plain verdict ("Excellent connection, connected by
   cable") and a fix when something's off
 - Notices a VPN slowing the stream and tells you
-- Play over the internet through PlayStation Network (Mac, iPad, iPhone and Android, in beta)
+- Play over the internet through PlayStation Network (Mac and Android, in beta)
 
 ### Picture
 - 1080p at 60 fps, efficient video (H.265) on PS5, and HDR on HDR screens
@@ -82,7 +82,7 @@ account with us, and anyone can read the code.
 - Change picture quality or HDR in the middle of a game, without leaving it (the picture
   restarts for a moment)
 - **Smoother motion (frame generation):** turns 30 fps games into smooth 60 fps by generating the
-  frames in between, leaving real 60 fps games untouched (Mac and iPad; *new* on Android). It
+  frames in between, leaving real 60 fps games untouched (Mac; *new* on Android). It
   works on 1080p SDR, so turn HDR off, and it adds a little delay, so leave it off for fast
   competitive games
 - Sharper Picture, Smoother Skies and Shadows (no color banding), Crisper Color Edges and
@@ -92,16 +92,16 @@ account with us, and anyone can read the code.
   Space, and keep playing with the controller while you do something else
 
 ### Controls
-- **DualSense:** buttons, sticks and rumble everywhere. On Mac and iPad, also adaptive triggers,
+- **DualSense:** buttons, sticks and rumble everywhere. On Mac, also adaptive triggers,
   the full touchpad, motion sensors and haptics on the pad's own actuators over USB
-- **DualShock 4 on Mac and iPad:** buttons, sticks, rumble, the touchpad and motion sensors. No
+- **DualShock 4 on Mac:** buttons, sticks, rumble, the touchpad and motion sensors. No
   adaptive triggers. Not yet tested by hand
-- **Xbox and other controllers.** On Mac and iPad, Share or a paddle acts as the touchpad
+- **Xbox and other controllers.** On Mac, Share or a paddle acts as the touchpad
 - Stick drift check that sets a dead zone for your exact controller
-- **Remap buttons** per controller type (DualSense, DualShock 4, Xbox, other) on Mac and iPad, one map on Android *new*
+- **Remap buttons** per controller type (DualSense, DualShock 4, Xbox, other) on Mac, one map on Android *new*
 - **Keyboard and mouse on Mac:** WASD, mouse to aim, mouse buttons for R2/L2/R3, adjustable
   mouse speed, all remappable; Option+Command gives the pointer back *new*
-- **On-screen touch controls** on iPad and Android, with PlayStation or Xbox symbols
+- **On-screen touch controls** on Android, with PlayStation or Xbox symbols
 - **Run the whole app from your controller:** library, settings and menus, with a focus ring and
   button hints in your pad's own symbols
 - PS, Create and Options buttons on screen when your controller lacks them
@@ -111,7 +111,7 @@ account with us, and anyone can read the code.
 ### Sound
 - Game audio kept in sync with the picture, even in long sessions
 - Recovers from network hiccups without lasting delay
-- Your microphone for party and game chat, with a mute switch (Mac and iPad)
+- Your microphone for party and game chat, with a mute switch (Mac)
 - Game volume and mute
 - Audio on Android through the system's low-delay path
 
@@ -121,17 +121,14 @@ account with us, and anyone can read the code.
 - Sounds when you connect and disconnect
 - Heads-up when your Wi-Fi gets weak
 - On Mac, the Dock and Command-Tab take you straight back to a full-screen game
-- On iPad, leaving the app ends the game so your console is free for someone else
 - Stream stats on Android, from the touch tray, the TV remote or a button hold *new*
 
 ### Convenience
-- **Play widget** for Mac and iPad: one tap starts your last console *new*
-- **Siri and Shortcuts:** "Play Living Room with Couchjet", or just wake a console
 - Automatic updates on Mac and Android from the first public release (Android checks every
   download against its signature)
 - Plain-language settings with a short note under each one
 - Clear help on first launch, including what to do if local network access is off
-- A dark look that moves gently as you tilt your iPad or phone
+- A dark look that moves gently as you tilt your phone
 
 </details>
 
@@ -140,7 +137,6 @@ account with us, and anyone can read the code.
 | Device | Status |
 |---|---|
 | Mac (macOS 15+; Smoother motion and the glass look need macOS 26) | Ready to try |
-| iPad | Preview, build from source |
 | Android phones | Preview, build from source |
 | Android TV and Google TV | Preview, build from source |
 | Windows, Linux | Planned |
@@ -177,7 +173,7 @@ Results and method will be posted here once we have them.
 
 Couchjet is made by one person with one PS5. You can help, even without writing code:
 
-- **Try it and report back.** Especially on a PS4, an Android phone or TV, or an iPad. Open an
+- **Try it and report back.** Especially on a PS4, or an Android phone or TV. Open an
   issue with what worked and what didn't.
 - **Run the lag test.** Have a phone or camera that films at 240 fps? Help us measure Couchjet
   against Sony's app, fairly and in public.
@@ -203,8 +199,8 @@ PS5 over Wi-Fi, 1080p60:
 
 ### How it's built
 
-A Rust engine handles the protocol, networking, decoding and audio. The Mac and iPad apps are
-native SwiftUI on top, and the Android app is Jetpack Compose. On Apple devices, video goes from
+A Rust engine handles the protocol, networking, decoding and audio. The Mac app is Rust too
+(`crates/app`) and the Android app is Jetpack Compose. On the Mac, video goes from
 VideoToolbox straight into a Metal surface with no copy of the picture in between; on Android,
 MediaCodec decodes straight into the app's surface. See [docs/architecture.md](docs/architecture.md)
 and [docs/protocol](docs/protocol).
@@ -216,17 +212,17 @@ and [docs/protocol](docs/protocol).
 | `engine` | Session engine, threads, adaptive bitrate, reconnect |
 | `media` | Video decode and presentation (VideoToolbox + Metal, MediaCodec), frame generation |
 | `audio`, `mic` | Game audio out, microphone in |
-| `ffi` | Swift and Kotlin bindings (UniFFI) |
+| `ffi` | Kotlin bindings (UniFFI) |
 | `psn` | PlayStation Network sign-in and internet play |
 
 ### Build from source
 
 ```sh
 rustup toolchain install stable
-brew install xcodegen
 cargo test --workspace
-cd apps/apple && xcodegen generate && cd ../..
-xcodebuild -project apps/apple/Couchjet.xcodeproj -scheme Couchjet build
+
+# Mac: tmp/app/PPLAY.app
+crates/app/bundle.sh --release
 ```
 
 There's also a command-line client: `cargo run -p cli -- play <ip> <regist-file>`
