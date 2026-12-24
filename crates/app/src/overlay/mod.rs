@@ -293,6 +293,39 @@ mod tests {
     }
 
     #[test]
+    fn a_group_fades_as_one_picture() {
+        let device = MTLCreateSystemDefaultDevice().expect("a Metal device");
+        let mut painter = paint::Painter::new(device.clone()).expect("the shader compiles");
+        let ctx = egui::Context::default();
+        let mut drawn = |alpha: f32| {
+            let target = filled(&device, (40, 40), [0, 0, 0, 255]);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let all = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(40.0, 40.0));
+                let p = ui.ctx().layer_painter(egui::LayerId::background());
+                p.add(paint::group(alpha));
+                // White over black: half solid as one, none of the black shows through the white.
+                p.rect_filled(all, 0.0, egui::Color32::from_rgb(200, 0, 0));
+                p.rect_filled(all, 0.0, egui::Color32::WHITE);
+            });
+            let primitives = ctx.tessellate(std::mem::take(&mut output.shapes), 1.0);
+            let commands = device.newCommandQueue().and_then(|q| q.commandBuffer()).expect("a command buffer");
+            painter.paint(&commands, &target, paint::Place::new([0.0; 2], 1.0, [40.0; 2], false), &primitives, &output.textures_delta, None);
+            output.textures_delta.clear();
+            commands.commit();
+            commands.waitUntilCompleted();
+            let mut out = [0u8; 4];
+            let region = MTLRegion { origin: MTLOrigin { x: 20, y: 20, z: 0 }, size: MTLSize { width: 1, height: 1, depth: 1 } };
+            // SAFETY: `out` holds the one pixel.
+            unsafe { target.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut out[0]).cast(), 4, region, 0) };
+            out
+        };
+        assert_eq!(drawn(1.0), [255; 4]);
+        let [b, g, r, _] = drawn(0.5);
+        assert!((126..=129).contains(&b) && b == g && g == r, "{b} {g} {r}");
+        assert_eq!(drawn(0.0), [0, 0, 0, 255]);
+    }
+
+    #[test]
     fn the_monitor_is_drawn_over_the_picture_at_the_top_right() {
         let json = r#"{"monitor":{"metal":{"top":20,"fps":60,"frame":"16.67 ms","graph":[],"rows":[]}}}"#;
         // Inside the panel (points 380, 70: 230 wide ending 12 from the right edge), and far from it.

@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction,
+    MTLBlendFactor, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLDevice, MTLLibrary, MTLLoadAction,
     MTLOrigin, MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder,
     MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
     MTLResourceOptions, MTLScissorRect, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
@@ -70,6 +70,12 @@ fragment float4 ov_blur(Full i [[stage_in]], texture2d<float> t [[texture(0)]],
     return sum / total;
 }
 
+// A group's picture, as solid as it is to be.
+fragment float4 ov_group(Full i [[stage_in]], texture2d<float> t [[texture(0)]],
+                         constant float& alpha [[buffer(0)]]) {
+    return t.read(uint2(i.pos.xy)) * alpha;
+}
+
 static float3 linear_from_srgb(float3 c) {
     return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
 }
@@ -93,6 +99,22 @@ fragment float4 ov_fragment(Out i [[stage_in]], texture2d<float> t [[texture(0)]
     return float4(pq_from_linear(rgb * p.white) * c.a, c.a);
 }
 "#;
+
+/// Everything painted after this shape, up to the next one, as one picture `alpha` solid: a card
+/// fades as a whole, where egui's own opacity fades each shape of it, and the shadow and the
+/// fills under the words show through them.
+pub(crate) fn group(alpha: f32) -> egui::Shape {
+    let callback = std::sync::Arc::new(Group(alpha));
+    egui::Shape::Callback(egui::PaintCallback { rect: egui::Rect::EVERYTHING, callback })
+}
+
+struct Group(f32);
+
+/// `p` begins a group: how solid it is.
+fn group_alpha(p: &ClippedPrimitive) -> Option<f32> {
+    let Primitive::Callback(c) = &p.primitive else { return None };
+    c.callback.downcast_ref::<Group>().map(|g| g.0)
+}
 
 /// The texture standing for the picture behind the overlay, blurred: glass is drawn with it.
 pub(super) const BACKDROP: TextureId = TextureId::User(1);
@@ -145,6 +167,8 @@ pub(crate) struct Painter {
     /// The blur's two textures, at the backdrop's size and format.
     blur: Option<(Texture, Texture)>,
     blur_pass: Retained<MTLRenderPassDescriptor>,
+    /// What a see-through [`group`] is drawn in first, the target's size; none while there is none.
+    group: Option<Texture>,
 }
 
 impl Painter {
@@ -162,7 +186,7 @@ impl Painter {
         // Every pixel is written.
         attachment.setLoadAction(MTLLoadAction::DontCare);
         attachment.setStoreAction(MTLStoreAction::Store);
-        Some(Self { device, library, pipelines: Vec::new(), textures: HashMap::new(), pass, blur: None, blur_pass })
+        Some(Self { device, library, pipelines: Vec::new(), textures: HashMap::new(), pass, blur: None, blur_pass, group: None })
     }
 
     /// Applies egui's texture changes, then draws `primitives` into `target` at `place`; glass
@@ -182,10 +206,71 @@ impl Painter {
             }
         }
         let blurred = backdrop.and_then(|b| self.blurred(commands, b));
-        self.draw(commands, target, place, primitives, blurred);
+        let faded = |p: &ClippedPrimitive| group_alpha(p).is_some_and(|a| a < 1.0);
+        if !primitives.iter().any(faded) {
+            self.group = None;
+        }
+        // The first run is what comes before any group.
+        let mut rest = primitives;
+        while !rest.is_empty() {
+            let end = rest.iter().skip(1).position(|p| group_alpha(p).is_some()).map_or(rest.len(), |i| i + 1);
+            let (run, after) = rest.split_at(end);
+            rest = after;
+            match group_alpha(&run[0]) {
+                Some(alpha) if alpha < 1.0 => self.draw_group(commands, target, place, run, alpha),
+                _ => self.draw(commands, target, place, run, blurred.clone()),
+            }
+        }
         for id in &delta.free {
             self.textures.remove(id);
         }
+    }
+
+    /// Draws `primitives` on nothing, then that picture over `target`, `alpha` solid.
+    fn draw_group(
+        &mut self,
+        commands: &ProtocolObject<dyn MTLCommandBuffer>,
+        target: &ProtocolObject<dyn MTLTexture>,
+        place: Place,
+        primitives: &[ClippedPrimitive],
+        alpha: f32,
+    ) {
+        let (width, height, format) = (target.width(), target.height(), target.pixelFormat());
+        if !self.group.as_ref().is_some_and(|t| t.width() == width && t.height() == height && t.pixelFormat() == format) {
+            // SAFETY: a 2D descriptor with the target's non-zero size.
+            let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, width, height, false) };
+            descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+            descriptor.setStorageMode(MTLStorageMode::Private);
+            self.group = self.device.newTextureWithDescriptor(&descriptor);
+        }
+        let Some(picture) = self.group.clone() else { return };
+        let clear = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: index 0 is always a valid colour attachment slot.
+        let attachment = unsafe { clear.colorAttachments().objectAtIndexedSubscript(0) };
+        attachment.setTexture(Some(&picture));
+        attachment.setLoadAction(MTLLoadAction::Clear);
+        attachment.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+        attachment.setStoreAction(MTLStoreAction::Store);
+        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&clear) else { return };
+        encoder.endEncoding();
+        self.draw(commands, &picture, place, primitives, None);
+
+        let Some(pipeline) = self.pipeline("ov_full", "ov_group", format, true) else { return };
+        // SAFETY: index 0 is always a valid colour attachment slot.
+        unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(Some(target));
+        let encoder = commands.renderCommandEncoderWithDescriptor(&self.pass);
+        // SAFETY: as above; the reused descriptor must not keep the drawable alive.
+        unsafe { self.pass.colorAttachments().objectAtIndexedSubscript(0) }.setTexture(None);
+        let Some(encoder) = encoder else { return };
+        encoder.setRenderPipelineState(&pipeline);
+        // SAFETY: `ov_group` takes a texture at 0 and a float at buffer 0; three vertices make the
+        // full-screen triangle `ov_full` spells out.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&picture), 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&alpha.max(0.0)).cast(), 4, 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
     }
 
     /// `source` blurred, in a texture of the painter's.

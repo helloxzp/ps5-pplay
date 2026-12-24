@@ -1,29 +1,41 @@
 //! The library's sheets (`FormSheet`): a card that hangs from under the toolbar over the
 //! window, and its parts (title, words, a text field, capsule buttons).
 
+use egui::emath::TSTransform;
 use egui::{Color32, Rect, Response, Sense, pos2, vec2};
 
+use crate::mac::components::motion;
 use crate::mac::ui::{self, BODY, BOLD, CALLOUT};
+use crate::overlay::paint;
 use crate::overlay::parts::middle;
 use crate::overlay::theme::{RED, ink, light, raised, secondary, wash};
 
-/// How long a sheet takes to go. It comes at once: faded in, the page showed between the menu that
-/// opened it and the card, a flash of the backdrop (measured frame by frame, 2026-12-25).
-const OUT: f64 = 0.16;
+/// A sheet comes and goes as the system's do: it grows into place on a spring of this duration as
+/// it fades in, and shrinks a little as it fades out. The card fades as one picture
+/// ([`paint::group`]): shape by shape, its shadow showed through, a dark ghost (2026-12-25).
+const SPRING: f64 = 0.4;
+const FADE_IN: f64 = 0.18;
+const OUT: f64 = 0.25;
+/// Its size as it starts to come, and as it is gone.
+const SMALL: f32 = 0.9;
+const GONE: f32 = 0.95;
 const INSET: f32 = 28.0;
 /// The sheet's right margin beside its scroll bar.
 const SCROLL_MARGIN: f32 = 8.0;
 
-/// A sheet's going, on egui's clock.
+/// A sheet's coming and going, on egui's clock.
 #[derive(Default)]
 pub(in crate::mac) struct Fade {
+    /// When it began to come, and whether a frame has shown it since.
+    opened: Option<f64>,
+    seen: bool,
     closing: Option<f64>,
     /// Asked to close outside a frame (no clock there): closes on the next.
     close_soon: bool,
 }
 
 impl Fade {
-    /// Fades out from the next frame.
+    /// Goes from the next frame.
     pub(in crate::mac) fn close(&mut self) {
         self.close_soon = true;
     }
@@ -34,19 +46,38 @@ impl Fade {
 }
 
 /// The sheet `width` wide over `rect`, drawn by `content`, which is handed the fade to close it
-/// (and to see that it is closing, when it should take nothing). False once it has faded out:
+/// (and to see that it is closing, when it should take nothing). False once it has gone:
 /// the caller lets it go.
 pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, fade: &mut Fade, content: impl FnOnce(&mut egui::Ui, &mut Fade)) -> bool {
     let now = ui.input(|i| i.time);
     if std::mem::take(&mut fade.close_soon) {
         fade.closing.get_or_insert(now);
     }
-    let shown = match fade.closing {
+    // egui only measures a new `Area` in its first pass, unseen: a second one in the same frame
+    // shows it, where the bare page would have for a frame.
+    if fade.opened.is_none() {
+        ui.ctx().request_discard("a new sheet");
+    }
+    let mut opened = *fade.opened.get_or_insert(now);
+    // Its first frame lays out all its words and takes the longest: the clock starts after it, or
+    // the move would jump ahead.
+    if !fade.seen && now > opened {
+        fade.seen = true;
+        opened = now - 1.0 / 120.0;
+        fade.opened = Some(opened);
+    }
+    let (scale, alpha) = match fade.closing {
         Some(at) if now - at >= OUT => return false,
-        Some(at) => 1.0 - ((now - at) / OUT) as f32,
-        None => 1.0,
+        Some(at) => {
+            let gone = motion::fade(now - at, OUT);
+            (1.0 - (1.0 - GONE) * gone, 1.0 - gone)
+        }
+        // Settled: exactly in place, its words sharp.
+        None if now - opened >= 1.5 * SPRING => (1.0, 1.0),
+        None => (SMALL + (1.0 - SMALL) * motion::smooth(now - opened, SPRING), motion::fade(now - opened, FADE_IN)),
     };
-    if fade.closing.is_some() {
+    let scale = if motion::reduced() { 1.0 } else { scale };
+    if now - opened < 1.5 * SPRING || fade.closing.is_some() {
         ui.ctx().request_repaint();
     }
     // The window behind takes no clicks. It isn't dimmed: over a light page that read as a flash
@@ -54,8 +85,11 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
     ui.interact(rect, egui::Id::unique((id, "behind")), Sense::click_and_drag());
 
     let at = pos2(rect.center().x - width / 2.0, rect.top() + 52.0);
-    egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
-        ui.set_opacity(shown);
+    egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(at).fade_in(false).show(ui.ctx(), |ui| {
+        ui.painter().add(paint::group(alpha));
+        // From its top edge's middle, where it hangs.
+        let hung = vec2(rect.center().x, at.y);
+        ui.ctx().set_transform_layer(ui.layer_id(), TSTransform::new(hung * (1.0 - scale), scale));
         egui::Frame::NONE
             .fill(raised())
             .stroke(egui::Stroke::new(1.0, wash(28)))

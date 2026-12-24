@@ -11,11 +11,12 @@ use egui::{Color32, Galley, Pos2, Rect, Sense, pos2, vec2};
 
 use super::consoles::{Console, State};
 use super::{Act, Library, act};
-use crate::mac::components::motion::{bouncing_symbol, rise};
+use crate::mac::components::motion::{self, bouncing_symbol, rise};
 use crate::mac::ui::{
     self, ACCENT, BODY, BOLD, CALLOUT, HERO_TITLE, MEDIUM, Message, Palette, SEMIBOLD, SUBHEADLINE, SYMBOL_REGULAR,
     SYMBOL_SEMIBOLD, TITLE3, paint_symbol,
 };
+use crate::overlay::paint;
 use crate::overlay::parts::middle;
 use crate::overlay::theme::{RED, ink, light, on_ink, secondary, wash};
 use crate::tr::{tr, trf};
@@ -58,11 +59,28 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
 /// The console's menu, as the stream bar's pop-up: its arrow at what opened it, the row under
 /// the pointer lit; a row chosen, a press outside or Escape closes it.
 fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
-    let Some((id, at)) = l.menu.clone() else { return };
+    let Some((id, at)) = l.menu.clone().or_else(|| l.leaving.as_ref().map(|(m, _)| m.clone())) else { return };
+    let menu_id = egui::Id::unique("console.menu");
+    if l.menu.is_none()
+        && let Some((_, since)) = &mut l.leaving
+    {
+        let now = ui.input(|i| i.time);
+        let since = *since.get_or_insert(now);
+        // Under a sheet it opened it waits for the card to cover it: both half there, the page
+        // showed through.
+        let wait = if l.sheet_open() { 0.14 } else { 0.0 };
+        let gone = motion::fade(now - since - wait, 0.16);
+        if gone >= 1.0 {
+            l.leaving = None;
+            return;
+        }
+        ui.ctx().request_repaint();
+        ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, menu_id)).add(paint::group(1.0 - gone));
+    }
     // Where that control is now: the layout moves it (a console coming online renames Play). Gone
     // from the window, its menu goes too.
     let Some(anchor) = ui.ctx().read_response(at).map(|r| r.rect) else {
-        l.menu = None;
+        (l.menu, l.leaving) = (None, None);
         return;
     };
     let sections = super::menu_sections(l, &id);
@@ -75,8 +93,10 @@ fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         .filter_map(|row| row["icon"].as_str())
         .filter_map(|name| Some((name.to_owned(), ui::symbol(ui.ctx(), name, BODY, SYMBOL_REGULAR)?)))
         .collect();
-    let menu_id = egui::Id::unique("console.menu");
     let (chosen, dismissed) = crate::overlay::pop_menu(ui.ctx(), menu_id, anchor, &sections, rect.size(), &icons);
+    if l.menu.is_none() {
+        return;
+    }
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     // A press on what opened it closes it too, as the Mac's menus do: the card, or the More
     // button (which then opens none: `menu_from`). The stream bar's buttons, which toggle
@@ -84,8 +104,11 @@ fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
     let on_anchor = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| anchor.contains(p)));
     if chosen.is_some() || dismissed || escape || on_anchor {
         ui.ctx().request_repaint();
-        l.menu = None;
         ui.ctx().data_mut(|d| d.remove::<Vec<usize>>(menu_id.with("open")));
+        // A row chosen: `act` closes it, in the frame that shows what was chosen.
+        if chosen.is_none() {
+            l.close_menu();
+        }
     }
     if let Some(pick) = chosen {
         super::menu_chosen(id, &pick);

@@ -58,9 +58,18 @@ struct Library {
     played_default: bool,
     /// The console whose menu is open, and the control its arrow points at (followed as it moves).
     menu: Option<(String, egui::Id)>,
+    /// A closed menu fading out, and since when (egui's clock; none until its first frame).
+    leaving: Option<((String, egui::Id), Option<f64>)>,
 }
 
 impl Library {
+    /// The console's menu fades out.
+    fn close_menu(&mut self) {
+        if let Some(menu) = self.menu.take() {
+            self.leaving = Some((menu, None));
+        }
+    }
+
     /// A sheet is up: one at a time.
     fn sheet_open(&self) -> bool {
         self.adding.is_some() || self.setting_up.is_some() || self.editing.is_some()
@@ -139,6 +148,7 @@ pub fn open(mtm: MainThreadMarker) {
         played_default: quick.is_some() || !sheet.is_empty() || std::env::var_os("RP_ADD").is_some(),
         // `RP_SHEET=menu`: the console's menu, for screenshots.
         menu,
+        leaving: None,
     }));
     if let Some(id) = quick {
         play(&id);
@@ -385,6 +395,7 @@ fn choose(what: &str, at: (f64, f64)) {
 fn menu(id: String, anchor: egui::Id) {
     with(|l| {
         l.menu = Some((id, anchor));
+        l.leaving = None;
         l.window.redraw();
     });
 }
@@ -410,7 +421,7 @@ fn menu_sections(l: &Library, id: &str) -> serde_json::Value {
     ])
 }
 
-/// A row of the console's menu chosen.
+/// A row of the console's menu chosen; `act` closes the menu.
 fn menu_chosen(id: String, pick: &str) {
     act(match pick {
         "setup" => Act::SetUp(id),
@@ -424,7 +435,21 @@ fn menu_chosen(id: String, pick: &str) {
 }
 
 fn act(a: Act) {
-    run_on_main(move || match a {
+    run_on_main(move || {
+        // The console's menu closes in the same step, with no frame between: the bare page
+        // showed for one between the menu and a sheet.
+        with(|l| {
+            if l.menu.is_some() {
+                l.close_menu();
+                l.window.redraw();
+            }
+        });
+        run(a);
+    });
+}
+
+fn run(a: Act) {
+    match a {
         Act::Menu(id, at) => menu(id, at),
         Act::Choose(what, at) => choose(what, at),
         Act::Select(id) => {
@@ -556,7 +581,7 @@ fn act(a: Act) {
                 });
             });
         }
-    });
+    }
 }
 
 /// A game on the console at `address` ended: its summary for the console's page, when it ran

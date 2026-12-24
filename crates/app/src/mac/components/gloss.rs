@@ -4,7 +4,8 @@
 //! can't be reached. Its own view and Metal layer under a window's egui, drawn 30 times a second
 //! while the app is in front and the window shows. The light follows the pointer over the window
 //! and a click sends a ring through it; a new scene fades in over the old one. Three looks
-//! (Settings › Background): liquid, blades, and aurora, curtains of light over stars.
+//! (Settings › Background): liquid, blades, and aurora, curtains of light over stars; the
+//! pad's four symbols drift over each.
 //!
 //! The Mac's `Grain` overlay (grey noise, overlay blend at 14%) is folded into the shader.
 
@@ -352,8 +353,8 @@ fn point_in(rect: CGRect, p: CGPoint) -> bool {
     p.x >= rect.origin.x && p.y >= rect.origin.y && p.x < rect.origin.x + rect.size.width && p.y < rect.origin.y + rect.size.height
 }
 
-/// Gloss.swift's shader, as it is there, but for its last lines: the fragment's colour is
-/// `surface`, and `backdrop` lays the Mac's grain over it.
+/// Gloss.swift's shader, as it was there, with the pad's symbols adrift over it (`symbols`) and,
+/// in `backdrop`, the Mac's grain.
 const SOURCE: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
@@ -549,6 +550,63 @@ static float3 grain(float2 pixel) {
     return float3((n - 0.5) * 0.075);
 }
 
+// How far `q` is from the line of a pad's symbol about 1 across from its middle: triangle,
+// circle, cross, square.
+static float symbol(float2 q, int kind) {
+    if (kind == 0) {
+        const float k = 1.7320508;
+        q = float2(abs(q.x) - 0.95, 0.95 / k - q.y - 0.12);
+        if (q.x + k * q.y > 0.0) { q = float2(q.x - k * q.y, -k * q.x - q.y) / 2.0; }
+        q.x -= clamp(q.x, -1.9, 0.0);
+        return length(q);
+    }
+    if (kind == 1) { return abs(length(q) - 0.86); }
+    if (kind == 2) {
+        q = abs(q);
+        return length(q - clamp((q.x + q.y) * 0.5, 0.0, 0.74));
+    }
+    float2 d = abs(q) - 0.74;
+    return abs(length(max(d, 0.0)) + min(max(d.x, d.y), 0.0));
+}
+
+// The pad's four symbols adrift in front of the glass, thin lines of light in their own colours:
+// they rise slowly, swaying and turning, the far ones small, faint and out of focus. The
+// pointer draws the near ones along a little. They keep clear of the page's words (`shade`).
+static float3 symbols(float3 color, float2 p, float2 uv, float aspect, constant Uniforms &u) {
+    const int count = 12;
+    const float3 lights[4] = { float3(0.30, 0.90, 0.74), float3(1.00, 0.42, 0.46), float3(0.52, 0.72, 1.00), float3(0.96, 0.56, 0.86) };
+    const float3 inks[4] = { float3(0.05, 0.66, 0.54), float3(0.92, 0.28, 0.34), float3(0.20, 0.46, 0.94), float3(0.84, 0.36, 0.72) };
+    float clear = shade(uv) * u.lit;
+    float2 hand = u.pointer / u.size.y - float2(aspect, 1.0) * 0.5;
+    for (int i = 0; i < count; i++) {
+        float k = float(i);
+        float s = k * 3.17 + u.seed.y * 41.0 + u.seed.w * 17.0;
+        float depth = hash(s + 0.3);
+        float size = mix(0.018, 0.050, depth * depth);
+        // Spread by the golden ratio, so no two rise together, then across.
+        float life = fract(k * 0.618034 + u.seed.z + u.time * mix(0.007, 0.014, depth));
+        float2 at = float2(
+            aspect * (0.26 + 0.72 * fract(k * 0.381966 + hash(s + 1.1) * 0.25)) + 0.018 * sin(u.time * 0.23 + s),
+            1.10 - 1.20 * life);
+        at += hand * 0.05 * depth * u.hold;
+        float2 q = p - at;
+        if (dot(q, q) > size * size * 7.0) { continue; }
+        // Never far: a cross on its side is a plus, a triangle a play button.
+        float turn = (hash(s + 2.7) - 0.5) * 0.36 + 0.14 * sin(u.time * 0.17 + s * 1.9);
+        q = float2(q.x * cos(turn) - q.y * sin(turn), q.x * sin(turn) + q.y * cos(turn));
+        int kind = i % 4;
+        // In points from the line.
+        float d = symbol(q / size, kind) * size * u.size.y / u.scale;
+        float blur = mix(2.6, 0.7, depth);
+        float line = 1.0 - smoothstep(max(mix(0.9, 1.7, depth) - blur * 0.5, 0.0), mix(0.9, 1.7, depth) + blur, d);
+        float halo = 0.30 * exp(-d * d / 40.0);
+        float fade = smoothstep(0.0, 0.12, life) * smoothstep(1.0, 0.86, life);
+        float a = (0.85 * line + halo) * mix(0.30, 0.80, depth) * fade * clear;
+        color = u.day > 0.5 ? mix(color, inks[kind], a * 0.75) : color + lights[kind] * a * (1.0 - color);
+    }
+    return color;
+}
+
 static float3 surface(float4 position, constant Uniforms &u) {
     float aspect = u.size.x / u.size.y;
     float2 p = position.xy / u.size.y;
@@ -583,7 +641,8 @@ static float3 surface(float4 position, constant Uniforms &u) {
     // Light runs down one side of each rib and the seam between two stays dark.
     float seam = exp(-pow(f * rib / u.scale / 1.1, 2.0));
     lum = lum * (0.88 + 0.20 * f) + 0.012 * f;
-    return ramp(lum * shade(uv) * u.lit, u) * (1.0 - (u.day > 0.5 ? 0.04 : 0.30) * seam) + grain(position.xy) * (u.day > 0.5 ? 0.35 : 1.0);
+    float3 color = ramp(lum * shade(uv) * u.lit, u) * (1.0 - (u.day > 0.5 ? 0.04 : 0.30) * seam);
+    return symbols(color, p, uv, aspect, u) + grain(position.xy) * (u.day > 0.5 ? 0.35 : 1.0);
 }
 
 // `Grain`: grey noise from 96 to 160, one value a point, laid over at 14% in overlay blend.

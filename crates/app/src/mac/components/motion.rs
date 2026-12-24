@@ -52,6 +52,19 @@ pub fn rise(ui: &egui::Ui, key: &str, token: &str, delay: f64, span: f64) -> (f3
     (if reduced() { 0.0 } else { (1.0 - p) * 14.0 }, 0.2 + 0.8 * p)
 }
 
+/// `.smooth(duration:)`, how the system's own windows move: a spring that settles without
+/// overshooting. From 0 to 1 at `t` seconds; there (within a thousandth) by 1.5 `duration`.
+pub fn smooth(t: f64, duration: f64) -> f32 {
+    let x = std::f64::consts::TAU * t.max(0.0) / duration;
+    (1.0 - (1.0 + x) * (-x).exp()) as f32
+}
+
+/// A fade's way from 0 to 1 over `span` seconds, eased at both ends.
+pub fn fade(t: f64, span: f64) -> f32 {
+    let x = (t / span).clamp(0.0, 1.0) as f32;
+    x * x * (3.0 - 2.0 * x)
+}
+
 /// How long a symbol's bounce lasts, in seconds.
 const BOUNCE: f64 = 0.8;
 
@@ -66,6 +79,13 @@ fn bounce(t: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_smooth_move_arrives_without_overshooting() {
+        let at: Vec<f32> = (0..=60).map(|i| super::smooth(f64::from(i) * 0.01, 0.4)).collect();
+        assert_eq!(at[0], 0.0);
+        assert!(at.windows(2).all(|w| w[0] <= w[1]) && at[60] > 0.999 && at[60] <= 1.0, "{at:?}");
+    }
+
     #[test]
     fn a_symbol_dips_springs_back_and_settles() {
         let at = |t: f32| super::bounce(t);
