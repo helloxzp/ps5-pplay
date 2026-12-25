@@ -3,7 +3,11 @@
 # this Mac. Its own bundle id for now, so it sits beside an installed SwiftUI app
 # (dev.couchjet.app; docs/mac-rust-app.md, phase 7).
 #
-#   crates/app/bundle.sh [--release]
+#   crates/app/bundle.sh [--release | --install]
+#
+# --install also puts a release build in /Applications, under an identity of its own
+# (dev.couchjet.pplay): macOS keeps its Local Network rule by that, and two apps sharing one get in
+# each other's way (2026-12-25). Settings and consoles are shared by both.
 #
 # Start it with `open`, not by running the executable from a terminal: macOS then asks Local
 # Network access for the app itself. Run from a terminal, the terminal's access applies, and
@@ -12,7 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 profile=debug
-if [[ "${1:-}" == "--release" ]]; then
+if [[ "${1:-}" == "--release" || "${1:-}" == "--install" ]]; then
   cargo build -p app --release
   profile=release
 else
@@ -61,3 +65,19 @@ STRINGS
 cp crates/app/icon/PPLAY.icns "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 echo "$app"
+if [[ "${1:-}" == "--install" ]]; then
+  there="/Applications/PPLAY.app"
+  if pgrep -qf "^$there/Contents/MacOS/"; then
+    echo "Quit PPLAY first: it is running from $there" >&2
+    exit 1
+  fi
+  # Whole before it takes the place of the one there.
+  new="/Applications/.PPLAY-new.app"
+  rm -rf "$new"
+  ditto "$app" "$new"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.couchjet.pplay" "$new/Contents/Info.plist"
+  codesign --force --sign - "$new"
+  rm -rf "$there"
+  mv "$new" "$there"
+  echo "$there"
+fi

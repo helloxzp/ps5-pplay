@@ -1,5 +1,5 @@
-//! `ConsoleProfile`: one console's own stream settings, over the ones in Settings › Picture.
-//! None follows Settings. Kept as the SwiftUI app keeps it (`console.profile.<id>`, JSON), so
+//! `ConsoleProfile`: one console's own stream settings, over the ones in Settings › Picture,
+//! and its own backdrop. None follows Settings. Kept as the SwiftUI app keeps it (`console.profile.<id>`, JSON), so
 //! both apps read the same.
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,9 @@ pub struct Profile {
     pub bitrate_mbps: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hdr: Option<bool>,
+    /// What is behind the console's page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<super::backdrop::Backdrop>,
 }
 
 /// `StreamBitrate`'s range and step, in Mbps.

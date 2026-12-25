@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use super::form::{Choices, Popup, Rows, section};
 use super::{Page, Settings, changed};
 use crate::mac::common::open_url;
+use crate::mac::data::backdrop::{self, Backdrop};
 use crate::mac::pages::options::{self, FEEDBACK, FITS, GAMUTS, MONITORS, Options, QUALITIES, RANGES, SHARPEN, SUPER_RESOLUTION, SUPER_SAMPLING};
 use crate::mac::settings::{self as s, bool, f64 as float, int, string};
 use crate::overlay::theme::{RED, secondary};
@@ -232,15 +233,31 @@ fn general(ui: &mut egui::Ui, settings: &Settings, popup: &mut Option<Popup>) {
             "PPLAY 各个窗口的颜色。“自动”跟随系统。游戏画面上的菜单始终为深色。",
         );
         rows.picker(&system("Appearance", "外观"), Some(&note), s::APPEARANCE, &s::string(s::APPEARANCE, "dark"), &plain(&modes));
-        let looks = [
-            ("auto", system("Automatic", "自动")),
-            ("liquid", system("Liquid", "液态")),
-            ("blades", system("Blades", "百叶")),
-            ("aurora", system("Aurora", "极光")),
-        ];
-        let note = system("The main window's moving background. Automatic picks one each time PPLAY opens.", "主窗口的动态背景。“自动”每次打开 PPLAY 时随机选一种。");
-        let chosen = s::string(s::BACKDROP, "auto");
-        rows.picker(&system("Background", "背景"), Some(&note), s::BACKDROP, &chosen, &plain(&looks));
+        let looks: Vec<_> = options::looks().into_iter().map(|(id, title, _)| (id, title)).collect();
+        let note = system(
+            "Behind every console without a background of its own. Automatic picks one each time PPLAY opens. The button at the main window's top right sets a console's own, a picture or video of yours too.",
+            "用于没有单独设置背景的主机。“自动”每次打开 PPLAY 时随机选一种。主窗口右上角的按钮可以为每台主机单独设置，也可以用自己的图片或视频。",
+        );
+        rows.picker(&system("Background", "背景"), Some(&note), s::BACKDROP, &s::string(s::BACKDROP, "auto"), &plain(&looks));
+        let title = system("Blend the Sidebar with the Background", "侧边栏与背景融合");
+        let note = system("The background goes on under the main window's sidebar, which turns to frosted glass. Off, the sidebar is a plain grey.", "背景延伸到主窗口侧边栏的下面，侧边栏变为磨砂玻璃。关闭后侧边栏为单独的灰色。");
+        if rows.toggle(&title, &note, s::SIDEBAR_BLEND, false) {
+            crate::mac::library::redraw();
+        }
+        // The person's own, each console's, whether it is what shows there or not.
+        for (id, console) in crate::mac::library::names() {
+            let b = Backdrop::load(&id);
+            if b.path().is_none() {
+                continue;
+            }
+            let kind = if b.movie { system("video", "自定义视频") } else { system("picture", "自定义图片") };
+            let note = system(&format!("{console}'s {kind}. Deleting it leaves the original file alone."), &format!("{console} 的{kind}。删除后不影响原文件。"));
+            let small = crate::mac::gloss::thumbnail(rows.ctx(), &b);
+            if rows.picture(small, &b.title(), &note, &system("Delete", "删除")) && backdrop::delete(&id) {
+                crate::mac::library::redraw();
+                rows.ctx().request_repaint();
+            }
+        }
     });
     section(ui, None, None, popup, |rows| {
         // ponytail: Picture in Picture isn't carried over to the game window yet; the setting is kept.

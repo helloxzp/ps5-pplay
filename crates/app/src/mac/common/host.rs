@@ -3,20 +3,22 @@
 //! the scroll wheel, keys, the clipboard and the cursor go between AppKit and egui here, and a
 //! frame is drawn only when something changed or egui asked for one (an animation).
 //!
-//! ponytail: no input method (typing Chinese into a field), no accessibility tree; add with
-//! `NSTextInputClient` and egui's AccessKit output when a field needs them.
+//! While a field has the keys they go through the input method first (`NSTextInputClient`), so
+//! Chinese and the like can be typed.
+//!
+//! ponytail: no accessibility tree; add with egui's AccessKit output when it is needed.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSToolbar, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle,
+    NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSPasteboard, NSPasteboardTypeString, NSTextInputClient, NSToolbar, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSString, NSTimer};
+use objc2_foundation::{NSArray, NSAttributedString, NSRange, NSString, NSTimer};
 use objc2_metal::{
     MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
     MTLLoadAction, MTLPixelFormat, MTLRenderPassDescriptor, MTLStoreAction,
@@ -43,6 +45,10 @@ struct State {
     started: Instant,
     /// When the next frame is due; none until something happens.
     due: Option<Instant>,
+    /// Where the caret of the field that has the keys is; none while no field has them.
+    caret: Option<egui::Rect>,
+    /// What the input method is still putting together, shown in the field and not yet its text.
+    marked: String,
     /// Drawn light when the app is (Settings › Appearance); else always dark, as over a game.
     themed: bool,
 }
@@ -129,12 +135,23 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            self.key(event, true);
+            let held = modifiers(event.modifierFlags());
+            let typing = self.ivars().borrow().as_ref().is_some_and(|s| s.caret.is_some());
+            if !typing || held.command || held.ctrl {
+                return self.key(event, true, true);
+            }
+            // The input method's first; a key it took (a letter it is putting a word together of,
+            // the Return that settles it) is not the field's.
+            let before = self.composing();
+            self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+            if !before && !self.composing() {
+                self.key(event, true, false);
+            }
         }
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
-            self.key(event, false);
+            self.key(event, false, false);
         }
 
         #[unsafe(method(flagsChanged:))]
@@ -194,7 +211,95 @@ define_class!(
             self.paint();
         }
     }
+
+    // SAFETY: NSObject's own.
+    unsafe impl NSObjectProtocol for HostView {}
+
+    // SAFETY: the methods have the protocol's signatures.
+    unsafe impl NSTextInputClient for HostView {
+        #[unsafe(method(insertText:replacementRange:))]
+        fn insert_text(&self, string: &AnyObject, _range: NSRange) {
+            let text = words(string);
+            if self.mark(String::new()) {
+                self.push(egui::Event::Ime(egui::ImeEvent::Commit(text)));
+            } else {
+                self.text(&text);
+            }
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        fn set_marked_text(&self, string: &AnyObject, _selected: NSRange, _range: NSRange) {
+            let text = words(string);
+            self.mark(text.clone());
+            self.push(egui::Event::Ime(egui::ImeEvent::Preedit { text, active_range_chars: None }));
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            let text = self.ivars().borrow().as_ref().map(|s| s.marked.clone()).unwrap_or_default();
+            if self.mark(String::new()) {
+                self.push(egui::Event::Ime(egui::ImeEvent::Commit(text)));
+            }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            self.composing()
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            let length = self.ivars().borrow().as_ref().map_or(0, |s| s.marked.encode_utf16().count());
+            if length == 0 { nowhere() } else { NSRange::new(0, length) }
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            nowhere()
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn valid_attributes(&self) -> Retained<NSArray<NSString>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        fn attributed_substring(&self, _range: NSRange, _actual: *mut NSRange) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index(&self, _point: CGPoint) -> usize {
+            nowhere().location
+        }
+
+        /// Where the list of candidates goes: under the caret, on the screen.
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        fn first_rect(&self, _range: NSRange, _actual: *mut NSRange) -> CGRect {
+            let caret = self.ivars().borrow().as_ref().and_then(|s| s.caret).unwrap_or(egui::Rect::ZERO);
+            let here = CGRect::new(CGPoint::new(caret.left().into(), caret.top().into()), CGSize::new(caret.width().into(), caret.height().into()));
+            let there = self.convertRect_toView(here, None);
+            self.window().map_or(there, |w| w.convertRectToScreen(there))
+        }
+
+        /// Return, the arrows and the like: the field has them as keys.
+        #[unsafe(method(doCommandBySelector:))]
+        fn do_command(&self, _command: Sel) {}
+    }
 );
+
+/// What the input method hands over, plain or styled.
+fn words(string: &AnyObject) -> String {
+    match string.downcast_ref::<NSAttributedString>() {
+        Some(styled) => styled.string().to_string(),
+        None => string.downcast_ref::<NSString>().map(ToString::to_string).unwrap_or_default(),
+    }
+}
+
+/// `NSNotFound`, nothing long.
+fn nowhere() -> NSRange {
+    NSRange::new(isize::MAX as usize, 0)
+}
 
 impl HostView {
     fn point(&self, event: &NSEvent) -> egui::Pos2 {
@@ -211,19 +316,33 @@ impl HostView {
         self.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
     }
 
-    fn key(&self, event: &NSEvent, pressed: bool) {
+    /// The input method is putting something together.
+    fn composing(&self) -> bool {
+        self.ivars().borrow().as_ref().is_some_and(|s| !s.marked.is_empty())
+    }
+
+    /// Keeps what it has so far. True if it had something before.
+    fn mark(&self, text: String) -> bool {
+        self.ivars().borrow_mut().as_mut().is_some_and(|s| !std::mem::replace(&mut s.marked, text).is_empty())
+    }
+
+    /// `text` typed, without the arrows' and function keys' private characters, nor control ones.
+    fn text(&self, text: &str) {
+        let text: String = text.chars().filter(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(c)).collect();
+        if !text.is_empty() {
+            self.push(egui::Event::Text(text));
+        }
+    }
+
+    /// A key; and, when it `types`, what it types.
+    fn key(&self, event: &NSEvent, pressed: bool, types: bool) {
         let modifiers = modifiers(event.modifierFlags());
         let chars = event.charactersIgnoringModifiers().map(|c| c.to_string()).unwrap_or_default();
         if let Some(key) = key(event.keyCode(), &chars) {
             self.push(egui::Event::Key { key, physical_key: None, pressed, repeat: pressed && event.isARepeat(), modifiers });
         }
-        if pressed && !modifiers.command && !modifiers.ctrl {
-            let text: String = event.characters().map(|c| c.to_string()).unwrap_or_default();
-            // Not the arrows' and function keys' private characters, nor control ones.
-            let text: String = text.chars().filter(|c| !c.is_control() && !('\u{F700}'..='\u{F8FF}').contains(c)).collect();
-            if !text.is_empty() {
-                self.push(egui::Event::Text(text));
-            }
+        if types && !modifiers.command && !modifiers.ctrl {
+            self.text(&event.characters().map(|c| c.to_string()).unwrap_or_default());
         }
     }
 
@@ -290,7 +409,16 @@ impl HostView {
         let delay = output.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
         state.due = (delay < Duration::from_secs(3600)).then(|| Instant::now() + delay);
         let platform = std::mem::take(&mut output.platform_output);
+        state.caret = platform.ime.as_ref().map(|i| i.cursor_rect);
+        // The field gone, or its text moved on under it: what was being put together goes too.
+        let cut = !state.marked.is_empty() && platform.ime.as_ref().is_none_or(|i| i.should_interrupt_composition);
+        if cut {
+            state.marked.clear();
+        }
         drop(slot);
+        if cut && let Some(context) = self.inputContext() {
+            context.discardMarkedText();
+        }
         apply(platform);
     }
 }
@@ -404,6 +532,8 @@ impl Host {
             modifiers: egui::Modifiers::default(),
             started: Instant::now(),
             due: Some(Instant::now()),
+            caret: None,
+            marked: String::new(),
             themed: false,
         };
         let view: Retained<HostView> = {
@@ -562,6 +692,8 @@ pub struct HostWindow {
     pub window: Retained<NSWindow>,
     host: Host,
     backdrop: Option<crate::mac::gloss::Gloss>,
+    /// Between the backdrop and the egui over it ([`Self::frost`]).
+    frost: Option<Retained<NSVisualEffectView>>,
 }
 
 impl HostWindow {
@@ -575,22 +707,31 @@ impl HostWindow {
         if let Some(state) = &mut *host.view.ivars().borrow_mut() {
             state.themed = true;
         }
+        let mut frost = None;
         match &backdrop {
             Some(gloss) => {
                 window.setBackgroundColor(Some(&ground(mtm)));
                 let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
                 // Under it all, the desktop behind the window, blurred, as a sidebar's material:
                 // what shows wherever the backdrop doesn't cover (the sidebar).
-                let behind = objc2_app_kit::NSVisualEffectView::initWithFrame(objc2_app_kit::NSVisualEffectView::alloc(mtm), rect);
-                behind.setMaterial(objc2_app_kit::NSVisualEffectMaterial::Sidebar);
-                behind.setBlendingMode(objc2_app_kit::NSVisualEffectBlendingMode::BehindWindow);
-                behind.setState(objc2_app_kit::NSVisualEffectState::FollowsWindowActiveState);
+                let material = |over: NSVisualEffectBlendingMode| {
+                    let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), rect);
+                    view.setMaterial(NSVisualEffectMaterial::Sidebar);
+                    view.setBlendingMode(over);
+                    view.setState(NSVisualEffectState::FollowsWindowActiveState);
+                    view
+                };
+                let behind = material(NSVisualEffectBlendingMode::BehindWindow);
                 fill_parent(&behind);
                 content.addSubview(&behind);
                 // The whole window until the first pass places it beside the sidebar: a point
                 // square, it left the sidebar's grey showing everywhere as the window appeared.
                 gloss.view().setFrame(rect);
                 content.addSubview(&gloss.view());
+                let glass = material(NSVisualEffectBlendingMode::WithinWindow);
+                glass.setHidden(true);
+                content.addSubview(&glass);
+                frost = Some(glass);
                 fill_parent(&host.view);
                 content.addSubview(&host.view);
                 window.setContentView(Some(&content));
@@ -598,12 +739,28 @@ impl HostWindow {
             None => window.setContentView(Some(&host.view)),
         }
         window.makeFirstResponder(Some(&host.view));
-        Some(Self { window, host, backdrop })
+        Some(Self { window, host, backdrop, frost })
     }
 
     /// The window's `Gloss`, if it was opened with one.
     pub fn backdrop(&self) -> Option<&crate::mac::gloss::Gloss> {
         self.backdrop.as_ref()
+    }
+
+    /// Frosts the backdrop under `rect` (points from the window's top left), as the system's
+    /// sidebars lie over what goes on under them; nowhere with none.
+    pub fn frost(&self, rect: Option<egui::Rect>) {
+        let Some(view) = &self.frost else { return };
+        view.setHidden(rect.is_none());
+        // SAFETY: read on the main thread; the window's content view holds it.
+        let (Some(rect), Some(over)) = (rect, unsafe { view.superview() }) else { return };
+        let frame = CGRect::new(
+            CGPoint::new(rect.left().into(), over.bounds().size.height - f64::from(rect.bottom())),
+            CGSize::new(rect.width().into(), rect.height().into()),
+        );
+        if view.frame() != frame {
+            view.setFrame(frame);
+        }
     }
 
     /// Something the drawing reads changed: a frame now.

@@ -36,6 +36,10 @@ serde = { version = "1", features = ["derive"] }
 audio = { path = "../audio" }
 objc2-app-kit = "0.3.2"
 objc2-core-graphics = "0.3.2"
+# A film as the main window's backdrop.
+objc2-av-foundation = { version = "0.3.2", features = ["objc2-core-graphics", "objc2-core-media", "objc2-core-video"] }
+objc2-core-media = "0.3.2"
+objc2-core-video = { version = "0.3.2", features = ["objc2-io-surface"] }
 block2 = "0.6.2"
 objc2-game-controller = "0.3.2"
 # The queue the pads' handlers run on.

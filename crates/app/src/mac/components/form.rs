@@ -67,6 +67,10 @@ pub fn section(ui: &mut egui::Ui, header: Option<&str>, footer: Option<&str>, po
 }
 
 impl Rows<'_> {
+    pub fn ctx(&self) -> &egui::Context {
+        self.ui.ctx()
+    }
+
     /// A row of `title` and `note` with a control `control` in size on its right: the row's rect
     /// and the control's.
     fn row(&mut self, title: &str, note: Option<&str>, control: egui::Vec2, enabled: bool) -> (Rect, Rect) {
@@ -263,6 +267,21 @@ impl Rows<'_> {
             paint_symbol(self.ui, battery, BODY, crate::mac::ui::SYMBOL_REGULAR, pos2(at.right() - 14.0, at.center().y), color);
         }
         false
+    }
+
+    /// A small picture (its texture and size) before `title` and `note`, and a push button on the
+    /// right. True when it is clicked.
+    pub fn picture(&mut self, picture: Option<(egui::TextureId, egui::Vec2)>, title: &str, note: &str, button: &str) -> bool {
+        let room = vec2(60.0, 36.0);
+        let control = vec2(self.push_width(button), PUSH);
+        let (row, at) = self.row_in(title, Some(note), control, true, usize::MAX, room.x + 12.0);
+        if let Some((texture, size)) = picture {
+            let size = size * (room.x / size.x).min(room.y / size.y);
+            let at = Rect::from_center_size(pos2(row.left() + PAD_X + room.x / 2.0, row.center().y), size);
+            let shape = egui::epaint::RectShape::filled(at, 4.0, Color32::WHITE).with_texture(texture, crate::overlay::parts::WHOLE);
+            self.ui.painter().add(shape);
+        }
+        self.push(at.min, button, true)
     }
 
     /// A push button at the row's start. True when clicked.

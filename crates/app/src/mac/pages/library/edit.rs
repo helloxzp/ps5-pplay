@@ -303,7 +303,7 @@ mod tests {
         e.pick("bitrate:0");
         e.pick("hdr:0");
         e.pick("quality:sharp");
-        assert_eq!(e.profile, Profile { fps: Some(30), quality: Some("sharp".into()), bitrate_mbps: Some(0), hdr: Some(false) });
+        assert_eq!(e.profile, Profile { fps: Some(30), quality: Some("sharp".into()), bitrate_mbps: Some(0), hdr: Some(false), backdrop: None });
         e.pick("fps:");
         assert_eq!(e.profile.fps, None);
         assert_eq!(shown("bitrate", &e.profile), tr("Automatic"));

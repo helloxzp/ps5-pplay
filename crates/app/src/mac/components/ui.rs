@@ -77,6 +77,13 @@ pub fn text(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, wrap
     layout(ui, s, size, weight, color, wrap, Align::LEFT)
 }
 
+/// One line of [`text`], cut short with an ellipsis where `width` ends.
+pub fn line(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob { wrap: egui::epaint::text::TextWrapping::truncate_at_width(width), ..Default::default() };
+    job.append(s, 0.0, crate::overlay::fonts::format(FontId::new(size, FontFamily::Proportional), color, weight));
+    ui.ctx().fonts_mut(|f| f.layout_job(job))
+}
+
 fn layout(ui: &egui::Ui, s: &str, size: f32, weight: f32, color: Color32, wrap: f32, halign: Align) -> Arc<Galley> {
     let mut job = LayoutJob { halign, ..Default::default() };
     job.wrap.max_width = wrap;
@@ -169,6 +176,23 @@ pub fn paint_symbol(ui: &egui::Ui, name: &str, points: f32, weight: f64, centre:
     let (texture, size) = symbol(ui.ctx(), name, points, weight)?;
     parts::icon(ui.painter(), texture, size, centre, tint);
     Some(size)
+}
+
+/// A fan of colour swatches, `size` points square: a card with its hole, two more behind it. Drawn
+/// here, as SF's `swatchpalette` is busier, its cards ruled into squares. At 17 it is as tall as
+/// SF's `sidebar.left` at [`TITLE3`], and its line as thick (measured: 14 and 1.225 points).
+pub fn swatches(painter: &Painter, centre: egui::Pos2, size: f32, ink: Color32) {
+    // On a square of 24, as icons are drawn.
+    let at = |x: f32, y: f32| centre + vec2(x - 12.0, y - 12.0) * (size / 24.0);
+    let arc = |x: f32, y: f32, r: f32, from: f32, to: f32| (0..=8).map(move |i| (from + (to - from) * i as f32 / 8.0).to_radians()).map(move |a| at(x + r * a.cos(), y + r * a.sin()));
+    let stroke = egui::Stroke::new(size * (1.225 / 17.0), ink);
+    let front: Vec<_> = arc(7.0, 17.0, 4.0, 0.0, 180.0).chain(arc(5.0, 5.0, 2.0, 180.0, 270.0)).chain(arc(9.0, 5.0, 2.0, 270.0, 360.0)).collect();
+    let middle: Vec<_> = [at(11.0, 8.0)].into_iter().chain(arc(15.0, 7.4, 2.4, 225.0, 315.0)).chain(arc(16.9, 9.3, 2.4, -45.0, 45.0)).chain([at(9.9, 19.8)]).collect();
+    let back: Vec<_> = [at(16.7, 13.0)].into_iter().chain(arc(19.0, 15.0, 2.0, 270.0, 360.0)).chain(arc(19.0, 19.0, 2.0, 0.0, 90.0)).chain([at(7.0, 21.0)]).collect();
+    painter.add(egui::epaint::PathShape::closed_line(front, stroke));
+    painter.add(egui::epaint::PathShape::line(middle, stroke));
+    painter.add(egui::epaint::PathShape::line(back, stroke));
+    painter.circle_filled(at(7.0, 17.0), size / 22.0, ink);
 }
 
 /// `NSFontWeightSemibold`, `NSFontWeightRegular`.

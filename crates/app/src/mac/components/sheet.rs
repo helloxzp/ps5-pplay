@@ -2,22 +2,20 @@
 //! window, and its parts (title, words, a text field, capsule buttons).
 
 use egui::emath::TSTransform;
+use egui::emath::easing::cubic_out;
 use egui::{Color32, Rect, Response, Sense, pos2, vec2};
 
 use crate::mac::components::motion;
 use crate::mac::ui::{self, BODY, BOLD, CALLOUT};
 use crate::overlay::paint;
 use crate::overlay::parts::middle;
+use crate::overlay::popover::{APPEAR, APPEAR_SCALE};
 use crate::overlay::theme::{RED, ink, light, raised, secondary, wash};
 
-/// A sheet comes and goes as the system's do: it grows into place on a spring of this duration as
-/// it fades in, and shrinks a little as it fades out. The card fades as one picture
-/// ([`paint::group`]): shape by shape, its shadow showed through, a dark ghost (2026-12-25).
-const SPRING: f64 = 0.4;
-const FADE_IN: f64 = 0.18;
-const OUT: f64 = 0.25;
-/// Its size as it starts to come, and as it is gone.
-const SMALL: f32 = 0.9;
+/// A sheet comes as the menus do ([`APPEAR`]), growing from [`APPEAR_SCALE`] as it fades in, and
+/// goes a little quicker, shrinking to [`GONE`]. The card fades as one picture ([`paint::group`]):
+/// shape by shape, its shadow showed through, a dark ghost (2026-12-25).
+const OUT: f64 = 0.15;
 const GONE: f32 = 0.95;
 const INSET: f32 = 28.0;
 /// The sheet's right margin beside its scroll bar.
@@ -66,18 +64,13 @@ pub(in crate::mac) fn show(ui: &mut egui::Ui, rect: Rect, id: &str, width: f32, 
         opened = now - 1.0 / 120.0;
         fade.opened = Some(opened);
     }
-    let (scale, alpha) = match fade.closing {
+    let (from, alpha) = match fade.closing {
         Some(at) if now - at >= OUT => return false,
-        Some(at) => {
-            let gone = motion::fade(now - at, OUT);
-            (1.0 - (1.0 - GONE) * gone, 1.0 - gone)
-        }
-        // Settled: exactly in place, its words sharp.
-        None if now - opened >= 1.5 * SPRING => (1.0, 1.0),
-        None => (SMALL + (1.0 - SMALL) * motion::smooth(now - opened, SPRING), motion::fade(now - opened, FADE_IN)),
+        Some(at) => (GONE, 1.0 - cubic_out(((now - at) / OUT) as f32)),
+        None => (APPEAR_SCALE, cubic_out(((now - opened) / APPEAR).min(1.0) as f32)),
     };
-    let scale = if motion::reduced() { 1.0 } else { scale };
-    if now - opened < 1.5 * SPRING || fade.closing.is_some() {
+    let scale = if motion::reduced() { 1.0 } else { from + (1.0 - from) * alpha };
+    if alpha < 1.0 || fade.closing.is_some() {
         ui.ctx().request_repaint();
     }
     // The window behind takes no clicks. It isn't dimmed: over a light page that read as a flash

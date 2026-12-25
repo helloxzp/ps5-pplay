@@ -2,8 +2,9 @@
 //! its place, the spinner, the tooltip. What only one control has stays with it.
 
 use egui::{Color32, Context, FontId, Galley, Id, LayerId, Order, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, Vec2, pos2, vec2};
+use egui::epaint::Shadow;
 
-use super::theme::SUBHEADLINE;
+use super::theme::{SUBHEADLINE, ink, raised, wash};
 
 /// All of a texture.
 pub(crate) const WHOLE: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
@@ -41,12 +42,15 @@ pub(crate) fn spinner(painter: &Painter, centre: Pos2, now: f64, scale: f32, ink
 /// The pointer rests this long before a tooltip.
 const TOOLTIP_DELAY: f64 = 1.0;
 
-/// The system's tooltip, after the pointer rests on `response` for a second: below the pointer,
-/// kept inside a view `size` large.
-pub(super) fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
-    let since = response.id.with("hover");
+/// The system's tooltip, after the pointer rests on `response` for a second: below where the
+/// pointer then is, above where there is no room below, kept inside a view `size` large.
+pub(crate) fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size: Vec2) {
+    let (since, place) = (response.id.with("hover"), response.id.with("hover at"));
     if !response.hovered() || text.is_empty() {
-        ctx.data_mut(|d| d.remove_temp::<f64>(since));
+        ctx.data_mut(|d| {
+            d.remove_temp::<f64>(since);
+            d.remove_temp::<Pos2>(place);
+        });
         return;
     }
     // As the system's: a click puts it away until the pointer leaves.
@@ -64,12 +68,18 @@ pub(super) fn tooltip(ctx: &Context, response: &egui::Response, text: &str, size
         return;
     }
     let Some(at) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+    // It stays where it came up while the pointer moves on over the same thing.
+    let at = ctx.data_mut(|d| *d.get_temp_mut_or(place, at));
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("tooltip")));
-    let galley = painter.layout(text.to_owned(), FontId::proportional(SUBHEADLINE), Color32::from_white_alpha(230), 300.0);
+    let galley = painter.layout(text.to_owned(), FontId::proportional(SUBHEADLINE), ink().gamma_multiply(0.9), 300.0);
     let pad = vec2(7.0, 4.0);
     let mut rect = Rect::from_min_size(at + vec2(0.0, 22.0), galley.size() + pad * 2.0);
-    rect = rect.translate(vec2((size.x - 4.0 - rect.right()).min(0.0), (size.y - 4.0 - rect.bottom()).min(0.0)));
-    painter.rect(rect, 5.0, Color32::from_rgb(40, 40, 40), Stroke::new(0.5, Color32::from_white_alpha(40)), StrokeKind::Inside);
+    if rect.bottom() > size.y - 4.0 {
+        rect = rect.translate(vec2(0.0, at.y - 6.0 - rect.bottom()));
+    }
+    rect = rect.translate(vec2((size.x - 4.0 - rect.right()).min(0.0), 0.0));
+    painter.add(Shadow { offset: [0, 2], blur: 8, spread: 0, color: Color32::from_black_alpha(50) }.as_shape(rect, 5.0));
+    painter.rect(rect, 5.0, raised(), Stroke::new(0.5, wash(40)), StrokeKind::Inside);
     painter.galley(rect.min + pad, galley, Color32::WHITE);
 }
 

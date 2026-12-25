@@ -72,7 +72,7 @@ fn enabled() -> bool {
 
 /// Which side of what opened it a popover opens on; its arrow points back.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Edge {
+pub(crate) enum Edge {
     Below,
     Above,
     /// To its right, the arrow in the popover's left side; the arrow's place is then a y.
@@ -242,8 +242,8 @@ fn outline_below(rect: Rect, arrow_x: Option<f32>) -> Vec<Pos2> {
 }
 
 /// A popover's way in: from this scale at its arrow's tip, over this long.
-const APPEAR_SCALE: f32 = 0.85;
-const APPEAR: f64 = 0.2;
+pub(crate) const APPEAR_SCALE: f32 = 0.85;
+pub(crate) const APPEAR: f64 = 0.2;
 /// A submenu only fades in, faster (PopMenu's 0.1 s).
 const SUBMENU_APPEAR: f64 = 0.1;
 

@@ -52,17 +52,32 @@ pub fn rise(ui: &egui::Ui, key: &str, token: &str, delay: f64, span: f64) -> (f3
     (if reduced() { 0.0 } else { (1.0 - p) * 14.0 }, 0.2 + 0.8 * p)
 }
 
-/// `.smooth(duration:)`, how the system's own windows move: a spring that settles without
-/// overshooting. From 0 to 1 at `t` seconds; there (within a thousandth) by 1.5 `duration`.
-pub fn smooth(t: f64, duration: f64) -> f32 {
-    let x = std::f64::consts::TAU * t.max(0.0) / duration;
-    (1.0 - (1.0 + x) * (-x).exp()) as f32
-}
-
 /// A fade's way from 0 to 1 over `span` seconds, eased at both ends.
 pub fn fade(t: f64, span: f64) -> f32 {
     let x = (t / span).clamp(0.0, 1.0) as f32;
     x * x * (3.0 - 2.0 * x)
+}
+
+/// How long what a page says takes to give way to what it says next.
+const CHANGE: f64 = 0.3;
+
+/// `.contentTransition`: what `id` showed before `value`, while the one gives way to the other, and
+/// how far that is (0 to 1). Nothing before it, and 1, the first time and once it is done.
+pub fn change<T: Clone + PartialEq + Send + Sync + 'static>(ctx: &egui::Context, id: egui::Id, value: &T) -> (Option<T>, f32) {
+    let now = ctx.input(|i| i.time);
+    let (_, before, since) = ctx.data_mut(|d| {
+        let kept = d.get_temp_mut_or_insert_with(id, || (value.clone(), None, now));
+        if kept.0 != *value {
+            *kept = (value.clone(), Some(kept.0.clone()), now);
+        }
+        kept.clone()
+    });
+    let done = fade(now - since, CHANGE);
+    if before.is_none() || done >= 1.0 {
+        return (None, 1.0);
+    }
+    ctx.request_repaint();
+    (before, done)
 }
 
 /// How long a symbol's bounce lasts, in seconds.
@@ -80,10 +95,21 @@ fn bounce(t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_smooth_move_arrives_without_overshooting() {
-        let at: Vec<f32> = (0..=60).map(|i| super::smooth(f64::from(i) * 0.01, 0.4)).collect();
-        assert_eq!(at[0], 0.0);
-        assert!(at.windows(2).all(|w| w[0] <= w[1]) && at[60] > 0.999 && at[60] <= 1.0, "{at:?}");
+    fn a_change_starts_from_what_was_there_and_ends() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("said");
+        let at = |time: f64, value: u32| {
+            let mut got = None;
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| got = Some(super::change(ui.ctx(), id, &value)));
+            out.textures_delta.clear();
+            got.unwrap()
+        };
+        assert_eq!(at(0.0, 4), (None, 1.0));
+        assert_eq!(at(1.0, 7), (Some(4), 0.0));
+        let (before, done) = at(1.15, 7);
+        assert!(before == Some(4) && (0.4..0.6).contains(&done), "{done}");
+        assert_eq!(at(1.4, 7), (None, 1.0));
     }
 
     #[test]

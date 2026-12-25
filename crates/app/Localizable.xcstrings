@@ -236,12 +236,12 @@
         }
       }
     },
-    "%@. Games may feel a little delayed.": {
+    "%@, may feel a little delayed.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@。游戏可能会感觉略有延迟。"
+            "value": "%@，可能略有延迟。"
           }
         }
       }
@@ -832,7 +832,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂时无法连接"
+            "value": "无法连接"
           }
         }
       }

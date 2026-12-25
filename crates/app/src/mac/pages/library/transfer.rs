@@ -14,6 +14,7 @@ use objc2_foundation::{NSArray, NSString};
 use serde_json::{Map, Value, json};
 
 use super::consoles::{self, Console};
+use crate::mac::data::backdrop::Backdrop;
 use crate::mac::settings::{self as s};
 use crate::tr::{tr, trf};
 
@@ -47,6 +48,11 @@ fn encode(list: &[Console]) -> String {
             entry["rpRegistKey"] = B64.encode(keys.regist_key).into();
             entry["rpKey"] = B64.encode(keys.rp_key).into();
         }
+        // PPLAY's own: how the console looks here. The picture or film itself isn't in the file.
+        let backdrop = Backdrop::load(&c.id);
+        if backdrop != Backdrop::default() {
+            entry["pplayBackdrop"] = serde_json::to_value(backdrop).unwrap_or_default();
+        }
         if !account.is_empty() {
             entry["psnAccountId"] = account.clone().into();
         }
@@ -68,6 +74,7 @@ struct Entry {
     target: &'static str,
     keys: Option<([u8; 16], [u8; 16])>,
     account: Option<String>,
+    backdrop: Option<Backdrop>,
 }
 
 /// Entries with an address, in name order; an entry it can't read is skipped. None when the
@@ -97,6 +104,7 @@ fn decode(text: &str) -> Option<Vec<Entry>> {
                     target,
                     keys: key(&e["rpRegistKey"]).zip(key(&e["rpKey"])),
                     account: e["psnAccountId"].as_str().filter(|a| !a.is_empty()).map(str::to_owned),
+                    backdrop: serde_json::from_value(e["pplayBackdrop"].clone()).ok(),
                 })
             })
             .collect(),
@@ -140,16 +148,21 @@ pub(super) fn export(mtm: MainThreadMarker, list: &[Console]) {
 
 /// The file to import, chosen in an open panel: its text.
 pub(super) fn choose(mtm: MainThreadMarker) -> Option<String> {
+    Some(std::fs::read_to_string(open(mtm, &["json"])?).unwrap_or_default())
+}
+
+/// A file of one of `types`, chosen in an open panel: its path.
+pub(super) fn open(mtm: MainThreadMarker, types: &[&str]) -> Option<String> {
+    let types: Vec<_> = types.iter().map(|t| NSString::from_str(t)).collect();
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
     #[allow(deprecated)]
-    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("json")])));
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&types)));
     if panel.runModal() != NSModalResponseOK {
         return None;
     }
-    let path = panel.URL()?.path()?.to_string();
-    Some(std::fs::read_to_string(path).unwrap_or_default())
+    Some(panel.URL()?.path()?.to_string())
 }
 
 /// `Library.importConsoles`, off the main thread: each entry matched to a console the list
@@ -183,6 +196,12 @@ pub(super) fn import(text: &str, list: &[Console]) -> (String, Vec<Console>) {
                 }
             },
         };
+        // Its backdrop, unless it has one here or its picture isn't on this Mac.
+        if let Some(b) = e.backdrop.clone().filter(|b| b.look != "picture" || b.path().is_some())
+            && Backdrop::load(&console.id) == Backdrop::default()
+        {
+            b.save(&console.id);
+        }
         let Some((regist_key, rp_key)) = e.keys else { continue };
         let dir = consoles::keys_dir();
         let file = playstation::RegistFile {
@@ -235,13 +254,14 @@ mod tests {
     fn a_file_reads_back_its_consoles() {
         let text = r#"{"Den":{"hostName":"Den","hostAddr":"192.168.1.5","target":"1000",
             "rpRegistKey":"AAAAAAAAAAAAAAAAAAAAAA==","rpKey":"AQEBAQEBAQEBAQEBAQEBAQ==","psnAccountId":"abc"},
-            "Bad":{"hostName":"Bad"},"Loft":{"hostAddr":"192.168.1.6","rpKey":"short"}}"#;
+            "Bad":{"hostName":"Bad"},"Loft":{"hostAddr":"192.168.1.6","rpKey":"short","pplayBackdrop":{"look":"aurora"}}}"#;
         let e = decode(text).unwrap();
         assert_eq!(e.len(), 2);
         assert_eq!((e[0].name.as_str(), e[0].target), ("Den", "Ps4_10"));
         assert_eq!(e[0].keys, Some(([0; 16], [1; 16])));
         assert_eq!(e[0].account.as_deref(), Some("abc"));
         assert_eq!((e[1].name.as_str(), e[1].target, e[1].keys), ("Loft", "Ps5_1", None));
+        assert_eq!((e[0].backdrop.clone(), e[1].backdrop.as_ref().map(|b| b.look.as_str())), (None, Some("aurora")));
         assert!(decode("[1]").is_none());
     }
 }

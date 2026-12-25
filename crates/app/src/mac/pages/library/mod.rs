@@ -5,6 +5,7 @@
 //! and play over the internet.
 
 mod add;
+mod crop;
 mod edit;
 mod setup;
 mod summary;
@@ -22,6 +23,7 @@ use crate::mac::host::{HostWindow, Placement, WindowSpec};
 use crate::mac::settings::{self, HIDE_LIBRARY, LIBRARY_CONSOLES as CONSOLES, LIBRARY_DEFAULT as DEFAULT, LIBRARY_LAST_PLAYED as LAST_PLAYED, LIBRARY_SELECTION as SELECTION};
 use crate::mac::components::sheet;
 use crate::mac::data::consoles::{self, Console, State};
+use crate::mac::data::backdrop::{self, Backdrop, Choice};
 use crate::mac::data::profile::{self, Profile};
 pub(in crate::mac) use summary::Summary;
 
@@ -45,6 +47,8 @@ struct Library {
     adding: Option<add::Add>,
     /// Set Up's sheet, and Edit's.
     setting_up: Option<setup::Setup>,
+    /// The backdrop's picture being cropped.
+    cropping: Option<crop::Crop>,
     editing: Option<edit::Edit>,
     /// Each console's last game since launch (`lastGames`, with its `verdicts`).
     last_games: HashMap<String, Summary>,
@@ -72,7 +76,7 @@ impl Library {
 
     /// A sheet is up: one at a time.
     fn sheet_open(&self) -> bool {
-        self.adding.is_some() || self.setting_up.is_some() || self.editing.is_some()
+        self.adding.is_some() || self.setting_up.is_some() || self.editing.is_some() || self.cropping.is_some()
     }
 }
 
@@ -108,8 +112,14 @@ pub fn open(mtm: MainThreadMarker) {
     let setting_up = selected.filter(|_| sheet == "setup").map(|c| setup::Setup::new(c.id.clone()));
     let editing = selected.filter(|_| sheet == "edit").map(edit::Edit::new);
     let menu = selected
-        .filter(|_| sheet == "menu")
-        .map(|c| (c.id.clone(), egui::Id::unique("more")));
+        .zip(match sheet.as_str() {
+            "menu" => Some(egui::Id::unique("more")),
+            "switch" => Some(switcher()),
+            "backdrop" => Some(backdrop_button()),
+            _ => None,
+        })
+        .map(|(c, at)| (c.id.clone(), at));
+    let selected_id = selected.map(|c| c.id.clone());
     // The first launch says what the console needs before anything touches the network.
     let welcome = consoles.is_empty() && !settings::bool(settings::LIBRARY_WELCOMED, false);
     // Settings › Quick Launch, with a default console set up: the game opens straight away,
@@ -139,6 +149,8 @@ pub fn open(mtm: MainThreadMarker) {
         // `RP_ADD=1` opens the sheet at launch, for screenshots.
         adding: std::env::var_os("RP_ADD").map(|_| add::Add::default()),
         setting_up,
+        // `RP_SHEET=crop`: the kept picture's.
+        cropping: selected_id.filter(|_| sheet == "crop").and_then(|id| crop::Crop::new(id.clone(), Backdrop::load(&id).path()?)),
         editing,
         last_games: HashMap::new(),
         denied: false,
@@ -146,7 +158,7 @@ pub fn open(mtm: MainThreadMarker) {
         set_up_after_add: None,
         // A screenshot sheet asked for at launch plays nothing on its own either.
         played_default: quick.is_some() || !sheet.is_empty() || std::env::var_os("RP_ADD").is_some(),
-        // `RP_SHEET=menu`: the console's menu, for screenshots.
+        // `RP_SHEET=menu`, `switch` or `backdrop`: that menu, for screenshots.
         menu,
         leaving: None,
     }));
@@ -299,7 +311,7 @@ fn settle(found: Vec<consoles::Console>, ok: bool, asked: Vec<Console>) {
     test_connection();
 }
 
-/// `testConnection`: the selected console's round trip, timed with a discovery probe.
+/// `testConnection`: the selected console's round trip.
 fn test_connection() {
     let Some((id, address)) = with(|l| {
         let c = l.selected()?;
@@ -314,18 +326,12 @@ fn test_connection() {
         return;
     };
     std::thread::spawn(move || {
-        let start = Instant::now();
-        let answered = address
-            .parse()
-            .ok()
-            .and_then(|ip| playstation::proto::discovery::probe(ip, Duration::from_secs(1)).ok().flatten())
-            .is_some();
-        let ms = start.elapsed().as_secs_f32() * 1000.0;
-        let wired = wired();
+        let quickest = address.parse().ok().and_then(round_trip);
+        let wired = wired(&address);
         run_on_main(move || {
             with(|l| {
                 l.testing = None;
-                if answered {
+                if let Some(ms) = quickest {
                     l.rtt.insert(id, (ms, wired));
                 }
                 l.window.redraw();
@@ -334,13 +340,30 @@ fn test_connection() {
     });
 }
 
-/// `macIsWired`: the way out to the network is not the Wi-Fi.
+/// The console's round trip in milliseconds, the quickest of three: opening a connection to its
+/// session port, which is all network. A resting one takes none and is timed by a search, which a
+/// PS5 answers some 100 ms late whatever the network (measured 2026-12-25: 104 to 109 ms, beside
+/// 4 to 8 for a connection and 5 for a ping; every console read as Fair).
+fn round_trip(ip: std::net::IpAddr) -> Option<f32> {
+    const LATE: f32 = 100.0;
+    let timed = |reached: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        reached().then(|| start.elapsed().as_secs_f32() * 1000.0)
+    };
+    let second = Duration::from_secs(1);
+    let connect = || std::net::TcpStream::connect_timeout(&(ip, playstation::proto::session::PORT).into(), second).is_ok();
+    let search = || playstation::proto::discovery::probe(ip, second).is_ok_and(|h| h.is_some());
+    (0..3).filter_map(|_| timed(&connect)).min_by(f32::total_cmp).or_else(|| timed(&search).map(|ms| (ms - LATE).max(1.0)))
+}
+
+/// `macIsWired`: the way to the console is not the Wi-Fi. To it, not out: a VPN or a proxy (Surge)
+/// takes the default route, and read as a cable.
 // ponytail: asks `route` and `networksetup`; NWPathMonitor if this needs to follow changes.
-fn wired() -> bool {
+fn wired(address: &str) -> bool {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd).args(args).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
     };
-    let route = run("/sbin/route", &["-n", "get", "default"]);
+    let route = run("/sbin/route", &["-n", "get", address]);
     let Some(out) = route.lines().find_map(|l| l.trim().strip_prefix("interface: ")).map(str::to_owned) else { return false };
     let ports = run("/usr/sbin/networksetup", &["-listallhardwareports"]);
     let wifi = ports.split("\n\n").find(|p| p.contains("Hardware Port: Wi-Fi")).and_then(|p| p.lines().find_map(|l| l.strip_prefix("Device: ")));
@@ -372,6 +395,11 @@ enum Act {
     Pair(String, String, String),
     Import,
     Export,
+    /// What is behind this console's page.
+    Backdrop(String, Backdrop),
+    /// A picture or film of the person's for this console, to choose; and the one to keep.
+    Picture(String),
+    Keep(Box<Choice>),
     /// One of Edit's stream menus (fps, quality, bitrate, hdr), at a point of the window.
     Choose(&'static str, (f64, f64)),
 }
@@ -400,9 +428,53 @@ fn menu(id: String, anchor: egui::Id) {
     });
 }
 
-/// The menu's rows, in the bar's menu JSON: the console's profile, then the list's.
-fn menu_sections(l: &Library, id: &str) -> serde_json::Value {
+/// The console's name on its page, whose menu is the consoles themselves.
+fn switcher() -> egui::Id {
+    egui::Id::unique("switch console")
+}
+
+/// The button at the window's top right, whose menu is the backdrops.
+fn backdrop_button() -> egui::Id {
+    egui::Id::unique("backdrop")
+}
+
+/// A backdrop's row in its menu: this and `Backdrop::look`.
+const LOOK: &str = "look:";
+/// And one of the effects over the person's picture.
+const EFFECT: &str = "effect:";
+/// A console's row in the switcher's menu: this and its id.
+const SWITCH_TO: &str = "to:";
+
+/// The rows of the menu opened from `at`, in the bar's menu JSON: the console's profile, then the
+/// list's; or, from the switcher, every console, this one ticked; or what can be behind this
+/// console's page.
+fn menu_sections(l: &Library, id: &str, at: egui::Id) -> serde_json::Value {
     use crate::tr::system;
+    if at == switcher() {
+        let row = |c: &Console| serde_json::json!({ "id": format!("{SWITCH_TO}{}", c.id), "title": c.name, "icon": c.state_symbol(), "checked": c.id == id });
+        return serde_json::json!([
+            { "items": l.consoles.iter().map(row).collect::<Vec<_>>() },
+            { "items": [{ "id": "add", "title": crate::tr::tr("Add PlayStation…"), "icon": "plus" }] },
+        ]);
+    }
+    if at == backdrop_button() {
+        let b = Backdrop::load(id);
+        let row = |look: &str, title: String, icon: &str| serde_json::json!({ "id": format!("{LOOK}{look}"), "title": title, "icon": icon, "checked": look == b.look });
+        let mut looks = vec![row("", system("Same as Settings", "跟随设置"), "gearshape")];
+        looks.extend(crate::mac::pages::options::looks().into_iter().map(|(look, title, icon)| row(look, title, icon)));
+        let mut own = Vec::new();
+        if b.path().is_some() {
+            own.push(row("picture", b.title(), if b.movie { "play.rectangle" } else { "star" }));
+        }
+        own.push(serde_json::json!({ "id": "picture", "title": system("Choose", "选择"), "icon": "photo" }));
+        // The effects are the picture's: the looks, and a film, move on their own.
+        if b.look == "picture" && !b.movie {
+            let effect = |(n, (id, title, icon)): (usize, (&str, String, &str))| serde_json::json!({ "id": format!("{EFFECT}{id}"), "title": title, "icon": icon, "checked": n == b.effect() });
+            let effects: Vec<_> = crate::mac::pages::options::effects().into_iter().enumerate().map(effect).collect();
+            own.push(serde_json::json!({ "id": "effects", "title": system("Effect", "效果"), "icon": "wand.and.stars", "submenu": [{ "items": effects }] }));
+        }
+        return serde_json::json!([{ "items": looks }, { "items": own }]);
+    }
     let default = l.default.as_deref() == Some(id);
     let paired = l.consoles.iter().any(|c| c.id == id && c.paired);
     let row = |id: &str, en: &str, zh: &str, icon: &str| serde_json::json!({ "id": id, "title": system(en, zh), "icon": icon });
@@ -423,12 +495,24 @@ fn menu_sections(l: &Library, id: &str) -> serde_json::Value {
 
 /// A row of the console's menu chosen; `act` closes the menu.
 fn menu_chosen(id: String, pick: &str) {
+    if let Some(to) = pick.strip_prefix(SWITCH_TO) {
+        return act(Act::Select(to.to_owned()));
+    }
+    if let Some(look) = pick.strip_prefix(LOOK) {
+        let b = Backdrop { look: look.to_owned(), ..Backdrop::load(&id) };
+        return act(Act::Backdrop(id, b));
+    }
+    if let Some(effect) = pick.strip_prefix(EFFECT) {
+        let b = Backdrop { effect: effect.to_owned(), ..Backdrop::load(&id) };
+        return act(Act::Backdrop(id, b));
+    }
     act(match pick {
         "setup" => Act::SetUp(id),
         "default" => Act::ToggleDefault(id),
         "edit" => Act::Edit(id),
         "remove" => Act::Remove(id),
         "import" => Act::Import,
+        "picture" => Act::Picture(id),
         "export" => Act::Export,
         _ => Act::Add,
     });
@@ -547,6 +631,31 @@ fn run(a: Act) {
                 transfer::export(mtm, &list);
             }
         }
+        Act::Backdrop(id, b) => {
+            b.save(&id);
+            redraw();
+        }
+        Act::Picture(id) => {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            // Whatever the system reads: JPEG, PNG, HEIC, AVIF, WebP, JPEG XL, camera RAW, …; and films.
+            let Some(path) = transfer::open(mtm, &["public.image", "public.movie"]) else { return };
+            let Some(crop) = crop::Crop::new(id, path.into()) else {
+                return transfer::tell(mtm, &crate::tr::system("That file couldn't be opened. Videos can be MP4, MOV or M4V.", "无法打开这个文件。视频支持 MP4、MOV 和 M4V。"));
+            };
+            with(|l| {
+                if !l.sheet_open() {
+                    l.cropping = Some(crop);
+                }
+                l.window.redraw();
+            });
+        }
+        Act::Keep(choice) => {
+            if backdrop::keep(*choice) {
+                redraw();
+            } else if let Some(mtm) = MainThreadMarker::new() {
+                transfer::tell(mtm, &crate::tr::system("That file couldn't be saved.", "无法保存这个文件。"));
+            }
+        }
         Act::Import => {
             let Some(mtm) = MainThreadMarker::new() else { return };
             let Some(text) = transfer::choose(mtm) else { return };
@@ -626,6 +735,12 @@ pub(in crate::mac) fn paired() -> Vec<(String, String, String)> {
         let saved = consoles::decode(settings::data(CONSOLES).as_deref());
         saved.into_iter().filter(|c| c.paired).map(|c| (c.id.clone(), c.name.clone(), c.status_line())).collect()
     })
+}
+
+/// Each console's id and name, for Settings' list of their backdrops.
+pub(in crate::mac) fn names() -> Vec<(String, String)> {
+    let consoles = with(|l| l.consoles.clone()).unwrap_or_else(|| consoles::decode(settings::data(CONSOLES).as_deref()));
+    consoles.into_iter().map(|c| (c.id, c.name)).collect()
 }
 
 /// Play from elsewhere (Settings): as the library's Play.

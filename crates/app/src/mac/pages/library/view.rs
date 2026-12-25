@@ -11,15 +11,18 @@ use egui::{Color32, Galley, Pos2, Rect, Sense, pos2, vec2};
 
 use super::consoles::{Console, State};
 use super::{Act, Library, act};
+use crate::mac::data::backdrop::Backdrop;
+use crate::mac::settings;
 use crate::mac::components::motion::{self, bouncing_symbol, rise};
 use crate::mac::ui::{
     self, ACCENT, BODY, BOLD, CALLOUT, HERO_TITLE, MEDIUM, Message, Palette, SEMIBOLD, SUBHEADLINE, SYMBOL_REGULAR,
     SYMBOL_SEMIBOLD, TITLE3, paint_symbol,
 };
 use crate::overlay::paint;
-use crate::overlay::parts::middle;
+use crate::overlay::parts::{middle, tooltip};
+use crate::overlay::popover::Edge;
 use crate::overlay::theme::{RED, ink, light, on_ink, secondary, wash};
-use crate::tr::{tr, trf};
+use crate::tr::{system, tr, trf};
 
 /// The unified toolbar's height: the page's words start under it.
 const TOOLBAR: f32 = 52.0;
@@ -42,17 +45,31 @@ pub(super) fn draw(ui: &mut egui::Ui, l: &mut Library) {
         Some(console) => page(ui, detail, l, &console),
         None => finding(ui, detail, l),
     }
-    if width > 0.5 {
-        list(ui, Rect::from_min_max(pos2(rect.left() + width - SIDEBAR, rect.top()), pos2(rect.left() + width, rect.bottom())), l);
+    let side = (width > 0.5).then(|| Rect::from_min_max(pos2(rect.left() + width - SIDEBAR, rect.top()), pos2(rect.left() + width, rect.bottom())));
+    l.window.frost(side.filter(|_| blended()));
+    if let Some(side) = side {
+        list(ui, side, l);
     }
     // Beside the window's buttons while the sidebar is closed; at the sidebar's far edge open.
     let x = 92.0 + (SIDEBAR - 28.0 - 92.0) * open;
-    if toggle(ui, pos2(rect.left() + x, rect.top() + TOOLBAR / 2.0)) {
+    if tool(ui, egui::Id::unique("toggle sidebar"), Some("sidebar.left"), pos2(rect.left() + x, rect.top() + TOOLBAR / 2.0), false).clicked() {
         l.sidebar = Some(!shown);
+    }
+    // Each console has its own.
+    if let Some(id) = l.selected().map(|c| c.id.clone()) {
+        let at = pos2(rect.right() - 32.0, rect.top() + TOOLBAR / 2.0);
+        let response = tool(ui, super::backdrop_button(), None, at, menu_from(l, super::backdrop_button()));
+        if !menu_from(l, response.id) {
+            tooltip(ui.ctx(), &response, &system("Change This Console's Background", "更换这台主机的背景"), rect.size());
+            if response.clicked() {
+                act(Act::Menu(id, response.id));
+            }
+        }
     }
     super::add::draw(ui, rect, l);
     super::setup::draw(ui, rect, l);
     super::edit::draw(ui, rect, l);
+    super::crop::draw(ui, rect, l);
     menu(ui, rect, l);
 }
 
@@ -68,8 +85,8 @@ fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         let since = *since.get_or_insert(now);
         // Under a sheet it opened it waits for the card to cover it: both half there, the page
         // showed through.
-        let wait = if l.sheet_open() { 0.14 } else { 0.0 };
-        let gone = motion::fade(now - since - wait, 0.16);
+        let wait = if l.sheet_open() { 0.08 } else { 0.0 };
+        let gone = motion::fade(now - since - wait, 0.12);
         if gone >= 1.0 {
             l.leaving = None;
             return;
@@ -83,17 +100,21 @@ fn menu(ui: &mut egui::Ui, rect: Rect, l: &mut Library) {
         (l.menu, l.leaving) = (None, None);
         return;
     };
-    let sections = super::menu_sections(l, &id);
+    let sections = super::menu_sections(l, &id, at);
     // Its SF Symbols at the bar's size, made once and kept by `ui::symbol`.
     let icons: std::collections::HashMap<String, (egui::TextureId, egui::Vec2)> = sections
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|s| s["items"].as_array().into_iter().flatten())
+        // Its submenus' too, one level down.
+        .flat_map(|row| std::iter::once(row).chain(row["submenu"].as_array().into_iter().flatten().flat_map(|s| s["items"].as_array().into_iter().flatten())))
         .filter_map(|row| row["icon"].as_str())
         .filter_map(|name| Some((name.to_owned(), ui::symbol(ui.ctx(), name, BODY, SYMBOL_REGULAR)?)))
         .collect();
-    let (chosen, dismissed) = crate::overlay::pop_menu(ui.ctx(), menu_id, anchor, &sections, rect.size(), &icons);
+    // Under a button in the toolbar, at the window's right edge; else beside what opened it.
+    let edge = if at == super::backdrop_button() { Edge::Below } else { Edge::Right };
+    let (chosen, dismissed) = crate::overlay::pop_menu(ui.ctx(), menu_id, anchor, &sections, rect.size(), edge, &icons);
     if l.menu.is_none() {
         return;
     }
@@ -121,16 +142,25 @@ fn menu_from(l: &Library, id: egui::Id) -> bool {
     l.menu.as_ref().is_some_and(|(_, at)| *at == id)
 }
 
-/// The split view's sidebar button in the toolbar, beside the window's buttons. True when pressed.
-fn toggle(ui: &mut egui::Ui, centre: Pos2) -> bool {
-    let rect = Rect::from_center_size(centre, vec2(32.0, 28.0));
-    let response = ui.interact(rect, egui::Id::unique("toggle sidebar"), Sense::click());
-    if response.hovered() {
+/// A button in the toolbar, as the split view's sidebar one, with `symbol` or else the swatches; lit while what it opened is `open`.
+fn tool(ui: &mut egui::Ui, id: egui::Id, symbol: Option<&str>, centre: Pos2, open: bool) -> egui::Response {
+    let rect = Rect::from_center_size(centre, vec2(30.0, 30.0));
+    let response = ui.interact(rect, id, Sense::click());
+    if response.hovered() || open {
         let alpha = if response.is_pointer_button_down_on() { 40 } else { 22 };
-        ui.painter().rect_filled(rect, 6.0, wash(alpha));
+        ui.painter().circle_filled(centre, rect.width() / 2.0, wash(alpha));
     }
-    paint_symbol(ui, "sidebar.left", TITLE3, SYMBOL_REGULAR, centre, ink().gamma_multiply(0.86));
-    response.clicked()
+    let tint = ink().gamma_multiply(0.86);
+    match symbol {
+        Some(symbol) => _ = paint_symbol(ui, symbol, TITLE3, SYMBOL_REGULAR, centre, tint),
+        None => ui::swatches(ui.painter(), centre, 17.0, tint),
+    }
+    response
+}
+
+/// Settings › Blend the Sidebar with the Background.
+fn blended() -> bool {
+    settings::bool(settings::SIDEBAR_BLEND, false)
 }
 
 /// The window's `Gloss` under `rect`, or the flat one if it couldn't be made.
@@ -139,9 +169,11 @@ fn backdrop(ui: &egui::Ui, l: &Library, page: Rect, palette: Palette, key: &str,
         // From the page's left edge, as wide as the window (its far side past the window's): the
         // sidebar sliding only moves the backdrop's view, never resizes (and redraws) it, and
         // the desktop shows through the sidebar beside it (the window's `NSVisualEffectView`).
+        // Blended, it is under the sidebar too, and stays put as that slides over it.
         Some(gloss) => {
+            let from = if blended() { pos2(0.0, page.top()) } else { page.min };
             let still = l.menu.is_some() || l.sheet_open();
-            gloss.show(Rect::from_min_size(page.min, ui.ctx().content_rect().size()), palette, key, quiet, still);
+            gloss.show(Rect::from_min_size(from, ui.ctx().content_rect().size()), palette, key, &Backdrop::load(key), quiet, still);
         }
         None => ui::backdrop(ui.painter(), page, palette, quiet),
     }
@@ -154,8 +186,11 @@ fn list(ui: &mut egui::Ui, rect: Rect, l: &Library) {
     // The sidebar's grey, partly see-through: the desktop behind the window shows through it,
     // blurred (the window's sidebar material). With no backdrop view there is none: solid.
     let alpha = if l.window.backdrop().is_some() { 170 } else { 255 };
-    let (r, g, b) = if light() { (242, 242, 245) } else { (38, 38, 40) };
-    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(r, g, b, alpha));
+    // Blended, the frost over the backdrop is ground enough.
+    if !(blended() && l.window.backdrop().is_some()) {
+        let (r, g, b) = if light() { (242, 242, 245) } else { (38, 38, 40) };
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(r, g, b, alpha));
+    }
     let header = ui::text(ui, &tr("PlayStations"), SUBHEADLINE, BOLD, secondary(), f32::INFINITY);
     let mut y = rect.top() + TOOLBAR + 4.0;
     painter.galley(pos2(rect.left() + 18.0, y), header.clone(), Color32::WHITE);
@@ -238,29 +273,49 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     y -= 12.0 + 44.0;
     let buttons_top = y;
     y -= 24.0;
-    let status = ui::text(ui, &l.status_line(c), TITLE3, MEDIUM, secondary(), width);
-    y -= status.size().y;
-    painter.galley(pos2(left, y), status, Color32::WHITE);
-    y -= 2.0;
-    let name = ui::text(ui, &c.name, HERO_TITLE, BOLD, ink(), width);
+    // The name; a click on it lists the consoles to switch to.
+    let name = ui::line(ui, &c.name, HERO_TITLE, BOLD, ink(), width);
     y -= name.size().y;
+    let over = Rect::from_min_size(pos2(left, y), name.size()).expand2(vec2(10.0, 0.0));
+    let response = ui.interact(over, super::switcher(), Sense::click());
+    let lit = ui.ctx().animate_bool_with_time(response.id.with("lit"), response.hovered() || menu_from(l, response.id), 0.12);
+    let fill = wash(if response.is_pointer_button_down_on() { 40 } else { 22 }).gamma_multiply(lit);
+    painter.rect_filled(over, 12.0, fill);
     painter.galley(pos2(left, y), name, Color32::WHITE);
+    if !menu_from(l, response.id) {
+        tooltip(ui.ctx(), &response, &system("Switch PlayStation", "切换主机"), ui.ctx().content_rect().size());
+        if response.clicked() {
+            act(Act::Menu(c.id.clone(), response.id));
+        }
+    }
 
     // Play, and "…".
-    let title = primary_title(c);
-    let symbol = if c.paired { "play.fill" } else { "arrow.right" };
-    let words = ui::text(ui, &title, TITLE3, SEMIBOLD, on_ink(), f32::INFINITY);
-    let inner = 20.0 + 6.0 + words.size().x;
-    let play = Rect::from_min_size(pos2(left, buttons_top), vec2((inner + 28.0).max(132.0) + 20.0, 44.0));
+    // How the console is, the button says too: its words give way as that changes, and its width
+    // goes along. A line of their own came and went, and moved the name with it.
+    let says = primary(l, c);
+    let lay_out = |ui: &egui::Ui, says: &(&str, String)| ui::line(ui, &says.1, TITLE3, SEMIBOLD, on_ink(), 260.0);
+    let inner = |words: &Galley| 20.0 + 6.0 + words.size().x;
+    let wide = (inner(&lay_out(ui, &says)) + 28.0).max(132.0) + 20.0;
+    let wide = ui.ctx().animate_value_with_time(egui::Id::unique(("play wide", &c.id)), wide, 0.2);
+    let play = Rect::from_min_size(pos2(left, buttons_top), vec2(wide, 44.0));
     let response = ui.interact(play, egui::Id::unique("play"), Sense::click());
     let fill = if response.is_pointer_button_down_on() { ink().gamma_multiply(0.8) } else { ink() };
     let shown = ui::pressed(ui, &response, play, ink(), 1.0);
     painter.rect_filled(shown, shown.height() / 2.0, fill);
-    let start = shown.center().x - inner / 2.0;
     let pressed = response.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
-    bouncing_symbol(ui, "play", symbol, pos2(start + 10.0, shown.center().y), on_ink(), pressed);
-    painter.galley(pos2(start + 26.0, shown.center().y - middle(&words)), words, Color32::WHITE);
-    if response.clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+    let (before, done) = motion::change(ui.ctx(), egui::Id::unique(("play says", &c.id)), &says);
+    give_way(ui, before.as_ref(), Some(&says), done, |ui, says, dy| {
+        let words = lay_out(ui, says);
+        let (start, y) = (shown.center().x - inner(&words) / 2.0, shown.center().y + dy);
+        if says.0.is_empty() {
+            crate::overlay::parts::spinner(ui.painter(), pos2(start + 10.0, y), ui.input(|i| i.time), 0.5, on_ink());
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        } else {
+            bouncing_symbol(ui, "play", says.0, pos2(start + 10.0, y), on_ink(), pressed);
+        }
+        ui.painter().galley(pos2(start + 26.0, y - middle(&words)), words, on_ink());
+    });
+    if pressed {
         act(Act::Play(c.id.clone()));
     }
     let more = Rect::from_min_size(pos2(play.right() + 12.0, buttons_top), vec2(44.0, 44.0));
@@ -273,8 +328,7 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
         act(Act::Menu(c.id.clone(), response.id));
     }
 
-    // Connection and Controller: two cards side by side, of one height, narrower with the window;
-    // the connection's has the longer lines.
+    // Connection and Controller: two cards side by side, of one size, narrower with the window.
     ui.set_opacity(opacity);
     if !c.paired {
         return;
@@ -284,82 +338,128 @@ fn page(ui: &mut egui::Ui, rect: Rect, l: &Library, c: &Console) {
     ui.multiply_opacity(alpha);
     let top = foot + 28.0 + 8.0 + dy;
     let now = ui.input(|i| i.time);
-    if l.testing.is_some() {
+    if l.testing.is_some() || !l.scanned {
         // The glyph's bars step while it measures.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
     }
-    let room = width - CARD_GAP;
+    let width = ((width - CARD_GAP) / 2.0).min(CARD);
     let mut x = left;
-    let cards = [(connection(l, c, now), 340.0, 0.6), (controller(), 240.0, 0.4)].map(|(s, most, share)| {
-        let width = (room * share).min(most);
-        (Words::lay_out(ui, &s, width), s, width)
-    });
-    let height = cards.iter().map(|(words, ..)| words.height).fold(0.0, f32::max);
-    for (words, s, width) in cards {
-        section(ui, Rect::from_min_size(pos2(x, top), vec2(width, height)), &s, words);
+    // One height whatever they say, so nothing moves as a check ends or a game does.
+    let row = ui::line(ui, "0", BODY, SEMIBOLD, ink(), f32::INFINITY).size().y;
+    let height = 2.0 * (CARD_PAD + row) + 2.0;
+    for (key, s) in [(c.id.as_str(), connection(l, c, now)), ("controller", controller())] {
+        section(ui, Rect::from_min_size(pos2(x, top), vec2(width, height)), key, &s);
         x += width + CARD_GAP;
     }
     ui.set_opacity(opacity);
 }
 
-/// Between the page's two cards, inside them, and from a card's edge to its words.
+/// Each card's width at most. Between the page's two cards, inside them, and from a card's edge to its words.
+const CARD: f32 = 290.0;
 const CARD_GAP: f32 = 14.0;
 const CARD_PAD: f32 = 14.0;
 const CARD_WORDS: f32 = CARD_PAD + 38.0;
 
-/// A section: its symbol (`wifi@0.66` fills two bars of three), headline and lines (each with a
-/// symbol of its own and that symbol's tint, if any), greyed when `dim`; `help` shows on hover.
+/// A part of a card's line: a symbol and its tint, if any, and words.
+type Part = (Option<(&'static str, Color32)>, String);
+
+/// A section: its symbol (`wifi@0.66` fills two bars of three), its headline and one line of
+/// parts (each with a symbol of its own and that symbol's tint, if any), greyed when `dim`; `help`, all there is to
+/// say, shows on hover.
 struct Section {
     symbol: String,
     headline: String,
-    lines: Vec<(Option<(&'static str, Color32)>, String)>,
+    line: Vec<Part>,
     dim: bool,
     help: String,
 }
 
-/// A section's words laid out for a card, and the height that takes.
-struct Words {
-    head: Arc<Galley>,
-    lines: Vec<Arc<Galley>>,
-    height: f32,
+type Glyph = ((egui::TextureId, egui::Vec2), Color32);
+
+/// `part` laid out in `room`: its symbol and words, and how wide they are together.
+fn lay_out(ui: &egui::Ui, (glyph, words): &Part, room: f32) -> ((Option<Glyph>, Arc<Galley>), f32) {
+    let glyph = glyph.and_then(|(name, tint)| Some((ui::symbol(ui.ctx(), name, BODY, SYMBOL_REGULAR)?, tint)));
+    let wide = glyph.as_ref().map_or(0.0, |((_, size), _)| size.x + 5.0);
+    let words = ui::line(ui, words, BODY, 400.0, secondary(), (room - wide).max(0.0));
+    let width = wide + words.size().x;
+    ((glyph, words), width)
 }
 
-impl Words {
-    fn lay_out(ui: &egui::Ui, s: &Section, width: f32) -> Words {
-        let wrap = width - CARD_WORDS - CARD_PAD;
-        let head = ui::text(ui, &s.headline, BODY, SEMIBOLD, if s.dim { secondary() } else { ink() }, wrap);
-        let lines: Vec<_> = s.lines.iter().map(|(_, line)| ui::text(ui, line, BODY, 400.0, secondary(), wrap)).collect();
-        let height = 2.0 * CARD_PAD + head.size().y + lines.iter().map(|g| 2.0 + g.size().y).sum::<f32>();
-        Words { head, lines, height }
+/// Runs `draw` for what is there before a change and after it: the one fades out as it rises, and
+/// then the other fades in from below, never both at once, one over the other. `done`: how far the
+/// change is.
+fn give_way<T>(ui: &mut egui::Ui, before: Option<T>, after: Option<T>, done: f32, draw: impl Fn(&mut egui::Ui, T, f32)) {
+    let opacity = ui.opacity();
+    let (out, come) = ((done / 0.4).min(1.0), ((done - 0.4) / 0.6).max(0.0));
+    for (what, alpha, rise) in [(before, 1.0 - out, -4.0 * out), (after, come, 4.0 * (1.0 - come))] {
+        if let Some(what) = what.filter(|_| alpha > 0.0) {
+            ui.set_opacity(opacity * alpha);
+            draw(ui, what, rise);
+        }
     }
+    ui.set_opacity(opacity);
 }
 
-/// `s` in a card at `rect`: see-through over the moving backdrop, with a hairline edge.
-fn section(ui: &mut egui::Ui, rect: Rect, s: &Section, words: Words) {
+/// `s` in a card at `rect`: see-through over the moving backdrop, with a hairline edge. `key` tells
+/// the cards apart; what changes in one gives way to the new, and the rest stays.
+fn section(ui: &mut egui::Ui, rect: Rect, key: &str, s: &Section) {
     let painter = ui.painter().clone();
     let fill = if light() { Color32::from_white_alpha(165) } else { Color32::from_white_alpha(20) };
     painter.rect(rect, 12.0, fill, egui::Stroke::new(0.5, wash(36)), egui::StrokeKind::Inside);
-    let left = rect.left() + CARD_WORDS;
-    let mut y = rect.top() + CARD_PAD;
+    let (left, right) = (rect.left() + CARD_WORDS, rect.right() - CARD_PAD);
     let color = if s.dim { secondary() } else { ink() };
-    paint_symbol(ui, &s.symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(rect.left() + CARD_PAD + 13.0, y + middle(&words.head)), color);
-    y += words.head.size().y + 2.0;
-    painter.galley(pos2(left, rect.top() + CARD_PAD), words.head, color);
-    for ((glyph, _), line) in s.lines.iter().zip(words.lines) {
-        let mut x = left;
-        if let Some((glyph, tint)) = glyph
-            && let Some(size) = paint_symbol(ui, glyph, BODY, SYMBOL_REGULAR, pos2(x + 10.0, y + middle(&line)), *tint)
-        {
-            x += size.x.max(20.0) + 5.0;
+    let id = |part: &str| egui::Id::unique(("card", key, part));
+    let ctx = ui.ctx().clone();
+
+    // One over the other, as only the glyph's bars change.
+    let (before, done) = motion::change(&ctx, id("symbol"), &s.symbol);
+    let opacity = ui.opacity();
+    for (symbol, alpha) in [(before.as_ref(), 1.0 - done), (Some(&s.symbol), done)] {
+        if let Some(symbol) = symbol {
+            ui.set_opacity(opacity * alpha);
+            paint_symbol(ui, symbol, TITLE3, SYMBOL_SEMIBOLD, pos2(rect.left() + CARD_PAD + 13.0, rect.center().y), color);
         }
-        let height = line.size().y;
-        painter.galley(pos2(x, y), line, secondary());
-        y += height + 2.0;
+    }
+    ui.set_opacity(opacity);
+
+    // In the middle of the card, the headline alone too.
+    let row = ui::line(ui, "0", BODY, SEMIBOLD, color, f32::INFINITY).size().y;
+    let two = ctx.animate_bool_with_time(id("two rows"), !s.line.is_empty(), 0.2);
+    let top = rect.center().y - row / 2.0 - two * (row / 2.0 + 1.0);
+    let (before, done) = motion::change(&ctx, id("headline"), &s.headline);
+    give_way(ui, before.as_ref(), Some(&s.headline), done, |ui, words, dy| {
+        let words = ui::line(ui, words, BODY, SEMIBOLD, color, right - left);
+        ui.painter().galley(pos2(left, top + dy), words, color);
+    });
+
+    let (before, done) = motion::change(&ctx, id("line"), &s.line);
+    let before = before.unwrap_or_else(|| s.line.clone());
+    let y = top + row + 2.0;
+    let mut x = left;
+    for i in 0..before.len().max(s.line.len()) {
+        let (old, new) = (before.get(i), s.line.get(i));
+        let wide = |part: Option<&Part>| part.map_or(0.0, |p| lay_out(ui, p, right - x).1 + 12.0);
+        let (from, to) = (wide(old), wide(new));
+        let draw = |ui: &mut egui::Ui, part: &Part, dy: f32| {
+            let ((glyph, words), _) = lay_out(ui, part, right - x);
+            let mut at = x;
+            if let Some(((texture, size), tint)) = glyph {
+                crate::overlay::parts::icon(ui.painter(), texture, size, pos2(at + size.x / 2.0, y + dy + middle(&words)), tint);
+                at += size.x + 5.0;
+            }
+            ui.painter().galley(pos2(at, y + dy), words, secondary());
+        };
+        if old == new {
+            give_way(ui, None, new, 1.0, draw);
+        } else {
+            give_way(ui, old, new, done, draw);
+        }
+        // What comes after slides along with the change; where nothing was, it is in place at once.
+        x += if old.is_none() { to } else { egui::lerp(from..=to, done) };
     }
     // `.help`: the detail for the curious, over the card.
-    if !s.help.is_empty() {
-        ui.interact(rect, egui::Id::unique(("section help", &s.headline)), Sense::hover()).on_hover_text(&s.help);
-    }
+    let response = ui.interact(rect, egui::Id::unique(("section help", &s.headline)), Sense::hover());
+    tooltip(ui.ctx(), &response, &s.help, ui.ctx().content_rect().size());
 }
 
 /// `LinkInfo.Quality`, from the quick check's round trip or a game's verdict: its word and the
@@ -417,11 +517,13 @@ fn wifi(bars: f32) -> String {
 /// `ConnectionSection`: the last game's verdict over the quick check's round trip, and the
 /// last game's line.
 fn connection(l: &Library, c: &Console, now: f64) -> Section {
-    let unreachable = c.state == State::Unreachable;
+    // Before the first search it is only not found yet, as the main button says.
+    let looking = c.state == State::Unreachable && !l.scanned;
+    let unreachable = c.state == State::Unreachable && !looking;
     let game = l.last_games.get(&c.id).filter(|_| !unreachable && c.paired);
     let verdict = game.and_then(|g| g.net_check.as_ref());
     let testing = l.testing.as_deref() == Some(c.id.as_str());
-    let checking = testing && verdict.is_none();
+    let checking = (testing || looking) && verdict.is_none();
     let link = l.rtt.get(&c.id).filter(|_| !testing);
     let fix = verdict.filter(|v| v.fix != playstation::Fix::None).map(crate::mac::pages::advice);
 
@@ -447,7 +549,6 @@ fn connection(l: &Library, c: &Console, now: f64) -> Section {
         tr("Checking connection…")
     };
 
-    let mut lines = Vec::new();
     let explanation = if verdict.is_some() {
         Some(fix.clone().unwrap_or_else(|| tr("Checked the last time you played.")))
     } else if unreachable {
@@ -457,29 +558,40 @@ fn connection(l: &Library, c: &Console, now: f64) -> Section {
         link.map(|&(ms, wired)| {
             let how = tr(if wired { "Connected by cable" } else { "Connected over Wi-Fi" });
             let picture = tr(if ms < 10.0 { "sharp picture" } else { "clear picture" });
-            if Quality::from_rtt(ms) == Quality::Fair { trf("%@. Games may feel a little delayed.", &[&how]) } else { trf("%@, %@.", &[&how, &picture]) }
+            if Quality::from_rtt(ms) == Quality::Fair { trf("%@, may feel a little delayed.", &[&how]) } else { trf("%@, %@.", &[&how, &picture]) }
         })
     };
-    if !checking && let Some(e) = explanation {
-        lines.push((None, e));
+    let game = game.filter(|g| g.worth_showing());
+    // The one line: what would help, else the last game's figures, else how it is connected.
+    let line: Vec<_> = if checking {
+        Vec::new()
+    } else if let Some(fix) = &fix {
+        vec![("exclamationmark.triangle", fix.clone())]
+    } else if let Some(g) = game {
+        g.figures()
+    } else if let Some(&(ms, wired)) = link.filter(|_| !unreachable) {
+        let how = if wired { ("cable.connector", system("Cable", "网线")) } else { ("dot.radiowaves.left.and.right", "Wi-Fi".to_owned()) };
+        vec![how, ("speedometer", format!("{ms:.0} ms")), ("tv", if ms < 10.0 { "1080p" } else { "720p" }.to_owned())]
+    } else {
+        explanation.iter().map(|e| ("info.circle", e.clone())).collect()
+    };
+    let line = line.into_iter().map(|(symbol, words)| (Some((symbol, secondary())), words)).collect();
+    // `.help`: all of it, the verdict's advice or the round trip last.
+    let mut help: Vec<String> = explanation.filter(|_| !checking).into_iter().collect();
+    if let Some(g) = game {
+        help.push(trf("Last game: %@", &[&g.line()]));
+        help.extend(g.cause().filter(|c| Some(c) != fix.as_ref()));
     }
-    if let Some(g) = game.filter(|g| g.worth_showing()) {
-        lines.push((None, trf("Last game: %@", &[&g.line()])));
-        // The verdict's fix is already the line above.
-        if let Some(cause) = g.cause().filter(|c| Some(c) != fix.as_ref()) {
-            lines.push((None, cause));
-        }
-    }
-    // `.help`: the verdict's advice where the row doesn't show it, else the round trip.
-    let help = match (verdict, link) {
+    help.push(match (verdict, link) {
         (Some(v), _) => if fix.is_none() { crate::mac::pages::advice(v) } else { String::new() },
         (None, Some(&(ms, _))) => {
             let (height, rate) = (if ms < 10.0 { 1080 } else { 720 }, 60);
             trf("%@ ms round trip · %lldp · %lld fps", &[&format!("{ms:.1}"), &height, &rate])
         }
         _ => String::new(),
-    };
-    Section { symbol, headline, lines, dim: unreachable, help }
+    });
+    help.retain(|h| !h.is_empty());
+    Section { symbol, headline, line, dim: unreachable, help: help.join("\n") }
 }
 
 /// `ControllerSection`: the pad that drives the console.
@@ -488,7 +600,7 @@ fn controller() -> Section {
         return Section {
             symbol: "gamecontroller".into(),
             headline: tr("No controller"),
-            lines: vec![(None, tr("Turn it on before you play."))],
+            line: vec![(None, tr("Turn it on before you play."))],
             dim: true,
             help: String::new(),
         };
@@ -503,19 +615,23 @@ fn controller() -> Section {
         }
         None => (None, tr("Ready")),
     };
-    Section { symbol: "gamecontroller.fill".into(), headline: name, lines: vec![line], dim: false, help: String::new() }
+    Section { symbol: "gamecontroller.fill".into(), headline: name, line: vec![line], dim: false, help: String::new() }
 }
 
-/// `Hero.primaryTitle`.
-fn primary_title(c: &Console) -> String {
+/// `Hero.primaryTitle`: the main button's symbol (none: a spinner) and words, which say how the
+/// console is as well.
+fn primary(l: &Library, c: &Console) -> (&'static str, String) {
     if !c.paired {
-        return tr("Set Up");
+        return ("arrow.right", tr("Set Up"));
     }
-    tr(match c.state {
-        State::Resting => "Wake and Play",
-        State::Unreachable => "Try to Connect",
-        State::Ready => "Play",
-    })
+    match (c.state, &c.running_app) {
+        // Before the first search a silent console is being looked for.
+        (State::Unreachable, _) if !l.scanned => ("", tr("Connecting…")),
+        (State::Unreachable, _) => ("play.fill", tr("Try to Connect")),
+        (State::Resting, _) => ("play.fill", tr("Wake and Play")),
+        (State::Ready, Some(app)) => ("play.fill", system(&format!("Play {app}"), &format!("继续玩 {app}"))),
+        (State::Ready, None) => ("play.fill", tr("Play")),
+    }
 }
 
 /// `Hero.hint`: what setup takes, before it starts.

@@ -14,7 +14,7 @@ mod menu;
 mod monitor;
 pub(crate) mod paint;
 pub(crate) mod parts;
-mod popover;
+pub(crate) mod popover;
 mod quick;
 mod switching;
 pub(crate) mod theme;
@@ -34,19 +34,20 @@ use link::Input;
 use media::apple::overlay::Backdrop;
 
 /// The stream bar's pop-up menu (`PopMenu`) in another egui window: `sections` in the bar's menu
-/// JSON, opaque (no picture behind to blur), to the right of `anchor` with its arrow at it,
+/// JSON, opaque (no picture behind to blur), on `edge` of `anchor` with its arrow at it,
 /// `icons` its SF Symbols by name. The id chosen, and whether a press outside should close it.
-pub fn pop_menu(
+pub(crate) fn pop_menu(
     ctx: &egui::Context,
     id: egui::Id,
     anchor: egui::Rect,
     sections: &serde_json::Value,
     view: egui::Vec2,
+    edge: popover::Edge,
     icons: &HashMap<String, (egui::TextureId, egui::Vec2)>,
 ) -> (Option<String>, bool) {
     let sections: Vec<popover::Section> = serde_json::from_value(sections.clone()).unwrap_or_default();
     popover::set_solid(ctx);
-    let o = menu::menu(ctx, id, anchor, &sections, view, popover::Edge::Right, icons);
+    let o = menu::menu(ctx, id, anchor, &sections, view, edge, icons);
     (o.chosen, o.dismissed)
 }
 

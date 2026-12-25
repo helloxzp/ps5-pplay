@@ -380,17 +380,19 @@ fn draw_level(
                 painter.galley_with_override_text_color(pos2(r.center().x - text.size().x / 2.0, r.top() + CIRCLE + 5.0), text.clone(), ink.gamma_multiply(dim));
                 continue;
             }
+            if button {
+                // A round button as the tiles are, not a row lit in the accent.
+                painter.circle_filled(r.center(), r.height().min(r.width()) / 2.0, wash(if lit { 77 } else { 28 }));
+                if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
+                    icon(painter, *tex, *g, r.center(), if item.enabled { plain() } else { secondary() });
+                }
+                continue;
+            }
             if lit {
                 painter.rect_filled(r, 5, ACCENT);
             }
             // White on the accent; else the theme's.
             let ink = if lit { Color32::WHITE } else if item.enabled { plain() } else { secondary() };
-            if button {
-                if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
-                    icon(painter, *tex, *g, r.center(), ink);
-                }
-                continue;
-            }
             if let Some((tex, g)) = item.icon.as_ref().and_then(|n| icons.get(n)) {
                 icon(painter, *tex, *g, pos2(r.left() + ROW_PAD + ICON / 2.0, r.center().y), ink);
             }

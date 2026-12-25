@@ -68,3 +68,28 @@ pub fn store(key: &str, raw: &str) {
         settings::set_bool(key, on);
     }
 }
+
+/// The moving looks (`settings::BACKDROP`, and a console's own `Backdrop::look`), with their symbols.
+pub(in crate::mac) fn looks() -> [(&'static str, String, &'static str); 4] {
+    use crate::tr::system;
+    [
+        ("auto", system("Automatic", "自动"), "shuffle"),
+        ("liquid", system("Liquid", "液态"), "drop"),
+        ("blades", system("Blades", "百叶"), "blinds.vertical.closed"),
+        ("aurora", system("Aurora", "极光"), "sparkles"),
+    ]
+}
+
+/// What can move over the person's picture (`Backdrop::effect`), with their symbols. The
+/// backdrop's shader knows each by its place here (`gloss`).
+pub(in crate::mac) fn effects() -> [(&'static str, String, &'static str); 6] {
+    use crate::tr::system;
+    [
+        ("none", system("None", "无"), "circle.slash"),
+        ("water", system("Water", "水波"), "water.waves"),
+        ("snow", system("Snow", "下雪"), "snowflake"),
+        ("rain", system("Rain", "下雨"), "cloud.rain"),
+        ("aurora", system("Aurora", "极光"), "sparkles"),
+        ("symbols", system("Controller", "手柄"), "gamecontroller"),
+    ]
+}

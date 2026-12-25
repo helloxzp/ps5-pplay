@@ -2,10 +2,11 @@
 //! surface drawn by the same shader, different for every console and launch, always slowly
 //! moving; its highlights warm toward the console's state colour and it dims when the console
 //! can't be reached. Its own view and Metal layer under a window's egui, drawn 30 times a second
-//! while the app is in front and the window shows. The light follows the pointer over the window
+//! (60 with a picture or film) while the app is in front and the window shows. The light follows the pointer over the window
 //! and a click sends a ring through it; a new scene fades in over the old one. Three looks
-//! (Settings › Background): liquid, blades, and aurora, curtains of light over stars; the
-//! pad's four symbols drift over each.
+//! (Settings › Background): liquid, blades, and aurora, curtains of light over stars; or the
+//! person's own picture, under an effect they choose, or film. The pad's four symbols drift over
+//! the looks.
 //!
 //! The Mac's `Grain` overlay (grey noise, overlay blend at 14%) is folded into the shader.
 
@@ -23,10 +24,12 @@ use objc2_foundation::{NSString, NSTimer};
 use objc2_metal::{
     MTLBlendFactor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
     MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLStoreAction, MTLOrigin, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
+use super::movie::Movie;
+use crate::mac::data::backdrop::Backdrop;
 use super::ui::Palette;
 use crate::mac::view::{every, ground, host_layer};
 
@@ -46,12 +49,47 @@ struct Uniforms {
     /// The last press, in drawable pixels, and seconds since it.
     press: [f32; 2],
     press_age: f32,
-    /// Which look: 0 liquid, 1 blades, 2 aurora (`look`).
+    /// Which look: 0 liquid, 1 blades, 2 aurora (`look`), 3 the person's picture.
     look: f32,
     /// Which way is down across the screen; zero on the Mac.
     tilt: [f32; 2],
     /// 1 on a light page, else 0.
     day: f32,
+    /// The person's picture's width over its height.
+    picture: f32,
+    /// What moves over it: its place in `options::effects`.
+    effect: f32,
+    /// The part of it shown (left, top, width, height), when it wasn't cut out beforehand.
+    part: Part,
+    /// Where the pointer lately touched the water: x and y in drawable pixels, seconds since.
+    drops: [Drop4; DROPS],
+}
+
+/// How many touches ripple at once.
+const DROPS: usize = 12;
+/// The pointer touches the water again after this far, in points.
+const DROP_EVERY: f32 = 22.0;
+
+/// A touch, on 16 as Metal's `float4`: x, y, seconds since, and nothing.
+#[repr(C, align(16))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Drop4([f32; 4]);
+
+impl Default for Drop4 {
+    fn default() -> Self {
+        Self([0.0, 0.0, 9.0, 0.0])
+    }
+}
+
+/// On 16, as Metal's `float4`.
+#[repr(C, align(16))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Part([f32; 4]);
+
+impl Default for Part {
+    fn default() -> Self {
+        Self([0.0, 0.0, 1.0, 1.0])
+    }
 }
 
 /// What a scene draws from: the palette's tint and warmth, the room's light, the console's seed.
@@ -62,10 +100,16 @@ struct Scene {
     seed: [f32; 4],
     look: f32,
     day: f32,
+    /// Which of the person's pictures (`State::picture`) and its shape; 0 without one.
+    picture: u64,
+    shape: f32,
+    /// What moves over it (`Uniforms::effect`).
+    effect: f32,
+    part: Part,
 }
 
 impl Scene {
-    fn new(palette: Palette, key: &str, quiet: bool) -> Self {
+    fn new(palette: Palette, key: &str, quiet: bool, b: &Backdrop, picture: Option<(u64, f32, Part)>) -> Self {
         let light = palette.light;
         let warm = palette != Palette::STANDBY && palette != Palette::OFFLINE;
         let tint = [f32::from(light.r()) / 255.0, f32::from(light.g()) / 255.0, f32::from(light.b()) / 255.0, if warm { 0.45 } else { 0.0 }];
@@ -79,7 +123,7 @@ impl Scene {
         };
         let seed = seed(key);
         let day = if crate::overlay::theme::light() { 1.0 } else { 0.0 };
-        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed, look: look(seed[0]), day }
+        Self { tint, lit: if quiet { room * 0.5 } else { room }, seed, look: if picture.is_some() { PICTURE_LOOK } else { look(&b.look(), seed[0]) }, day, picture: picture.map_or(0, |p| p.0), shape: picture.map_or(1.0, |p| p.1), effect: if picture.is_some() { b.effect() as f32 } else { 0.0 }, part: picture.map_or_else(Part::default, |p| p.2) }
     }
 
     fn apply(self, u: &mut Uniforms) {
@@ -88,14 +132,35 @@ impl Scene {
         u.seed = self.seed;
         u.look = self.look;
         u.day = self.day;
+        u.picture = self.shape;
+        u.effect = self.effect;
+        u.part = self.part;
     }
 }
 
-/// Which look the shader draws: Settings › Background, or, on Automatic, one picked by the
-/// seed's first number (under 0.45 liquid, under 0.75 aurora, then blades).
-fn look(pick: f32) -> f32 {
-    use crate::mac::settings;
-    match settings::string(settings::BACKDROP, "auto").as_str() {
+/// The shader's look for the person's own picture (`Backdrop::look` is `picture`).
+const PICTURE_LOOK: f32 = 3.0;
+
+/// The whole of a picture, as a part of it.
+pub(in crate::mac) const ALL: egui::Rect = crate::overlay::parts::WHOLE;
+
+/// What shows of the person's own in `b`, small, as a texture of `ctx`'s, and its size. Made once
+/// for each.
+pub(in crate::mac) fn thumbnail(ctx: &egui::Context, b: &Backdrop) -> Option<(egui::TextureId, egui::Vec2)> {
+    let id = egui::Id::unique(("backdrop.thumbnail", b.stamp()));
+    let texture = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(id)).unwrap_or_else(|| {
+        let small = b.path().and_then(|p| if b.movie { super::movie::still(&p, 160.0) } else { crate::mac::symbols::picture(&p, 160.0, b.part()) });
+        let made = small.map(|p| ctx.load_texture("backdrop", egui::ColorImage::from_rgba_premultiplied(p.size, &p.rgba), egui::TextureOptions::LINEAR));
+        ctx.data_mut(|d| d.insert_temp(id, made.clone()));
+        made
+    })?;
+    Some((texture.id(), texture.resolution_vec2()))
+}
+
+/// Which look the shader draws: the one chosen, or, on Automatic, one picked by the seed's first
+/// number (under 0.45 liquid, under 0.75 aurora, then blades).
+fn look(chosen: &str, pick: f32) -> f32 {
+    match chosen {
         "liquid" => 0.0,
         "blades" => 1.0,
         "aurora" => 2.0,
@@ -139,9 +204,64 @@ struct State {
     still: bool,
     /// The left button was down at the last frame; the last press began then.
     down: bool,
+    /// Where the pointer last touched the water, in drawable pixels.
+    touched: Option<[f32; 2]>,
     press_start: Option<Instant>,
     /// What the frame on screen was drawn from; none when the next must be drawn regardless.
     shown: Option<Uniforms>,
+    /// The person's pictures and films, the last two (one fades into the other), by `Backdrop::stamp`; none for one
+    /// that couldn't be read.
+    pictures: Vec<(u64, Option<Kept>)>,
+    /// What the scene was chosen from, to read its picture again after a rest.
+    backdrop: Backdrop,
+    /// The window is away (a game is on) and the memory given back.
+    resting: bool,
+    /// Stands in the shader's picture slot while there is none.
+    blank: Texture,
+}
+
+type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+/// What the person chose, ready to draw.
+enum Kept {
+    /// The part of a picture, cut out, and its shape.
+    Picture(Texture, f32),
+    /// A film, all of it, and the part to show.
+    Movie(Box<Movie>, egui::Rect),
+}
+
+impl Kept {
+    fn read(b: &Backdrop, device: &ProtocolObject<dyn MTLDevice>, mtm: MainThreadMarker) -> Option<Kept> {
+        let (path, part) = (b.path()?, b.part());
+        if b.movie {
+            return Some(Kept::Movie(Box::new(Movie::open(&path, device, mtm)?), part));
+        }
+        let p = crate::mac::symbols::picture(&path, crate::mac::data::backdrop::MOST, part)?;
+        Some(Kept::Picture(texture(device, p.size, &p.rgba)?, p.size[0] as f32 / p.size[1] as f32))
+    }
+
+    /// The shape of what shows, and the part of the texture that is.
+    fn shown(&self) -> (f32, Part) {
+        match self {
+            Kept::Picture(_, shape) => (*shape, Part::default()),
+            Kept::Movie(m, p) => (m.shape * p.width() / p.height(), Part([p.left(), p.top(), p.width(), p.height()])),
+        }
+    }
+}
+
+/// `rgba`, `width` by `height`, as a texture.
+pub(super) fn texture(device: &ProtocolObject<dyn MTLDevice>, [width, height]: [usize; 2], rgba: &[u8]) -> Option<Texture> {
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return None;
+    }
+    // SAFETY: a 2D descriptor with a non-zero size.
+    let descriptor = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm, width, height, false) };
+    descriptor.setUsage(MTLTextureUsage::ShaderRead);
+    let texture = device.newTextureWithDescriptor(&descriptor)?;
+    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
+    // SAFETY: `rgba` holds `height` rows of `width` pixels, checked above.
+    unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::from(&rgba[0]).cast(), width * 4) };
+    Some(texture)
 }
 
 /// The backdrop's view.
@@ -195,11 +315,25 @@ impl Gloss {
             last: Instant::now(),
             still: false,
             down: false,
+            touched: None,
             press_start: None,
             shown: None,
+            pictures: Vec::new(),
+            backdrop: Backdrop::default(),
+            resting: false,
+            blank: texture(&device, [1, 1], &[0; 4])?,
         }));
         let ticking = state.clone();
-        let timer = every(1.0 / 30.0, move || ticking.borrow_mut().draw());
+        // The looks move slowly, and every other tick is plenty; water under the pointer and a film
+        // take them all.
+        let odd = std::cell::Cell::new(false);
+        let timer = every(1.0 / 60.0, move || {
+            odd.set(!odd.get());
+            let mut state = ticking.borrow_mut();
+            if odd.get() || state.scene.is_some_and(|s| s.picture != 0) {
+                state.draw();
+            }
+        });
         Some(Self { state, timer })
     }
 
@@ -207,10 +341,10 @@ impl Gloss {
         self.state.borrow().view.clone()
     }
 
-    /// Fills `rect` (points from the top left of its superview) with `palette`'s scene for `key`;
+    /// Fills `rect` (points from the top left of its superview) with `palette`'s scene for `key`, over what `b` chooses;
     /// `quiet` holds it low enough for words in the middle of the window; `still` stops it, as
     /// under a menu or a sheet, where the light sliding after the pointer read as a flicker.
-    pub fn show(&self, rect: egui::Rect, palette: Palette, key: &str, quiet: bool, still: bool) {
+    pub fn show(&self, rect: egui::Rect, palette: Palette, key: &str, b: &Backdrop, quiet: bool, still: bool) {
         let mut state = self.state.borrow_mut();
         state.still = still;
         // SAFETY: read on the main thread; the window's content view holds it.
@@ -229,7 +363,11 @@ impl Gloss {
             objc2_quartz_core::CATransaction::commit();
             state.shown = None;
         }
-        let scene = Scene::new(palette, key, quiet);
+        if state.backdrop != *b {
+            state.backdrop = b.clone();
+        }
+        let picture = state.picture(b);
+        let scene = Scene::new(palette, key, quiet, b, picture);
         match state.scene {
             Some(old) if old == scene => {}
             // The first scene is there at once; each after fades in over the last.
@@ -254,13 +392,55 @@ impl Drop for Gloss {
 }
 
 impl State {
+    /// The person's picture, if it is what they chose and can be read: which, and its shape.
+    // ponytail: read on the main thread, once a picture (some tens of milliseconds for a photo).
+    fn picture(&mut self, b: &Backdrop) -> Option<(u64, f32, Part)> {
+        if b.look != "picture" {
+            return None;
+        }
+        let chosen = b.stamp();
+        if !self.pictures.iter().any(|(n, _)| *n == chosen) {
+            let read = Kept::read(b, &self.queue.device(), MainThreadMarker::from(&*self.view));
+            let now = self.scene.map_or(0, |s| s.picture);
+            self.pictures.retain(|(n, _)| *n == now);
+            self.pictures.push((chosen, read));
+        }
+        let (n, read) = self.pictures.iter().find(|(n, _)| *n == chosen)?;
+        let (shape, part) = read.as_ref()?.shown();
+        Some((*n, shape, part))
+    }
+
+    /// Films play while they show (`on`: which picture shows, and the one it fades from) and rest
+    /// otherwise.
+    fn play(&mut self, on: &[u64]) {
+        for (n, kept) in &mut self.pictures {
+            if let Some(Kept::Movie(movie, _)) = kept {
+                movie.play(on.contains(n));
+            }
+        }
+    }
+
     fn draw(&mut self) {
         let Some(window) = self.view.window() else { return };
         let Some(scene) = self.scene else { return };
         // Out of sight it rests; but a size not yet drawn is drawn anyway, so a window growing
         // into view (not yet counted visible) shows its backdrop from its first frame.
         if self.shown.is_some() && !window.occlusionState().contains(NSWindowOcclusionState::Visible) {
+            self.play(&[]);
+            // Away altogether, not just covered: a game is on, and can have the memory.
+            // Again if it was read meanwhile (the page is laid out unseen too).
+            if !window.isVisible() && !(self.resting && self.pictures.is_empty()) {
+                self.resting = true;
+                self.fading = None;
+                self.pictures.clear();
+                self.layer.setDrawableSize(CGSize::new(1.0, 1.0));
+            }
             return;
+        }
+        // Back from a rest: its picture again, before the first frame.
+        if std::mem::take(&mut self.resting) {
+            let b = self.backdrop.clone();
+            self.picture(&b);
         }
         let mtm = MainThreadMarker::from(&*self.view);
         let scale = window.backingScaleFactor();
@@ -281,6 +461,11 @@ impl State {
         if !paused {
             // Time advances only while drawing, so the picture resumes where it paused.
             u.time += (now - self.last).as_secs_f32().min(1.0 / 15.0) * 0.7;
+            // The water is touched where the pointer is, not where the light has got to.
+            let passed = (now - self.last).as_secs_f32().min(0.1);
+            for drop in &mut u.drops {
+                drop.0[2] = (drop.0[2] + passed).min(9.0);
+            }
             // The light eases after the pointer while it is over the window, and lets go when it leaves.
             let at = self.view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let inside = point_in(self.view.bounds(), at) && window.isKeyWindow();
@@ -288,6 +473,16 @@ impl State {
             if inside {
                 let k = if u.hold < 0.02 { 1.0 } else { 0.10 };
                 u.pointer = [u.pointer[0] + (target[0] - u.pointer[0]) * k, u.pointer[1] + (target[1] - u.pointer[1]) * k];
+            }
+            if inside && self.touched.is_none_or(|[x, y]| (target[0] - x).hypot(target[1] - y) > DROP_EVERY * u.scale) {
+                // Only where it was moved to: not where it happened to be as the window came up.
+                if self.touched.is_some() {
+                    u.drops.rotate_right(1);
+                    u.drops[0] = Drop4([target[0], target[1], 0.0, 0.0]);
+                }
+                self.touched = Some(target);
+            } else if !inside {
+                self.touched = None;
             }
             u.hold += (if inside { 1.0 } else { 0.0 } - u.hold) * 0.05;
             // A click on the window starts a ring there.
@@ -301,6 +496,7 @@ impl State {
         // None runs on under what the click opened.
         if self.still {
             self.press_start = None;
+            u.drops = Default::default();
         }
         // The ring is gone by 1.6 s; holding the age past it lets a resting frame compare equal.
         u.press_age = self.press_start.map_or(9.0, |s| (now - s).as_secs_f32().min(9.0));
@@ -309,12 +505,25 @@ impl State {
         if fade.is_some_and(|(_, t)| t >= 1.0) {
             self.fading = None;
         }
+        // What no longer shows is let go of (one that couldn't be read stays, not to be read again).
+        if fade.is_none() {
+            self.pictures.retain(|(n, kept)| *n == scene.picture || kept.is_none());
+        }
+        let on = [scene.picture, fade.map_or(0, |(old, _)| old.picture)];
+        self.play(if paused { &[] } else { &on });
         // A held frame is drawn once.
-        if paused && fade.is_none() && self.shown == Some(*u) {
+        if paused && fade.is_none() && self.shown == Some(self.uniforms) {
             return;
         }
-        self.shown = Some(*u);
-        let uniforms = *u;
+        self.shown = Some(self.uniforms);
+        let uniforms = self.uniforms;
+        let device = self.queue.device();
+        let mut now_of = |n: u64| match self.pictures.iter_mut().find(|(m, _)| *m == n).and_then(|(_, k)| k.as_mut()) {
+            Some(Kept::Picture(t, _)) => t.clone(),
+            Some(Kept::Movie(m, _)) => m.frame(&device).clone(),
+            None => self.blank.clone(),
+        };
+        let (over, under_it) = (now_of(on[0]), now_of(on[1]));
         autoreleasepool(|_| {
             let (Some(drawable), Some(commands)) = (self.layer.nextDrawable(), self.queue.commandBuffer()) else { return };
             // SAFETY: index 0 is always a valid colour attachment slot.
@@ -322,7 +531,9 @@ impl State {
             target.setTexture(Some(&drawable.texture()));
             if let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&self.pass) {
                 encoder.setRenderPipelineState(&self.pipeline);
-                let pass = |u: &Uniforms, alpha: f32| {
+                let pass = |u: &Uniforms, picture: &Texture, alpha: f32| {
+                    // SAFETY: `backdrop` takes a texture at 0.
+                    unsafe { encoder.setFragmentTexture_atIndex(Some(picture), 0) };
                     encoder.setBlendColorRed_green_blue_alpha(0.0, 0.0, 0.0, alpha);
                     // SAFETY: the bytes of a plain `repr(C)` struct, copied by Metal before this returns.
                     unsafe { encoder.setFragmentBytes_length_atIndex(NonNull::from(u).cast(), size_of::<Uniforms>(), 0) };
@@ -333,11 +544,11 @@ impl State {
                     Some((old, t)) => {
                         let mut under = uniforms;
                         old.apply(&mut under);
-                        pass(&under, 1.0);
+                        pass(&under, &under_it, 1.0);
                         // `.smooth`: eased in and out.
-                        pass(&uniforms, t * t * (3.0 - 2.0 * t));
+                        pass(&uniforms, &over, t * t * (3.0 - 2.0 * t));
                     }
-                    None => pass(&uniforms, 1.0),
+                    None => pass(&uniforms, &over, 1.0),
                 }
                 encoder.endEncoding();
             }
@@ -373,6 +584,10 @@ struct Uniforms {
     float look;
     float2 tilt;
     float day;
+    float picture;
+    float effect;
+    float4 part;
+    float4 drops[12];
 };
 
 // One triangle that covers the view.
@@ -607,10 +822,118 @@ static float3 symbols(float3 color, float2 p, float2 uv, float aspect, constant 
     return color;
 }
 
-static float3 surface(float4 position, constant Uniforms &u) {
+// A press sends one slow ring out from it: how far it pushes what is at `at` (in pixels) aside,
+// and in `crest` how high the wave stands there, -1 to 1.
+static float2 ring(float2 at, constant Uniforms &u, thread float &crest) {
+    crest = 0.0;
+    if (u.pressAge >= 1.6) { return 0.0; }
+    float2 d = at - u.press;
+    float dist = length(d);
+    float pt = u.scale;
+    float front = 300.0 * pt * (1.0 - exp(-u.pressAge * 2.4));
+    float fade = 1.0 - u.pressAge / 1.6;
+    crest = sin((dist - front) / (26.0 * pt)) * exp(-pow((dist - front) / (60.0 * pt), 2.0)) * fade * fade;
+    return d / max(dist, 1.0) * crest * 14.0 * pt;
+}
+
+// The pointer drawn through water: each place it lately touched sends out a small ring, and
+// together they are its wake.
+static float2 ripples(float2 at, constant Uniforms &u, thread float &crest) {
+    float2 push = 0.0;
+    crest = 0.0;
+    for (int i = 0; i < 12; i++) {
+        float age = u.drops[i].z;
+        if (age >= 1.3) { continue; }
+        float2 d = at - u.drops[i].xy;
+        float dist = length(d) / u.scale;
+        float from = dist - 105.0 * age - 4.0;
+        if (abs(from) > 48.0) { continue; }
+        float left = 1.0 - age / 1.3;
+        float wave = sin(from / 5.5) * exp(-from * from / 340.0) * left * left * smoothstep(0.0, 0.05, age);
+        crest += wave;
+        push += d / max(length(d), 1.0) * wave;
+    }
+    crest = clamp(crest, -1.5, 1.5);
+    return clamp(push, -1.5, 1.5) * 4.5 * u.scale;
+}
+
+// Flakes at every depth, the near ones large, quick and soft, swaying as they fall; the pointer
+// leans them its way.
+static float snow(float2 p, constant Uniforms &u) {
+    float sum = 0.0;
+    float lean = u.hold * (u.pointer.x / u.size.x - 0.5);
+    for (int k = 0; k < 6; k++) {
+        float near = float(k) / 5.0;
+        float2 q = p * mix(26.0, 7.0, near);
+        q.y -= u.time * mix(0.9, 1.15, near);
+        q.x += 0.5 * sin(u.time * 0.35 + float(k) * 2.1 + q.y * 0.35) - lean * p.y * 4.0 + float(k) * 7.3;
+        float2 cell = floor(q);
+        float r = hash(cell.x * 57.0 + cell.y * 113.0 + float(k) * 19.0);
+        if (r < 0.66) { continue; }
+        r = fract(r * 97.0);
+        float2 off = 0.55 * (float2(hash(r * 31.0), hash(r * 47.0)) - 0.5);
+        float size = mix(0.05, 0.20, pow(hash(r * 13.0), 2.0));
+        sum += smoothstep(size, size * mix(0.45, 0.05, near), length(fract(q) - 0.5 - off)) * mix(0.35, 0.80, hash(r * 7.0));
+    }
+    return min(sum, 1.0);
+}
+
+// Thin slanting streaks, three depths of them.
+static float rain(float2 p, constant Uniforms &u) {
+    float sum = 0.0;
+    for (int k = 0; k < 3; k++) {
+        float near = float(k) / 2.0;
+        float2 q = float2(p.x + p.y * 0.10, p.y) * float2(mix(70.0, 34.0, near), mix(4.5, 2.2, near));
+        q.y -= u.time * mix(4.2, 5.6, near) + hash(floor(q.x) + float(k) * 31.0) * 17.0;
+        float r = hash(floor(q.x) * 57.0 + floor(q.y) * 113.0 + float(k) * 19.0);
+        if (r < 0.55) { continue; }
+        float2 f = fract(q);
+        float streak = smoothstep(0.10, 0.0, abs(f.x - 0.5)) * smoothstep(0.05, 0.75, f.y) * smoothstep(1.0, 0.92, f.y);
+        sum += streak * mix(0.20, 0.45, near) * r;
+    }
+    return min(sum, 1.0);
+}
+
+// The person's picture, filling the page, and over it the effect they chose (`options::effects`):
+// 0 none, and it lies still; 1 water, which the pointer and a press ripple, the waves catching a
+// little light; 2 snow; 3 rain; 4 curtains of aurora; 5 the pad's symbols. Under all but none it
+// drifts a little, as the looks do. It falls away under the page's words, to the dark or to paper,
+// and with the console's light.
+static float3 photo(float2 at, float2 uv, float aspect, texture2d<float> picture, constant Uniforms &u) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    int effect = int(u.effect + 0.5);
+    float ringCrest = 0.0, rippleCrest = 0.0;
+    if (effect == 1) { at += ring(at, u, ringCrest) + ripples(at, u, rippleCrest); }
+    float2 c = (at / u.size - 0.5) * (effect == 0 ? 1.0 : 0.95);
+    c *= aspect > u.picture ? float2(1.0, u.picture / aspect) : float2(aspect / u.picture, 1.0);
+    if (effect != 0) {
+        c += 0.012 * float2(sin(u.time * 0.07), cos(u.time * 0.05)) - 0.010 * u.hold * (u.pointer / u.size - 0.5);
+    }
+    float3 color = picture.sample(s, u.part.xy + clamp(c + 0.5, 0.0, 1.0) * u.part.zw).rgb;
+    color = clamp(color + 0.10 * ringCrest + 0.055 * rippleCrest, 0.0, 1.0);
+    float2 p = uv * float2(aspect, 1.0);
+    if (effect == 4) {
+        // Green at the hems, violet above, as light added to the picture.
+        float lum = min(aurora(p, aspect, u), 1.2);
+        float3 glow = mix(float3(0.62, 0.36, 1.00), float3(0.18, 0.98, 0.66), smoothstep(0.05, 0.50, p.y));
+        color = 1.0 - (1.0 - color) * (1.0 - 0.75 * clamp(lum * glow, 0.0, 1.0));
+    }
+    float keep = mix(1.0, shade(uv), 0.85) * mix(0.55, 1.0, u.lit);
+    color = u.day > 0.5 ? mix(float3(0.957, 0.969, 0.984), color, keep) : color * keep;
+    // In front of it all, thinner over the words.
+    float thin = mix(0.35, 1.0, shade(uv));
+    if (effect == 2) { color = mix(color, float3(1.0), snow(p, u) * thin); }
+    if (effect == 3) { color = mix(color, float3(0.86, 0.92, 1.0), rain(p, u) * thin); }
+    return effect == 5 ? symbols(color, p, uv, aspect, u) : color;
+}
+
+static float3 surface(float4 position, texture2d<float> picture, constant Uniforms &u) {
     float aspect = u.size.x / u.size.y;
     float2 p = position.xy / u.size.y;
     float2 uv = position.xy / u.size;
+    if (u.look > 2.5) {
+        return photo(position.xy, uv, aspect, picture, u);
+    }
 
     // A pane of reeded glass over the surface: each rib is a lens that squeezes a wider
     // slice of what is behind it into its own width, so shapes break and stretch from rib
@@ -620,15 +943,8 @@ static float3 surface(float4 position, constant Uniforms &u) {
     float2 behind = float2((floor(position.x / rib) + 0.5 + (f - 0.5) * 3.2) * rib, position.y);
     // A press sends one slow ring through the surface under the glass. It bends the picture
     // that is already there and adds no light, so it reads as touch, not as a highlight.
-    if (u.pressAge < 1.6) {
-        float2 d = behind - u.press;
-        float dist = length(d);
-        float pt = u.scale;
-        float front = 300.0 * pt * (1.0 - exp(-u.pressAge * 2.4));
-        float fade = 1.0 - u.pressAge / 1.6;
-        float wave = sin((dist - front) / (26.0 * pt)) * exp(-pow((dist - front) / (60.0 * pt), 2.0));
-        behind += d / max(dist, 1.0) * wave * fade * fade * 14.0 * pt;
-    }
+    float crest;
+    behind += ring(behind, u, crest);
     float lum;
     if (u.look < 0.5) {
         float2 off = (behind - u.pointer) / u.size.y;
@@ -646,8 +962,10 @@ static float3 surface(float4 position, constant Uniforms &u) {
 }
 
 // `Grain`: grey noise from 96 to 160, one value a point, laid over at 14% in overlay blend.
-fragment float4 backdrop(float4 position [[position]], constant Uniforms &u [[buffer(0)]]) {
-    float3 b = clamp(surface(position, u), 0.0, 1.0);
+fragment float4 backdrop(float4 position [[position]], texture2d<float> picture [[texture(0)]],
+                         constant Uniforms &u [[buffer(0)]]) {
+    float3 b = clamp(surface(position, picture, u), 0.0, 1.0);
+    if (u.look > 2.5) { return float4(b, 1.0); }
     float2 point = floor(position.xy / u.scale);
     float g = (96.0 + 64.0 * fract(sin(dot(point, float2(41.31, 289.97))) * 24634.6345)) / 255.0;
     float3 over = select(1.0 - 2.0 * (1.0 - b) * (1.0 - g), 2.0 * b * g, b < 0.5);

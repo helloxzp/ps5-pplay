@@ -54,8 +54,11 @@ pub const REMEMBER_WINDOW_PLACE: &str = "window.rememberPlace";
 /// system's. What is over a game stays dark.
 pub const APPEARANCE: &str = "appearance.mode";
 /// Settings › Background: the main window's moving backdrop, `auto` (one of them, new each
-/// launch), `liquid`, `blades` or `aurora`.
+/// launch), `liquid`, `blades` or `aurora`, for a console without one of its own (`backdrop`).
 pub const BACKDROP: &str = "appearance.backdrop";
+/// Settings › Blend the Sidebar with the Background: the backdrop goes on under the main window's
+/// sidebar, frosted. Off, the sidebar is a plain grey beside it.
+pub const SIDEBAR_BLEND: &str = "appearance.sidebarBlend";
 /// Settings › Quit When the Main Window Closes: the app ends with it, no game open.
 pub const QUIT_WITH_MAIN_WINDOW: &str = "app.quitWithMainWindow";
 /// Settings › Center the Game Window on the Main Window: the game window opens centred on it, and it

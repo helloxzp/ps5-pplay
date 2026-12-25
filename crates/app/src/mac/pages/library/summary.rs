@@ -5,7 +5,7 @@
 
 use playstation::{Fix, Grade, NetCheck, SessionStats};
 
-use crate::tr::{tr, trf};
+use crate::tr::{system, tr, trf};
 
 #[derive(Clone, Default)]
 pub struct Summary {
@@ -116,6 +116,19 @@ impl Summary {
         parts.join(" · ")
     }
 
+    /// [`Self::line`] for a card: how long, the delay, the frames dropped, each with its symbol.
+    pub fn figures(&self) -> Vec<(&'static str, String)> {
+        let mut figures = vec![("clock", duration(self.seconds))];
+        if self.delay_samples > 0 {
+            figures.push(("speedometer", format!("{:.0} ms", self.delay_sum_ms / self.delay_samples as f64)));
+        }
+        figures.push(match self.frames_dropped {
+            0 => ("checkmark.circle", tr("no frames dropped")),
+            n => ("exclamationmark.triangle", system(&format!("{n} dropped"), &format!("掉 {n} 帧"))),
+        });
+        figures
+    }
+
     /// Why frames were dropped, when enough were to notice.
     pub fn cause(&self) -> Option<String> {
         let lossy = self.lossy_seconds >= (self.seconds / 20).max(3);
@@ -172,6 +185,8 @@ mod tests {
         assert_eq!(s.frames_dropped, 11 + 1);
         assert!(s.worth_showing());
         assert!(s.line().starts_with(&duration(121)));
+        let figures: Vec<String> = s.figures().into_iter().map(|(_, words)| words).collect();
+        assert!(figures[0] == duration(121) && figures[1] == "20 ms" && figures[2].contains("12"), "{figures:?}");
         assert!(s.cause().is_some());
         let quiet = Summary { seconds: 600, ..Default::default() };
         assert!(quiet.cause().is_none());
