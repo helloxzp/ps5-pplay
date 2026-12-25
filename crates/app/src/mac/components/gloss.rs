@@ -204,6 +204,9 @@ struct State {
     still: bool,
     /// The left button was down at the last frame; the last press began then.
     down: bool,
+    /// The window is being dragged or resized ([`dragged`]), and where it was at the last frame.
+    dragged: bool,
+    frame: CGRect,
     /// Where the pointer last touched the water, in drawable pixels.
     touched: Option<[f32; 2]>,
     press_start: Option<Instant>,
@@ -315,6 +318,8 @@ impl Gloss {
             last: Instant::now(),
             still: false,
             down: false,
+            dragged: false,
+            frame: CGRect::default(),
             touched: None,
             press_start: None,
             shown: None,
@@ -458,6 +463,15 @@ impl State {
         let paused = self.still || super::motion::reduced() || !NSApplication::sharedApplication(mtm).isActive();
         let now = Instant::now();
         let down = NSEvent::pressedMouseButtons() & 1 != 0;
+        // The window lags the pointer that drags it, which is no stroke through the water; and a
+        // press on its title bar no touch of it.
+        let pointer = window.mouseLocationOutsideOfEventStream();
+        let bar = window.contentLayoutRect();
+        let moved = window.inLiveResize() || std::mem::replace(&mut self.frame, window.frame()) != window.frame();
+        self.dragged = dragged(self.dragged, moved, down, !self.down && pointer.y >= bar.origin.y + bar.size.height);
+        if self.dragged {
+            self.press_start = None;
+        }
         if !paused {
             // Time advances only while drawing, so the picture resumes where it paused.
             u.time += (now - self.last).as_secs_f32().min(1.0 / 15.0) * 0.7;
@@ -467,14 +481,17 @@ impl State {
                 drop.0[2] = (drop.0[2] + passed).min(9.0);
             }
             // The light eases after the pointer while it is over the window, and lets go when it leaves.
-            let at = self.view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+            let at = self.view.convertPoint_fromView(pointer, None);
             let inside = point_in(self.view.bounds(), at) && window.isKeyWindow();
             let target = [at.x as f32 * u.scale, (size.height - at.y) as f32 * u.scale];
-            if inside {
+            if inside && !self.dragged {
                 let k = if u.hold < 0.02 { 1.0 } else { 0.10 };
                 u.pointer = [u.pointer[0] + (target[0] - u.pointer[0]) * k, u.pointer[1] + (target[1] - u.pointer[1]) * k];
             }
-            if inside && self.touched.is_none_or(|[x, y]| (target[0] - x).hypot(target[1] - y) > DROP_EVERY * u.scale) {
+            if self.dragged {
+                // Touched anew from where it is let go.
+                self.touched = None;
+            } else if inside && self.touched.is_none_or(|[x, y]| (target[0] - x).hypot(target[1] - y) > DROP_EVERY * u.scale) {
                 // Only where it was moved to: not where it happened to be as the window came up.
                 if self.touched.is_some() {
                     u.drops.rotate_right(1);
@@ -486,7 +503,7 @@ impl State {
             }
             u.hold += (if inside { 1.0 } else { 0.0 } - u.hold) * 0.05;
             // A click on the window starts a ring there.
-            if down && !self.down && inside {
+            if down && !self.down && inside && !self.dragged {
                 u.press = target;
                 self.press_start = Some(now);
             }
@@ -558,6 +575,22 @@ impl State {
             commands.commit();
         });
     }
+}
+
+/// Whether the window is being dragged: it moved since the last frame, or the button went down on
+/// its title bar (`on_bar`); and then until the button is let go.
+fn dragged(was: bool, moved: bool, down: bool, on_bar: bool) -> bool {
+    moved || down && (was || on_bar)
+}
+
+#[cfg(test)]
+#[test]
+fn a_drag_lasts_until_the_button_is_let_go() {
+    assert!(!dragged(false, false, true, false), "a press on the page");
+    assert!(dragged(false, false, true, true), "a press on the title bar");
+    assert!(dragged(false, true, true, false), "the window follows the pointer");
+    assert!(dragged(true, false, true, false), "held still halfway");
+    assert!(!dragged(true, false, false, false), "let go");
 }
 
 fn point_in(rect: CGRect, p: CGPoint) -> bool {
