@@ -79,7 +79,7 @@ impl Drop for Session { fn drop(&mut self) { self.stop() } }
   超时暂停；`stop()` 可取消；请求发出 3 分钟后仍无口令，
   会话以普通错误结束。这 3 分钟按每次请求计：每次输错口令都会再次询问并重新计时。口令从不记录也不保存。
 - 为 CLI 增加、ffi 不使用的：`Session::start_with(cfg, events, video, Tuning)`、`Tuning`、`Report`、`ReportHook`、`Counters`。`Session::start` 与上文一致。
-- 错误：串流中途 ctrl 关闭为 `ConnectionLost`；主机发来 DISCONNECT 为 `Other(reason)`。Busy 在每次尝试（包括第一次）中最多重试 7 次，间隔 2 s，之后才 `Ended { Busy }`：任何客户端离开后，主机在 10-14 s 内都会回答 busy。开始时没有发现应答：唤醒包持续发送 25 s（`Waking`），然后 `Ended { Unreachable }`；但只发往本设备自身某个子网上的地址（不跨 VPN；Windows 上暂不支持，那里不读取子网，也不发送盲唤醒），并且设置了 `Tuning.no_wake` 时不发送，因为正在进入待机模式的主机会有一段时间保持静默。
+- 错误：串流中途 ctrl 关闭为 `ConnectionLost`；主机发来 DISCONNECT 为 `Other(reason)`。Busy 在每次尝试（包括第一次）中最多重试 7 次，间隔 2 s，之后才 `Ended { Busy }`：任何客户端离开后，主机在 10-14 s 内都会回答 busy。开始时没有发现应答：唤醒包持续发送 60 s（`Waking`；主机处于待机模式时同样最多等 60 s，期间发送失败会继续重试），然后 `Ended { Unreachable }`；但只发往本设备自身某个子网上的地址（不跨 VPN；Windows 上暂不支持，那里不读取子网，也不发送盲唤醒），并且设置了 `Tuning.no_wake` 时不发送，因为正在进入待机模式的主机会有一段时间保持静默。
 - `rest()` 将 GOTO_BED 排入队列，然后停止。
 - `change_picture(Picture { height, high_quality, hdr })`（尚未在实机上试过）：正在运行的串流以一次干净的 DISCONNECT 结束，然后是 `Reconnecting`、等待主机的拒绝窗口（10-14 s），再以主机给出的参数发出 `Streaming`。音频、麦克风、手柄和事件队列继续运行。这次重启有自己的重连配额，并会重试 busy。口令请求会交给用户（因为是用户刚选择了这次更改），这一点与重连时不同。它从所请求的设置重新开始：降档或 H.264 回退不会延续，被拒绝的新画面设置会像开始时一样回退（1080p 以上回退到 1080p，再回退到 H.264）。后来的请求会替换一个仍在等待的请求；在登录期间发出的请求会在串流开始前重启，所以 `Reconnecting` 可能出现在第一个 `Streaming` 之前，需要口令的主机会再次询问。高度：540、720、1080、1440、2160。PSN 会话以及会话结束之后会被拒绝。在已经解码过帧的流水线上更改编解码器或 HDR 尚未在实机上试过。ffi 和 App 尚未使用它。
 - 视频：ffi 传入 `media::apple::VtMetalSink::with_layer(layer)`，当 App 没有提供图层时传入 `VtMetalSink::headless()`。

@@ -57,7 +57,12 @@ const NO_VIDEO_US: u64 = 3 * SECOND_US;
 /// 1000 ms at 30 Mbps: skipped frames 44 and 67 against 26 and 3, IDR requests 3 and 5
 /// against 1 and 1.
 const FRAME_STALL_US: u64 = SECOND_US;
-const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long wake-ups go out before giving up, to a console in standby and to a silent one alike.
+/// A PS5 settling into rest mode answers nothing for a while (live, PS5 Pro, 2026-11-28: silent
+/// from about 19 s to 37 s after the rest request, sampled every second, then standby again),
+/// and one resting on Wi-Fi nothing until a wake through PSN has started it. 25 s and 30 s
+/// until 2026-12-26.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A link that answers this fast is a cable, and what the 1080p preset asks for on one.
 const CABLE_RTT_US: u64 = 2_000;
 ///
@@ -76,10 +81,6 @@ const CABLE_1080_KBPS: u32 = 200_000;
 const WIFI_1080_KBPS: u32 = 150_000;
 /// As chiaki-ng: a wake-up is one UDP packet, resent every second while waiting.
 const WAKE_RESEND: Duration = Duration::from_secs(1);
-/// No discovery answer at the start: how long wake-ups go out before "unreachable". A PS5
-/// settling into rest mode answers nothing for a while (live, PS5 Pro, 2026-11-28: silent from
-/// about 19 s to 37 s after the rest request, sampled every second, then standby again).
-const SILENT_WAIT: Duration = Duration::from_secs(25);
 /// Busy is retried this often on every attempt, a first one too. The console refuses for a
 /// while after any client leaves, ours or another (live, 2026-11-28: refused 6 s after a
 /// clean stop, accepted after 10-14 s), and that answer is the same as a session in use.
@@ -552,7 +553,7 @@ fn find_paced(cx: &Ctx<'_>, ip: IpAddr) -> Result<Option<Host>, Fail> {
 }
 
 /// Discovery (3 tries of up to 1 s, each ending on the first reply), then wake from standby
-/// if needed. No answer at all: wake-ups for [`SILENT_WAIT`] before giving up, since a console
+/// if needed. No answer at all: wake-ups for [`WAKE_TIMEOUT`] before giving up, since a console
 /// that just went to rest mode is silent for a while. Those go out blind, so only to an
 /// address on a subnet of this device: the wake credential is not sent to an address that
 /// never answered across a VPN or the internet. Emits Waking / Connecting.
@@ -575,10 +576,10 @@ fn reach(cx: &Ctx<'_>) -> Result<Host, Fail> {
         None if cx.tuning.no_wake || !net::on_physical_lan(ip) => return Err(SessionError::Unreachable.into()),
         None => {
             let cred = wake_credential(&cx.cfg.regist_key).ok_or(SessionError::Unreachable)?;
-            log!(cx.v, "no answer; sending wake-ups for up to {} s", SILENT_WAIT.as_secs());
+            log!(cx.v, "no answer; sending wake-ups for up to {} s", WAKE_TIMEOUT.as_secs());
             cx.inner.events.push(SessionEvent::Waking);
             waking = true;
-            let deadline = Instant::now() + SILENT_WAIT;
+            let deadline = Instant::now() + WAKE_TIMEOUT;
             let mut next_wake = Instant::now();
             loop {
                 if stop() {
@@ -616,7 +617,11 @@ fn reach(cx: &Ctx<'_>) -> Result<Host, Fail> {
                 return Err(Fail::Stopped);
             }
             if Instant::now() >= next_wake {
-                discovery::wakeup(ip, host.console(), cred).map_err(|_| SessionError::CannotWake)?;
+                // It fails ("host is down") while the console starts up and is off the network for
+                // some seconds: ended the wait after 7 s (2026-12-26).
+                if let Err(e) = discovery::wakeup(ip, host.console(), cred) {
+                    log!(cx.v, "wake-up not sent: {e}");
+                }
                 next_wake += WAKE_RESEND;
             }
             if let Some(h) = find_paced(cx, ip)?
