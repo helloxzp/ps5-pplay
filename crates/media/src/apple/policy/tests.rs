@@ -106,8 +106,8 @@ fn a_slow_call_closes_the_layer_until_a_shown_drawable_or_a_probe_reopens_it() {
         settling: false,
         probes: 2,
         recoveries: 1,
-        // The slow call's drawable is still out.
-        idle: false,
+        // The slow call's drawable, never reported shown, is long overdue.
+        idle: true,
     };
     assert_eq!(p.snapshot(), want);
     // A probe that finishes after something else re-opened the layer is no recovery.
@@ -118,6 +118,7 @@ fn a_slow_call_closes_the_layer_until_a_shown_drawable_or_a_probe_reopens_it() {
     let configured = Snapshot {
         probes: 3,
         settling: true,
+        idle: false,
         ..want
     };
     assert_eq!(p.snapshot(), configured);
@@ -154,12 +155,12 @@ fn the_slow_limit_itself_is_fine_and_a_shown_drawable_reopens_a_slow_layer() {
     p.step(0, frame(1));
     p.step(0, asked(1, 20_001, false));
     assert!(p.snapshot().slow);
-    p.step(5, Event::Shown { presented: true });
+    p.step(5, Event::Shown { presented: true, claimed: 0 });
     assert!(!p.snapshot().slow);
-    p.step(5, Event::Shown { presented: false });
+    p.step(5, Event::Shown { presented: false, claimed: 0 });
     p.step(6, frame(2));
     p.step(6, asked(2, 20_001, false));
-    p.step(7, Event::Shown { presented: false });
+    p.step(7, Event::Shown { presented: false, claimed: 6 });
     assert!(!p.snapshot().slow, "a skipped drawable re-opens it too");
     p.step(8, frame(3));
     p.step(8, asked(3, 20_001, false));
@@ -189,7 +190,7 @@ fn a_refusal_closes_the_layer_until_its_retry_time_or_a_shown_drawable() {
         p.step(300_000, frame(3)).decision,
         Decision::Skip(Skip::LayerStuck)
     );
-    p.step(300_000, Event::Shown { presented: true });
+    p.step(300_000, Event::Shown { presented: true, claimed: 250_010 });
     assert_eq!(
         p.step(300_001, frame(4)).decision,
         draw_of(4),
@@ -214,7 +215,7 @@ fn a_generated_frame_is_only_ever_generated_late() {
         p.step(0, asked(1, 1, false)).decision,
         Decision::Skip(Skip::GeneratedLate)
     );
-    p.step(1, Event::Shown { presented: true }); // re-opens the layer the refusal closed
+    p.step(1, Event::Shown { presented: true, claimed: 1 }); // re-opens the layer the refusal closed
     draw(&mut p, 1, 2);
     assert_eq!(
         p.step(1, generated(3, 0)).decision,
@@ -287,7 +288,7 @@ fn a_full_ledger_holds_the_frame_until_a_drawable_is_shown() {
         Some(PRESENT_STALE + 1),
         "the stale rule, from the claim at 0"
     );
-    let shown = p.step(16_000, Event::Shown { presented: true });
+    let shown = p.step(16_000, Event::Shown { presented: true, claimed: 0 });
     assert!(shown.kick, "the present thread draws it");
     assert_eq!(p.wake_at(), Some(0), "now");
     assert_eq!(p.step(16_100, Event::Poll).decision, draw_of(1));
@@ -302,6 +303,20 @@ fn a_held_real_frame_is_freed_by_the_stale_rule_when_no_callback_comes() {
     let at = p.wake_at().expect("held");
     assert_eq!(p.step(at - 1, Event::Poll).decision, Decision::Idle);
     assert_eq!(p.step(at, Event::Poll).decision, draw_of(1));
+}
+
+/// One "shown" callback in ten never comes, while frames do: the next one shown gives both
+/// claims back, and every frame is drawn as it arrives.
+#[test]
+fn lost_callbacks_among_others_hold_no_frame_back() {
+    let mut p = settled(3);
+    for id in 0..600 {
+        let now = id * 16_667;
+        draw(&mut p, now, id);
+        if id % 10 != 0 {
+            p.step(now + 7_000, Event::Shown { presented: true, claimed: now });
+        }
+    }
 }
 
 #[test]
@@ -322,7 +337,7 @@ fn a_newer_frame_replaces_the_held_one() {
     assert_eq!(real.evicted, Some((FrameId(3), Skip::GeneratedLate)));
     // A drawable came back but the present thread has not polled yet: the newest frame
     // draws, and the older held one is replaced all the same.
-    p.step(50, Event::Shown { presented: true });
+    p.step(50, Event::Shown { presented: true, claimed: 0 });
     let newest = p.step(60, frame(5));
     assert_eq!(newest.decision, draw_of(5));
     assert_eq!(newest.evicted, Some((FrameId(4), Skip::PoolFull)));
@@ -480,7 +495,7 @@ fn hiding_leaves_the_layer_state_and_the_frame_being_drawn_alone() {
         p.snapshot().slow,
         "still closed, so the probe keeps running"
     );
-    p.step(1, Event::Shown { presented: true });
+    p.step(1, Event::Shown { presented: true, claimed: 1 });
     assert!(
         !p.snapshot().slow && p.snapshot().hidden,
         "a late shown re-opens, not unhides"
@@ -516,13 +531,13 @@ fn settling_keeps_one_in_flight_until_a_frame_reaches_the_glass() {
         Some((FrameId(3), Skip::GeneratedLate))
     );
     // A skipped drawable frees the claim but proves nothing about the glass.
-    let skipped = p.step(30, Event::Shown { presented: false });
+    let skipped = p.step(30, Event::Shown { presented: false, claimed: 0 });
     assert!(skipped.kick && p.snapshot().settling);
     assert_eq!(p.step(31, Event::Poll).decision, draw_of(4));
     p.step(31, asked(4, 50, true));
     p.step(31, Event::Drawn { id: FrameId(4) });
     p.step(32, frame(5));
-    let shown = p.step(40, Event::Shown { presented: true });
+    let shown = p.step(40, Event::Shown { presented: true, claimed: 31 });
     assert!(
         shown.kick && !p.snapshot().settling,
         "open: the held frame goes at once"
@@ -620,7 +635,7 @@ fn visible_keeps_the_newer_of_the_kept_and_the_held_frame() {
     let shown = visible(&mut p, 3);
     assert_eq!(shown.decision, Decision::HoldKept);
     assert_eq!(shown.evicted, Some((FrameId(1), Skip::Settling)));
-    p.step(3, Event::Shown { presented: true });
+    p.step(3, Event::Shown { presented: true, claimed: 1 });
     assert_eq!(
         p.step(4, Event::Poll).decision,
         draw_of(9),
@@ -638,7 +653,7 @@ fn visible_keeps_the_newer_of_the_kept_and_the_held_frame() {
     );
     let shown = visible(&mut p, 4);
     assert_eq!((shown.decision, shown.evicted), (Decision::PassOver, None));
-    p.step(4, Event::Shown { presented: true });
+    p.step(4, Event::Shown { presented: true, claimed: 0 });
     assert_eq!(p.step(5, Event::Poll).decision, draw_of(2));
     // A frame decoded while hidden replaces a kept one that was held: newest again.
     let mut p = settled(2);
@@ -672,7 +687,7 @@ fn settling_times_out_from_the_first_frame_not_from_configure() {
         "the stale rule first"
     );
     let late = idr + SETTLE_MAX_US - 1;
-    p.step(late, Event::Shown { presented: false });
+    p.step(late, Event::Shown { presented: false, claimed: idr });
     assert!(p.snapshot().settling, "not shown on the glass yet");
     assert_eq!(p.step(late, Event::Poll).decision, draw_of(1));
     p.step(late, asked(1, 50, true));
@@ -893,7 +908,7 @@ enum Happening {
         thread: usize,
         i: usize,
     },
-    Shown,
+    Shown { claimed: Us },
     Script(usize),
     /// The present thread's probe returned.
     Probed,
@@ -1039,8 +1054,8 @@ impl<'a> Sim<'a> {
                     }
                 }
                 Happening::Asked { thread, i } => self.asked(t, thread, i),
-                Happening::Shown => {
-                    let step = self.step(t, Event::Shown { presented: true });
+                Happening::Shown { claimed } => {
+                    let step = self.step(t, Event::Shown { presented: true, claimed });
                     self.in_flight -= 1;
                     self.follow_side(t, step, false);
                     if self.trace.pool {
@@ -1270,7 +1285,7 @@ impl<'a> Sim<'a> {
         }
         if shown != Us::MAX {
             self.claim_shown.push(shown - from);
-            self.at(shown, Happening::Shown);
+            self.at(shown, Happening::Shown { claimed: from });
         }
         self.end(i);
         self.follow(t, thread, None, after, false);

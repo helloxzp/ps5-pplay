@@ -243,6 +243,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
         was_quick: false,
         in_front: true,
         locked: false,
+        awake: None,
         cover,
         connect,
         ps5,
@@ -250,6 +251,7 @@ pub(crate) fn play(mtm: MainThreadMarker, target: Target) -> Result<(), String> 
     }));
     with_app(|app| {
         app.apply_sound();
+        app.keep_awake();
         app.publish();
     });
     Ok(())
@@ -469,7 +471,7 @@ fn drop_report(fps: u32, print: bool) -> playstation::ReportHook {
         let all = crate::overlay::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
         let (pool, gated) = (r.dropped_pool - prev.dropped_pool, r.dropped_gated - prev.dropped_gated);
         let line = format!(
-            "drops overlay_draws={} net_fps={:.1} lost={} fec={} reordered={} corrupt={} concealed={} decoded={} presented={} pool={} gated={} idr_wait={} decoder={} superseded={} replaced_held={} {} \
+            "drops overlay_draws={} net_fps={:.1} lost={} fec={} reordered={} corrupt={} concealed={} decoded={} presented={} pool={} gated={} idr_wait={} decoder={} superseded={} replaced_held={} {} on_glass={} glass_zero={} \
              claim_shown_p90_ms={:.1} claim_shown_max_ms={:.1} decode_present_ms={:.2} decode_glass_ms={:.2} \
              submit_ms={:.3} arrival_present_ms={:.2}",
             all - std::mem::replace(&mut draws, all),
@@ -488,6 +490,9 @@ fn drop_report(fps: u32, print: bool) -> playstation::ReportHook {
             s.dropped_superseded,
             s.replaced_held,
             s.skips.log_fields(),
+            // What `presented` has over these two got no "shown" callback (or not yet).
+            s.frames_on_glass,
+            s.frames_glass_unreported,
             r.sink.claim_shown_p90_us as f64 / 1000.0,
             r.sink.max_claim_to_shown_us as f64 / 1000.0,
             // Where the display time goes: to the hand-over to the compositor, then to the glass.

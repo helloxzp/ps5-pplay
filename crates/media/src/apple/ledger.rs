@@ -57,10 +57,12 @@ impl Asked {
 pub(super) struct DrawableLedger {
     /// Drawables that may be on their way to the screen at once: all but one.
     busy: u32,
-    /// Drawables claimed for a frame and not yet reported shown.
-    count: u32,
-    /// When a drawable was last claimed or shown, µs since the sink's epoch.
-    since_us: u64,
+    /// When each drawable claimed for a frame and not yet reported shown was claimed, µs since
+    /// the sink's epoch, oldest first. Each by its own time: with one clock for all, which every
+    /// frame set again, a callback that never came would keep its claim for as long as frames
+    /// did, and two such would stop the picture for 100 ms. A precaution: none was seen to go
+    /// missing (2026-12-29).
+    claims: Vec<u64>,
 }
 
 impl DrawableLedger {
@@ -80,8 +82,7 @@ impl DrawableLedger {
     pub(super) fn new(depth: usize) -> Self {
         Self {
             busy: depth as u32 - 1,
-            count: 0,
-            since_us: 0,
+            claims: Vec::new(),
         }
     }
 
@@ -92,46 +93,44 @@ impl DrawableLedger {
         self.busy + extra
     }
 
-    /// Claims a drawable if fewer than `cap` are claimed (or the "shown" callbacks are
-    /// overdue). False: none is free yet.
+    /// Claims a drawable if fewer than `cap` are claimed, not counting those whose "shown"
+    /// callback is overdue. False: none is free yet.
     pub(super) fn claim(&mut self, now_us: u64, cap: u32) -> bool {
-        if self.count >= cap && now_us.saturating_sub(self.since_us) > PRESENT_STALE_US {
-            self.count = 0; // stop waiting for callbacks that are not coming
+        if now_us < self.free_at(cap) {
+            return false;
         }
-        if self.count < cap {
-            self.count += 1;
-            self.since_us = now_us;
-            true
-        } else {
-            false
-        }
+        // Stop waiting for callbacks that are not coming.
+        self.claims.retain(|at| now_us.saturating_sub(*at) <= PRESENT_STALE_US);
+        self.claims.push(now_us);
+        true
     }
 
     /// The earliest time a claim under `cap` can succeed if no drawable is reported shown
-    /// before then: 0 when one is free now, otherwise the moment the stale rule forgives the
-    /// claims.
+    /// before then: 0 when one is free now, otherwise the moment enough claims are overdue.
     pub(super) fn free_at(&self, cap: u32) -> u64 {
-        if self.count < cap {
-            0
-        } else {
-            self.since_us.saturating_add(PRESENT_STALE_US + 1)
+        match self.claims.len().checked_sub(cap as usize) {
+            None => 0,
+            // A cap of 0 is never asked for ([`DrawableLedger::depth`] is 2 or more).
+            Some(over) => self.claims.get(over).map_or(0, |at| at.saturating_add(PRESENT_STALE_US + 1)),
         }
     }
 
-    /// A drawable reached the screen (or was skipped): its claim is given back.
-    pub(super) fn shown(&mut self, now_us: u64) {
-        self.since_us = now_us;
-        self.count = self.count.saturating_sub(1);
+    /// The drawable claimed by `claimed_us` (and before any later claim) reached the screen, or
+    /// was skipped: its claim is given back, and so are those before it. Drawables are shown in
+    /// the order they were presented, so an earlier one's own callback was lost.
+    pub(super) fn shown(&mut self, claimed_us: u64) {
+        self.claims.retain(|at| *at > claimed_us);
     }
 
     /// Drawables claimed and not yet shown.
     pub(super) fn claimed(&self) -> u32 {
-        self.count
+        self.claims.len() as u32
     }
 
-    /// Gives back the claim of a frame that was not presented after all.
+    /// Gives back the claim of the frame being drawn, the latest, which was not presented after
+    /// all.
     pub(super) fn release(&mut self) {
-        self.count = self.count.saturating_sub(1);
+        self.claims.pop();
     }
 }
 
@@ -148,30 +147,31 @@ mod tests {
     fn claims_stop_at_the_swap_queue_and_expire_when_callbacks_stop() {
         let mut l = DrawableLedger::new(3);
         assert!(claim(&mut l, 1_000, 0));
-        assert!(claim(&mut l, 1_000, 0));
+        assert!(claim(&mut l, 1_500, 0));
         assert!(!claim(&mut l, 2_000, 0), "both spare drawables are out");
-        l.shown(3_000);
+        l.shown(1_000);
         assert!(claim(&mut l, 3_000, 0), "one came back");
-        assert!(!claim(&mut l, 3_000 + PRESENT_STALE_US, 0));
+        assert!(!claim(&mut l, 1_500 + PRESENT_STALE_US, 0));
         assert!(
-            claim(&mut l, 3_001 + PRESENT_STALE_US, 0),
-            "overdue callbacks"
+            claim(&mut l, 1_501 + PRESENT_STALE_US, 0),
+            "the older callback is overdue"
         );
+        assert!(!claim(&mut l, 1_502 + PRESENT_STALE_US, 0), "the newer is not");
     }
 
     #[test]
     fn a_claim_beyond_the_limit_does_not_starve_the_callers_that_take_none() {
         let mut l = DrawableLedger::new(3);
-        for _ in 0..3 {
-            assert!(claim(&mut l, 1_000, 1));
+        for at in [1_000, 1_001, 1_002] {
+            assert!(claim(&mut l, at, 1));
         }
-        assert!(!claim(&mut l, 1_000, 1), "three are out");
-        l.shown(2_000);
+        assert!(!claim(&mut l, 1_002, 1), "three are out");
+        l.shown(1_000);
         assert!(
             !claim(&mut l, 2_000, 0),
             "two out is the limit without the extra one"
         );
-        l.shown(3_000);
+        l.shown(1_001);
         assert!(claim(&mut l, 3_000, 0), "back under it");
         assert!(claim(&mut l, 3_000, 1));
         assert!(
@@ -229,14 +229,14 @@ mod tests {
     }
 
     #[test]
-    fn a_shown_drawable_restarts_the_stale_clock() {
-        let mut l = DrawableLedger::new(2);
-        assert!(claim(&mut l, 0, 1) && claim(&mut l, 0, 1));
-        l.shown(90_000);
-        // Still one out, the cap without an extra: 60 ms since the last return is not stale,
-        // though 150 ms have passed since the last claim.
-        assert!(!claim(&mut l, 150_000, 0));
-        assert!(claim(&mut l, 90_001 + PRESENT_STALE_US, 0));
+    fn a_shown_drawable_gives_back_the_claims_before_it_too() {
+        let mut l = DrawableLedger::new(3);
+        assert!(claim(&mut l, 10, 1) && claim(&mut l, 20, 1) && claim(&mut l, 30, 1));
+        // The callback of the one at 10 was lost.
+        l.shown(25);
+        assert_eq!(l.claimed(), 1, "the one at 30");
+        l.shown(15);
+        assert_eq!(l.claimed(), 1, "late after all: already given back");
     }
 
     #[test]

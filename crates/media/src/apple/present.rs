@@ -1797,10 +1797,9 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
             // frame "has not been presented or has been skipped"; counted apart, never as on
             // glass.
             let shown_at = drawable.presentedTime();
+            let claimed_us = flight.claimed_at[drawable.drawableID() % flight.claimed_at.len()].load(Relaxed);
             if shown_at > 0.0 {
                 flight.shown_host.store(shown_at.to_bits(), Relaxed);
-                let slot = drawable.drawableID() % flight.claimed_at.len();
-                let claimed_us = flight.claimed_at[slot].load(Relaxed);
                 // Claim to this callback, not to `presentedTime`: the callback is what frees the
                 // ledger slot, so its latency is what starves the next claim.
                 if claimed_us != 0 {
@@ -1833,7 +1832,7 @@ fn presented_handler(flight: &Arc<Flight>, shared: &Shared) -> PresentedBlock {
                 drop_trace::note(now_us, drop_trace::Step::Shown { shown_us: None });
             }
             let presented = shown_at > 0.0;
-            flight.step(now_us, Event::Shown { presented });
+            flight.step(now_us, Event::Shown { presented, claimed: claimed_us });
         }));
     })
 }
@@ -2280,7 +2279,7 @@ mod tests {
             let mid = f.apply(41_000, Event::Frame { id, kind, hold_us: 0, extra: 1 }, Some(Slot { id, kind, frame }));
             assert_eq!(mid.step.decision, Decision::Skip(Skip::GeneratedLate));
             assert_eq!(lock(&f.presenting).held_id(), Some(FrameId(2)));
-            f.step(50_000, Event::Shown { presented: true });
+            f.step(50_000, Event::Shown { presented: true, claimed: 0 });
             if catch_up {
                 std::thread::scope(|scope| {
                     // Hold the lock until the waiter is in place. Use a long test
@@ -2469,7 +2468,7 @@ mod tests {
                 },
             );
             f.step(now, Event::Drawn { id });
-            f.step(now, Event::Shown { presented: true });
+            f.step(now, Event::Shown { presented: true, claimed: now });
         }
         let per_event = start.elapsed().as_nanos() as f64 / (frames * 4) as f64;
         println!("policy step under its mutex: {per_event:.1} ns per event, 4 events per frame");

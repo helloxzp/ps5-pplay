@@ -11,6 +11,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, ns_string};
 use playstation::{Fix, Grade, NetCheck, Picture, SessionStats};
 use media::apple::window::run_on_main;
 use session::controller::{BUTTON_OPTIONS, BUTTON_PS, BUTTON_SHARE};
@@ -111,6 +114,23 @@ pub(in crate::mac) fn apply_output() {
     audio::set_output(Some(settings::string(settings::SOUND_OUTPUT, "")).filter(|id| !id.is_empty()));
 }
 
+/// Keeps the display on while held: a pad in the hand is no activity to macOS, which would dim
+/// the screen mid-game.
+pub(in crate::mac) struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Awake {
+    fn hold() -> Self {
+        Self(NSProcessInfo::processInfo().beginActivityWithOptions_reason(NSActivityOptions::IdleDisplaySleepDisabled, ns_string!("Playing a game")))
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        // SAFETY: the activity `beginActivity` returned, ended once.
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) }
+    }
+}
+
 /// The stream screen's state, on the main thread.
 pub(in crate::mac) struct App {
     pub window: StreamWindow,
@@ -154,6 +174,8 @@ pub(in crate::mac) struct App {
     pub in_front: bool,
     /// The Mac is locked: nobody sees the picture.
     pub locked: bool,
+    /// Held while a stream runs and the Mac isn't locked (`keep_awake`).
+    pub awake: Option<Awake>,
     /// Over the picture while there's no game to see: connecting, reconnecting, failed.
     pub cover: Option<super::cover::CoverView>,
     /// Starts the stream again (Try Again); none for a clip, which closes when it ends.
@@ -273,10 +295,16 @@ impl App {
         }
     }
 
+    /// The display stays on while there's a stream and someone to see it.
+    pub fn keep_awake(&mut self) {
+        self.awake = (self.stream.is_some() && !self.locked).then(Awake::hold);
+    }
+
     /// The Mac was locked or unlocked. Locked, the window server takes no pictures: frames sent
     /// to it anyway were counted as dropped.
     pub fn set_locked(&mut self, locked: bool) {
         self.locked = locked;
+        self.keep_awake();
         if let Some(stream) = &self.stream {
             stream.set_visible(!locked);
         }
@@ -643,6 +671,7 @@ impl App {
     pub fn on_ended(&mut self, error: Option<playstation::SessionError>) {
         use playstation::SessionError as E;
         self.stream = None;
+        self.keep_awake();
         if self.stopping || self.connect.is_none() {
             return run_on_main(crate::mac::stream_closed);
         }
@@ -697,6 +726,7 @@ impl App {
                         self.format = None;
                         self.on_connecting(false);
                         self.apply_sound();
+                        self.keep_awake();
                     }
                     Err(e) => eprintln!("try again: {e}"),
                 }
@@ -1280,5 +1310,21 @@ mod tests {
         assert_eq!(bitrate_choices().len(), 11);
         assert_eq!(picture("light").height, 540);
         assert!(picture("sharp").high_quality && !picture("balanced").high_quality);
+    }
+
+    /// What macOS itself says this process holds.
+    fn display_kept_on() -> bool {
+        let out = std::process::Command::new("pmset").args(["-g", "assertions"]).output().expect("pmset");
+        let me = format!("pid {}(", std::process::id());
+        String::from_utf8_lossy(&out.stdout).lines().any(|l| l.contains(&me) && l.contains("PreventUserIdleDisplaySleep"))
+    }
+
+    #[test]
+    fn the_display_stays_on_only_while_held() {
+        assert!(!display_kept_on());
+        let awake = Awake::hold();
+        assert!(display_kept_on());
+        drop(awake);
+        assert!(!display_kept_on());
     }
 }

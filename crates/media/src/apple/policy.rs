@@ -101,8 +101,9 @@ pub(super) enum Event {
     /// The frame got a drawable but was not presented, for `why`.
     Refused { id: FrameId, why: Skip },
     /// The presented handler ran: a drawable was given back. `presented`: it reached the glass
-    /// (`presentedTime` above 0), which ends settling; otherwise it was skipped.
-    Shown { presented: bool },
+    /// (`presentedTime` above 0), which ends settling; otherwise it was skipped. `claimed`: when
+    /// its frame was handed out to be drawn, or later, but before the next was.
+    Shown { presented: bool, claimed: Us },
     /// The recovery probe's `nextDrawable` returned, with a drawable or not.
     Probed { got: bool },
 }
@@ -462,9 +463,9 @@ impl PresentPolicy {
                 Some(d) => self.give_up(d, why),
                 None => Decision::Idle,
             },
-            Event::Shown { presented } => {
+            Event::Shown { presented, claimed } => {
                 self.gate = Gate::Open; // drawables are moving again
-                self.ledger.shown(now);
+                self.ledger.shown(claimed);
                 if presented {
                     self.settle = Settle::Open; // a frame reached the glass
                 }
